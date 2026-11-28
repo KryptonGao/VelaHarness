@@ -28,6 +28,39 @@ const server = createServer((req, res) => {
   }
   if (req.url?.split('?')[0] === '/fixture.js') { res.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' }); res.end(readFileSync(source)); return; }
   if (req.url === '/api') { res.end('ok'); return; }
+  if (req.url === '/controls') {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(`<!doctype html><title>Controls fixture</title>
+    <label><input type="checkbox" id="agree"> Agree</label> <label><input type="radio" name="r" id="ra"> Option A</label> <label><input type="radio" name="r" id="rb" checked> Option B</label>
+    <input type="range" id="vol" aria-label="Volume" min="0" max="100" value="30"><input type="submit" id="go" value="Go"><button id="off" disabled>Off</button>
+    <input type="password" id="pw" aria-label="Secret" value="hunter2"><input id="txt" aria-label="Plain" value="visible-text">
+    <button id="menu" aria-expanded="false" aria-pressed="true">Menu</button><input type="checkbox" id="sticky" onclick="event.preventDefault()"> <span id="late-host"></span>
+    <div id="host"></div>
+    <script>document.querySelector('#host').attachShadow({mode:'open'}).innerHTML='<span id="lab">Shadow label</span><button aria-labelledby="lab">x</button>';
+    setTimeout(()=>{document.querySelector('#late-host').innerHTML='<b id="late">Arrived</b>'},200);</script>`);
+    return;
+  }
+  if (req.url === '/many') {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(`<!doctype html><title>Many</title>${'<button>b</button>'.repeat(2100)}`);
+    return;
+  }
+  if (req.url === '/mouse') {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(`<!doctype html><title>Mouse fixture</title><style>body{margin:0;height:2000px;font:14px sans-serif}
+    .box{position:absolute;box-sizing:border-box;background:#ddd}
+    #hover{left:20px;top:20px;width:80px;height:30px}#tip{display:none;left:110px;top:20px;width:60px;height:30px;background:#fc0}#hover:hover+#tip{display:block}
+    #ctx{left:20px;top:70px;width:80px;height:30px}#edit{left:20px;top:110px;width:120px;height:30px}#word{left:20px;top:150px;width:200px;height:24px;background:none}
+    #range{position:absolute;left:20px;top:190px;width:200px}#scroller{left:300px;top:20px;width:150px;height:100px;overflow:auto}#scroller div{height:1000px}
+    #canvas{left:300px;top:150px;width:150px;height:100px;background:#9cf}</style>
+    <div id="hover" class="box">hover me</div><div id="tip" class="box">tip</div><div id="ctx" class="box">context</div>
+    <div id="edit" class="box" ondblclick="this.contentEditable='true';this.focus()">edit me</div><div id="word" class="box">alpha beta</div>
+    <input id="range" type="range" min="0" max="100" value="0"><div id="scroller" class="box"><div></div></div><div id="canvas" class="box"></div>
+    <script>window.events=[];window.held=false;
+    for (const type of ['mousedown','mouseup','click','dblclick','contextmenu']) document.addEventListener(type, e => { window.events.push({type, button:e.button, detail:e.detail, shift:e.shiftKey, id:e.target.id}); if(type==='mousedown')window.held=true; if(type==='mouseup')window.held=false; }, true);
+    document.querySelector('#canvas').addEventListener('wheel', e => { e.preventDefault(); window.events.push({type:'wheel', deltaY:e.deltaY, ctrl:e.ctrlKey}); }, { passive:false });</script>`);
+    return;
+  }
   if (req.url === '/frame') {
     res.end('<button onclick="window.clicked=true">Frame action</button><input aria-label="Frame input"><script>window.frameGlobal=73</script>'); return;
   }
@@ -136,6 +169,72 @@ async function run() {
   await check(`await tab.evaluate('console.log("smoke-console");fetch("/api")');await new Promise(r=>setTimeout(r,100));nodeRepl.write(await tab.console());nodeRepl.write(await tab.network());`, /smoke-console/);
   await check(`nodeRepl.write(await tab.network());`, /\/api/);
   console.log(failures.length ? 'FAIL forms/frames: ' + failures.join('; ') : 'PASS manual login → same guest REPL forms/shadow/frames/OOPIF/globals/image/console/network');
+  const page = <T>(expression: string): Promise<T> => guest.executeJavaScript(expression);
+  // Page understanding: roles, control state, reads, waits and verified actions on real pages.
+  await check(`await tab.goto(${JSON.stringify(base + '/controls')});nodeRepl.write((await tab.snapshot()).text);`, /Controls fixture|\[/);
+  const controls = text(await execute(`nodeRepl.write((await tab.snapshot()).text);`));
+  for (const expected of [/checkbox Agree \[unchecked\]/, /radio Option A \[unchecked\]/, /radio Option B \[checked\]/, /slider Volume \[value=30\]/, /button Go\n/, /button Off \[disabled\]/, /button Menu \[expanded?|button Menu \[collapsed, pressed\]/, /button Shadow label|button .*x/]) {
+    assert.match(controls, expected, `snapshot lists ${expected}`);
+  }
+  assert.doesNotMatch(controls, /textbox Volume|textbox Go|textbox Option/, 'radio, range and submit are not text boxes');
+  const volume = await check(`nodeRepl.write(await tab.query({role:'slider',name:'Volume'}).state());`, /"value": "30"/);
+  assert.match(volume, /"visible": true/);
+  const secret = await check(`nodeRepl.write(await tab.query({css:'#pw'}).state());`, /valueRedacted/);
+  assert.doesNotMatch(secret, /hunter2/, 'password values are never returned');
+  await check(`nodeRepl.write(await tab.query({css:'#txt'}).state());`, /visible-text/);
+  await check(`nodeRepl.write(await tab.query({role:'button',name:'Shadow label'}).state());`, /Shadow label/);
+  await check(`nodeRepl.write(await tab.query({css:'#agree'}).check());nodeRepl.write(await tab.query({css:'#agree'}).check());`, /"checked": true[\s\S]*"checked": true/);
+  assert.equal(await page('document.querySelector("#agree").checked'), true);
+  await check(`nodeRepl.write(await tab.query({css:'#agree'}).uncheck());`, /"checked": false/);
+  assert.equal(await page('document.querySelector("#agree").checked'), false);
+  await check(`try{await tab.query({css:'#sticky'}).check();nodeRepl.write('applied')}catch(e){nodeRepl.write(e.code)}`, /STATE_NOT_REACHED/);
+  await check(`try{await tab.query({css:'#off'}).click({timeout:100});nodeRepl.write('clicked')}catch(e){nodeRepl.write(e.code)}`, /ACTION_TIMEOUT/);
+  await check(`try{await tab.query({css:'#menu'}).check();nodeRepl.write('applied')}catch(e){nodeRepl.write(e.code)}`, /NOT_CHECKABLE/);
+  const waited = await check(`await tab.evaluate('setTimeout(()=>document.body.insertAdjacentHTML("beforeend","<b id=late2>Later</b>"),300)');var started=Date.now();await tab.query({css:'#late2'}).waitFor({timeout:3000});nodeRepl.write('visible after '+(Date.now()-started>=150));await tab.query({css:'#late2'}).waitFor({state:'attached'});await tab.evaluate('document.querySelector("#late2").remove()');await tab.query({css:'#late2'}).waitFor({state:'detached',timeout:500});nodeRepl.write('detached');try{await tab.query({css:'#never'}).waitFor({timeout:150});nodeRepl.write('appeared')}catch(e){nodeRepl.write(e.code)}`, /ACTION_TIMEOUT/);
+  assert.match(waited, /visible after true[\s\S]*detached/);
+  await check(`await tab.evaluate('setTimeout(()=>{location.hash="done"},150)');nodeRepl.write(await tab.waitForUrl('#done'));try{await tab.waitForUrl('/never',{timeout:100})}catch(e){nodeRepl.write(e.code)}try{await tab.waitForUrl('x',{bogus:1})}catch(e){nodeRepl.write(e.code)}`, /#done[\s\S]*ACTION_TIMEOUT[\s\S]*INVALID_ARGUMENT/);
+  const many = text(await execute(`await tab.goto(${JSON.stringify(base + '/many')});var big=await tab.snapshot();nodeRepl.write(JSON.stringify({truncated:big.truncated,count:big.nodeCount,lines:big.text.split('\\n').length,last:big.text.split('\\n').pop()}));`));
+  assert.match(many, /"truncated":true/); assert.match(many, /"count":2100/); assert.match(many, /snapshot truncated: 100 more of 2100 nodes omitted/);
+  console.log('PASS roles/states/truncation/state reads/waits/timeouts/verified check');
+  await check(`await tab.goto(${JSON.stringify(base)});`, /^(?![\s\S]*(?:Error|error))/);
+  // Mouse input: results are checked on the page, not just event delivery.
+  await check(`await tab.goto(${JSON.stringify(base + '/mouse')});nodeRepl.write(await tab.title());`, /Mouse fixture/);
+  const events = () => page<any[]>('window.events');
+  await check(`await tab.mouse.move(60,35);`, /^(?![\s\S]*(?:Error|error))/);
+  assert.equal(await page('getComputedStyle(document.querySelector("#tip")).display'), 'block', 'hover shows the tooltip');
+  await check(`await tab.mouse.move(600,500);`, /^(?![\s\S]*(?:Error|error))/);
+  assert.equal(await page('getComputedStyle(document.querySelector("#tip")).display'), 'none', 'moving away hides the tooltip');
+  await check(`await tab.query({css:'#hover'}).hover();`, /^(?![\s\S]*(?:Error|error))/);
+  assert.equal(await page('getComputedStyle(document.querySelector("#tip")).display'), 'block', 'locator hover shows the tooltip');
+  await check(`await tab.query({css:'#ctx'}).click({button:'right',modifiers:['Shift']});`, /^(?![\s\S]*(?:Error|error))/);
+  const context = (await events()).find(e => e.type === 'contextmenu');
+  assert.ok(context && context.button === 2 && context.shift === true && context.id === 'ctx', `right click: ${JSON.stringify(await events())}`);
+  await check(`await tab.query({css:'#edit'}).dblclick();`, /^(?![\s\S]*(?:Error|error))/);
+  assert.equal((await events()).find(e => e.type === 'dblclick')?.detail, 2, 'dblclick detail');
+  assert.equal(await page('document.querySelector("#edit").isContentEditable'), true, 'double click enters edit mode');
+  await check(`await tab.mouse.dblclick(40,162);`, /^(?![\s\S]*(?:Error|error))/);
+  assert.match(await page('getSelection().toString()'), /^alpha\s?$/, 'double click selects the word');
+  await check(`var r=await tab.evaluate('(()=>{const b=document.querySelector("#range").getBoundingClientRect();return {x:b.x,y:b.y+b.height/2,w:b.width}})()');await tab.mouse.drag([{x:r.x+8,y:r.y},{x:r.x+r.w/2,y:r.y}]);`, /^(?![\s\S]*(?:Error|error))/);
+  const slider = Number(await page('document.querySelector("#range").value'));
+  assert.ok(slider >= 35 && slider <= 65, `slider dragged to ${slider}`);
+  await check(`await tab.mouse.wheel(375,70,{deltaY:200});`, /^(?![\s\S]*(?:Error|error))/);
+  await until(async () => await page<number>('document.querySelector("#scroller").scrollTop') > 0, 'wheel scrolls the container');
+  assert.equal(await page('window.scrollY'), 0, 'wheel does not scroll the page');
+  await check(`await tab.mouse.wheel(375,200,{deltaY:50,modifiers:['Control']});`, /^(?![\s\S]*(?:Error|error))/);
+  assert.deepEqual((await events()).find(e => e.type === 'wheel'), { type: 'wheel', deltaY: 50, ctrl: true });
+  const before = (await events()).length;
+  const rejected = await check(`for (const [name, run] of Object.entries({click:()=>tab.query({css:'#hover'}).click({foo:1}),button:()=>tab.query({css:'#hover'}).click({button:'x'}),pos:()=>tab.mouse.click(Number.NaN,1),outside:()=>tab.mouse.move(5000,5000)})) { try { await run(); nodeRepl.write(name+':accepted'); } catch (e) { nodeRepl.write(name+':'+e.code); } }`, /click:INVALID_ARGUMENT/);
+  assert.match(rejected, /button:INVALID_ARGUMENT[\s\S]*pos:INVALID_ARGUMENT[\s\S]*outside:INVALID_ARGUMENT/);
+  assert.equal((await events()).length, before, 'rejected arguments sent no page input');
+  const drag = new AbortController();
+  const dragging = execute(`await tab.mouse.drag([{x:10,y:300},{x:900,y:600},{x:10,y:300},{x:900,y:600}],{steps:50});`, 'main', 'main', { signal: drag.signal });
+  await until(() => page('window.held'), 'drag holds the button'); drag.abort(); await assert.rejects(dragging, /abort/i);
+  await until(async () => !(await page('window.held')), 'cancelled drag releases the button');
+  const clicksBefore = (await events()).filter(e => e.type === 'click').length;
+  await check(`var browser=await agent.browsers.get('iab');var tab=await browser.tabs.get('manual');await tab.query({css:'#hover'}).click();nodeRepl.write('clicked');`, /clicked/);
+  assert.equal((await events()).filter(e => e.type === 'click').length, clicksBefore + 1, 'click works after a cancelled drag');
+  console.log('PASS mouse hover/click options/dblclick/selection/drag/wheel/validation/cancel release');
+  await check(`await tab.goto(${JSON.stringify(base)});`, /^(?![\s\S]*(?:Error|error))/);
   await check(`await tab.query({css:'.duplicate'}).click()`, /AMBIGUOUS_LOCATOR/);
   await check(`var oldRef=(await tab.snapshot()).text.match(/\\[([^\\]]+)\\] button Replace me/)[1];await tab.evaluate('document.querySelector("#replace").outerHTML="<button id=replace>Replacement</button>"');await tab.query({ref:oldRef}).click();`, /STALE_REF/);
   await execute(`var binding=11;`);

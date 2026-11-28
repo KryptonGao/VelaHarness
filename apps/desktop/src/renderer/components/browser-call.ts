@@ -62,7 +62,7 @@ export function summarizeBrowserCode(code: string | undefined): BrowserStep[] {
   add(/\.(?:goto|navigate|reload|back|forward)\s*\(/, "open");
   add(/\.screenshot\s*\(/, "screenshot");
   add(new RegExp(String.raw`\.click${quoted}`), "click", (match) => match[1] ?? "");
-  add(/\.(?:click|dblclick|hover)\s*\(/, "click");
+  add(/\.(?:click|dblclick|hover|move|wheel|drag)\s*\(/, "click");
   add(/\.(?:fill|type|press|selectOption|check|uncheck)\s*\(/, "input");
   add(/\.snapshot\s*\(/, "snapshot");
   add(/\.(?:console|network|evaluate|eval|content|text)\s*\(/, "inspect");

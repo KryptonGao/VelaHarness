@@ -5,12 +5,54 @@ import type { BrowserAgentAction } from "../../../../packages/shared/src/browser
 import { normalizeElementSource, sensitiveAutocompleteSource } from "../../../../packages/shared/src/browser-annotation";
 import type { AnnotationRect, AnnotationViewport, BrowserAnnotationImage, ElementDescription } from "../../../../packages/shared/src/browser-annotation";
 
-export class BrowserCdpError extends Error {
-  constructor(public code: string, message: string) { super(message); this.name = "BrowserCdpError"; }
-  toJSON() { return { code: this.code, message: this.message }; }
-}
+import { BrowserCdpError } from "./browser-cdp-error";
+import {
+  MODIFIER_FLAGS, MOUSE_BUTTONS, checkArgCount, checkOptions, interpolatePath, parseButton, parseClickCount, parseDragPath, parseDragSteps,
+  parseModifiers, parsePoint, parsePosition, parseTimeout, parseWheelDelta, type MouseButton, type Point,
+} from "./browser-mouse";
+export { BrowserCdpError };
 type Frame = { id: string; parentId?: string; url: string; session?: string; context?: number };
 type Entry = Record<string, any> & { cursor: number; collectedAt: number };
+
+// Page-side helpers, defined once. Each is serialized into the page by ARIA_PRELUDE, so they must stay
+// self-contained (no outer references) and are shared by the snapshot, locators and element annotation.
+function ariaRole(el: Element): string {
+  const tag = el.tagName.toLowerCase();
+  const type = tag === "input" ? ((el as HTMLInputElement).type || "").toLowerCase() : "";
+  const implicit: Record<string, string> = { a: el.hasAttribute("href") ? "link" : "", button: "button", select: "combobox", textarea: "textbox", img: "img", nav: "navigation", ul: "list", ol: "list", li: "listitem", table: "table", form: "form", main: "main", header: "banner", footer: "contentinfo", h1: "heading", h2: "heading", h3: "heading", h4: "heading", h5: "heading", h6: "heading" };
+  const inputRoles: Record<string, string> = { checkbox: "checkbox", radio: "radio", button: "button", submit: "button", reset: "button", range: "slider" };
+  return el.getAttribute("role") || (tag === "input" ? inputRoles[type] || "textbox" : implicit[tag] || "");
+}
+/** aria-labelledby resolves ids inside the element's own root, so it also works within a Shadow Root. */
+function ariaLabelledBy(el: Element): string {
+  const root = el.getRootNode() as Document | ShadowRoot;
+  return (el.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean).map(id => root.getElementById?.(id)?.textContent || "").join(" ").trim();
+}
+/** Control state the Agent needs to verify an action: only states that apply to the element are present. */
+function ariaState(el: Element): Record<string, string | boolean> {
+  const out: Record<string, string | boolean> = {};
+  const attr = (name: string) => el.getAttribute(name);
+  const input = el as HTMLInputElement;
+  const type = el.tagName === "INPUT" ? (input.type || "").toLowerCase() : "";
+  const tri = (value: string | null) => (value === "mixed" ? "mixed" : value === "true" ? true : value === "false" ? false : undefined);
+  const checked = type === "checkbox" || type === "radio" ? (input.indeterminate ? "mixed" : input.checked) : tri(attr("aria-checked"));
+  if (checked !== undefined) out.checked = checked;
+  const selected = el.tagName === "OPTION" ? (el as HTMLOptionElement).selected : tri(attr("aria-selected"));
+  if (selected !== undefined) out.selected = selected;
+  const expanded = el.tagName === "DETAILS" ? (el as HTMLDetailsElement).open : tri(attr("aria-expanded"));
+  if (expanded !== undefined) out.expanded = expanded;
+  const pressed = tri(attr("aria-pressed"));
+  if (pressed !== undefined) out.pressed = pressed;
+  if ((el as HTMLButtonElement).disabled === true || attr("aria-disabled") === "true" || el.matches(":disabled")) out.disabled = true;
+  if (input.readOnly === true || attr("aria-readonly") === "true") out.readonly = true;
+  if (input.required === true || attr("aria-required") === "true") out.required = true;
+  if (type === "range") out.value = input.value; else if (attr("aria-valuenow") !== null) out.value = attr("aria-valuenow")!;
+  return out;
+}
+const ARIA_HELPERS = [ariaRole, ariaLabelledBy, ariaState].map(helper => helper.toString()).join("\n");
+const SNAPSHOT_LIMIT = 2000;
+/** A function declaration for Runtime.callFunctionOn that has the shared helpers in scope and keeps `this`. */
+const withAriaHelpers = (fn: Function) => `function (...args) { ${ARIA_HELPERS}\nreturn (${fn.toString()}).apply(this, args); }`;
 
 // Runs in an isolated world. References retain node identity, never a selector.
 function domOperation(operation: string, query: any, value: any, generation: string): any {
@@ -25,10 +67,27 @@ function domOperation(operation: string, query: any, value: any, generation: str
     }
   };
   walk(document);
-  const role = (n: Element) => n.getAttribute("role") || ({ BUTTON: "button", A: "link", SELECT: "combobox", TEXTAREA: "textbox" } as any)[n.tagName] || (n.tagName === "INPUT" ? ((n as HTMLInputElement).type === "checkbox" ? "checkbox" : "textbox") : "");
-  const name = (n: Element) => n.getAttribute("aria-label") || (n.getAttribute("aria-labelledby") || "").split(/\s+/).map(id => document.getElementById(id)?.textContent || "").join(" ").trim() || (n as HTMLInputElement).labels?.[0]?.textContent?.trim() || n.textContent?.trim() || n.getAttribute("alt") || "";
+  const role = (n: Element) => ariaRole(n);
+  const name = (n: Element) => n.getAttribute("aria-label") || ariaLabelledBy(n) || (n as HTMLInputElement).labels?.[0]?.textContent?.trim() || n.textContent?.trim() || n.getAttribute("alt")
+    || (n.tagName === "INPUT" && ["button", "submit", "reset"].includes((n as HTMLInputElement).type) ? (n as HTMLInputElement).value : "") || n.getAttribute("placeholder") || n.getAttribute("title") || "";
   const ref = (n: Element) => { for (const [key, node] of w.__velaNodes) if (node === n) return key; const key = `${generation}:${++w.__velaNext}`; w.__velaNodes.set(key, n); return key; };
-  if (operation === "snapshot") return { url: location.href, title: document.title, viewport: { width: innerWidth, height: innerHeight }, text: nodes.filter(n => role(n) || n.matches("input,textarea,select,[contenteditable],iframe,h1,h2,h3,p,li,label")).slice(0, 2000).map(n => `[${ref(n)}] ${role(n) || n.tagName.toLowerCase()} ${name(n).slice(0, 300)}`).join("\n") };
+  const states = (n: Element) => {
+    const st = ariaState(n); const tokens: string[] = [];
+    if ("checked" in st) tokens.push(st.checked === "mixed" ? "mixed" : st.checked ? "checked" : "unchecked");
+    if (st.selected === true) tokens.push("selected");
+    if ("expanded" in st) tokens.push(st.expanded ? "expanded" : "collapsed");
+    if (st.pressed === true || st.pressed === "mixed") tokens.push(st.pressed === true ? "pressed" : "pressed-mixed");
+    for (const flag of ["disabled", "readonly", "required"]) if (st[flag]) tokens.push(flag);
+    if (typeof st.value === "string") tokens.push(`value=${st.value.slice(0, 40)}`);
+    return tokens.length ? ` [${tokens.join(", ")}]` : "";
+  };
+  if (operation === "snapshot") {
+    const listed = nodes.filter(n => role(n) || n.matches("input,textarea,select,[contenteditable],iframe,h1,h2,h3,p,li,label"));
+    const lines = listed.slice(0, SNAPSHOT_LIMIT).map(n => `[${ref(n)}] ${role(n) || n.tagName.toLowerCase()} ${name(n).slice(0, 300)}${states(n)}`);
+    const omitted = listed.length - lines.length;
+    if (omitted > 0) lines.push(`… snapshot truncated: ${omitted} more of ${listed.length} nodes omitted; use query or evaluate to reach them`);
+    return { url: location.href, title: document.title, viewport: { width: innerWidth, height: innerHeight }, text: lines.join("\n"), truncated: omitted > 0, nodeCount: listed.length };
+  }
   let matches: Element[];
   if (query?.ref) { const n = w.__velaNodes.get(query.ref); if (!n?.isConnected || !query.ref.startsWith(`${generation}:`)) return { error: "STALE_REF" }; matches = [n]; }
   else if (query?.css) matches = nodes.filter(n => n.matches(query.css));
@@ -40,6 +99,17 @@ function domOperation(operation: string, query: any, value: any, generation: str
   const n = matches[0]!;
   if (operation === "read") return { value: n.matches("input,textarea") ? (n as HTMLInputElement).value : n.textContent || "" };
   if (operation === "query") return { ref: ref(n), role: role(n), name: name(n) };
+  if (operation === "state") {
+    // No scrolling or actionability checks: this is a read. Password and sensitive autofill values are never returned.
+    const box = n.getBoundingClientRect(); const style = getComputedStyle(n);
+    const sensitive = (n as HTMLInputElement).type === "password" || (n.getAttribute("autocomplete") || "").toLowerCase().split(/\s+/).some(token => new RegExp(value).test(token));
+    const st = ariaState(n);
+    const visible = !!box.width && !!box.height && style.visibility === "visible" && style.display !== "none";
+    const result: Record<string, any> = { ref: ref(n), role: role(n), name: name(n).slice(0, 300), visible, enabled: !st.disabled, ...st };
+    if (n.matches("input,textarea,select")) { if (sensitive) result.valueRedacted = true; else result.value = (n as HTMLInputElement).value; }
+    else if (!("value" in st)) result.text = (n.textContent || "").trim().slice(0, 300);
+    return result;
+  }
   n.scrollIntoView({ block: "center", inline: "center" });
   const r = n.getBoundingClientRect(); const style = getComputedStyle(n);
   if (!r.width || !r.height || style.visibility !== "visible" || style.display === "none" || (n as HTMLInputElement).disabled || n.getAttribute("aria-disabled") === "true" || n.closest("[inert]")) return { error: "NOT_ACTIONABLE" };
@@ -90,11 +160,8 @@ function elementProbe(this: Element, sensitivePattern: string): any {
   const type = tag === "input" ? ((el as HTMLInputElement).type || "").toLowerCase() : "";
   const pattern = new RegExp(sensitivePattern);
   const sensitive = type === "password" || (el.getAttribute("autocomplete") || "").toLowerCase().split(/\s+/).some(token => pattern.test(token));
-  const implicit: Record<string, string> = { a: el.hasAttribute("href") ? "link" : "", button: "button", select: "combobox", textarea: "textbox", img: "img", nav: "navigation", ul: "list", ol: "list", li: "listitem", table: "table", form: "form", main: "main", header: "banner", footer: "contentinfo", h1: "heading", h2: "heading", h3: "heading", h4: "heading", h5: "heading", h6: "heading" };
-  const inputRoles: Record<string, string> = { checkbox: "checkbox", radio: "radio", button: "button", submit: "button", reset: "button", range: "slider" };
-  const role = el.getAttribute("role") || (tag === "input" ? inputRoles[type] || "textbox" : implicit[tag] || "");
-  const root = el.getRootNode() as Document | ShadowRoot;
-  const labelledBy = (el.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean).map(id => root.getElementById?.(id)?.textContent || "").join(" ");
+  const role = ariaRole(el);
+  const labelledBy = ariaLabelledBy(el);
   const labels = (el as HTMLInputElement).labels;
   const label = el.getAttribute("aria-label") || labelledBy || (labels && labels[0]?.textContent) || el.getAttribute("placeholder") || el.getAttribute("alt") || el.getAttribute("title") || "";
   const skip = ["SCRIPT", "STYLE", "NOSCRIPT", "TEXTAREA", "SELECT", "INPUT", "OPTION", "TEMPLATE"];
@@ -346,6 +413,12 @@ function sensitiveProbe(sensitivePattern: string): number[][] {
   return found;
 }
 
+/** Browser Client method → pointer feedback kind; methods not listed use their own name. */
+const AGENT_ACTION_KINDS: Record<string, BrowserAgentAction["kind"]> = {
+  fill: "type", type: "type", selectOption: "select", dblclick: "click", hover: "hover", check: "click", uncheck: "click",
+  "mouse.click": "click", "mouse.dblclick": "click", "mouse.move": "hover", "mouse.wheel": "wheel", "mouse.drag": "drag",
+};
+
 export class BrowserCdp {
   private ready: Promise<void>;
   private invocation = new AsyncLocalStorage<AbortSignal | undefined>();
@@ -497,9 +570,10 @@ export class BrowserCdp {
     if (result.exceptionDetails) throw new BrowserCdpError("EVALUATION_FAILED", result.exceptionDetails.exception?.description || result.exceptionDetails.text);
     return result.result.value;
   }
-  private dom(op: string, query: any, value: any, frame: Frame) { return this.evaluate(`(${domOperation.toString()})(${JSON.stringify(op)},${JSON.stringify(query ?? null)},${JSON.stringify(value ?? null)},${JSON.stringify(`${frame.id}:${this.generation}`)})`, frame); }
-  private async locate(op: string, query: any, value: any, frame: Frame) {
-    const generation = this.generation; const deadline = Date.now() + 3000; let previous = "";
+  private dom(op: string, query: any, value: any, frame: Frame) { return this.evaluate(`(() => { ${ARIA_HELPERS}\nconst SNAPSHOT_LIMIT = ${SNAPSHOT_LIMIT};\nreturn (${domOperation.toString()})(${JSON.stringify(op)},${JSON.stringify(query ?? null)},${JSON.stringify(value ?? null)},${JSON.stringify(`${frame.id}:${this.generation}`)});
+})()`, frame); }
+  private async locate(op: string, query: any, value: any, frame: Frame, timeout = 3000) {
+    const generation = this.generation; const deadline = Date.now() + timeout; let previous = "";
     while (true) {
       if (generation !== this.generation) throw new BrowserCdpError("STALE_PAGE", "Page navigated during operation");
       const result = await this.dom(op === "query" ? op : "check", query, null, frame);
@@ -544,7 +618,7 @@ export class BrowserCdp {
       const viewport = await this.evaluate("({width: innerWidth, height: innerHeight})", this.frame());
       this.checkActive();
       if (generation !== this.generation) return;
-      const kind = ({ fill: "type", type: "type", selectOption: "select" } as const)[observer.method as 'fill' | 'type' | 'selectOption'] || observer.method;
+      const kind = AGENT_ACTION_KINDS[observer.method] ?? observer.method;
       observer.notify({ x, y, viewportWidth: viewport.width, viewportHeight: viewport.height, kind: kind as BrowserAgentAction['kind'] });
     } catch {
       // Optional visual telemetry must never prevent the underlying input.
@@ -584,8 +658,10 @@ export class BrowserCdp {
       return this.evaluate(`window.scrollBy(${JSON.stringify(Number(args[0]?.x) || 0)},${JSON.stringify(Number(args[0]?.y) || 0)})`, frame);
     }
     if (method === "press") {
+      checkArgCount(args, 3, method);
+      const timeout = parseTimeout(checkOptions(args[2], ["timeout"], method).timeout);
       if (args[0]) {
-        const result = await this.locate("focus", args[0], null, frame);
+        const result = await this.locate("focus", args[0], null, frame, timeout);
         if (result.error) throw new BrowserCdpError(result.error, "Cannot focus locator");
         await this.reportAction(result, frame);
       } else if (this.actionObserver.getStore()?.notify) {
@@ -594,35 +670,14 @@ export class BrowserCdp {
       }
       return this.press(args[1], frame.session);
     }
-    if (method === "click") {
-      const point = await this.locate(method, args[0], null, frame);
-      await this.reportAction(point, frame);
-
-      // Same-process child coordinates are local; lift them through frame owners.
-      let x = point.x, y = point.y, child = frame;
-      while (!frame.session && child.parentId) {
-        const parent = this.frame(child.parentId);
-        const viewport = await this.evaluate("({width: innerWidth, height: innerHeight})", child);
-        const owner = await this.send("DOM.getFrameOwner", { frameId: child.id }, parent.session);
-        const box = await this.send("DOM.getBoxModel", { backendNodeId: owner.backendNodeId }, parent.session);
-        const q = box.model.content;
-        if (!(viewport.width > 0 && viewport.height > 0) || q.length !== 8) throw new BrowserCdpError("INVALID_FRAME_GEOMETRY", "Frame geometry unavailable");
-        // Content quad maps CSS scale, rotation and skew. Reject perspective rather than misclick.
-        if (Math.abs(q[0] + q[4] - q[2] - q[6]) > 0.5 || Math.abs(q[1] + q[5] - q[3] - q[7]) > 0.5) throw new BrowserCdpError("UNSUPPORTED_FRAME_TRANSFORM", "Perspective iframe transforms are unsupported");
-        const u = x / viewport.width, v = y / viewport.height;
-        x = q[0] + u * (q[2] - q[0]) + v * (q[6] - q[0]);
-        y = q[1] + u * (q[3] - q[1]) + v * (q[7] - q[1]);
-        // CDP quads are relative to the root of the target session, including same-process ancestors.
-        if (!parent.session) break;
-        child = parent;
-        while (child.parentId && this.frame(child.parentId).session === child.session) child = this.frame(child.parentId);
-      }
-      await this.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 }, frame.session); await this.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 }, frame.session); return;
-    }
+    if (method === "click" || method === "dblclick" || method === "hover") return this.locatorMouse(method, args, frame);
+    if (method.startsWith("mouse.")) return this.mouse(method, args, frame);
     if (method === "fill" || method === "type") {
+      checkArgCount(args, 3, method);
+      const timeout = parseTimeout(checkOptions(args[2], ["timeout"], method).timeout);
       await this.send("Emulation.setFocusEmulationEnabled", { enabled: true }, frame.session);
-      await this.callActive("click", [args[0]], frame.id);
-      const located = await this.locate("focus", args[0], method, frame);
+      await this.callActive("click", [args[0], { timeout }], frame.id);
+      const located = await this.locate("focus", args[0], method, frame, timeout);
       if (located.error) throw new BrowserCdpError(located.error, "Cannot edit locator");
       const query = { ref: located.ref };
       const before = await this.dom("read", query, null, frame);
@@ -640,12 +695,189 @@ export class BrowserCdp {
         if (actual.value === expected) return;
         if (method === "type" && actual.value !== before.value) break;
         // Hidden renderer widgets can acknowledge their first input before focus is ready.
-        await this.callActive("click", [query], frame.id);
+        await this.callActive("click", [query, { timeout }], frame.id);
       }
       throw new BrowserCdpError("INPUT_FAILED", "Chromium did not apply the requested text input");
     }
-    if (method === "selectOption") { const result = await this.locate(method, args[0], args[1], frame); if (result.error) throw new BrowserCdpError(result.error, "Cannot select option"); await this.reportAction(result, frame); return; }
+    if (method === "state") { checkArgCount(args, 2, method); return this.readState(args[0], frame, parseTimeout(checkOptions(args[1], ["timeout"], method).timeout)); }
+    if (method === "waitFor") return this.waitFor(args, frame);
+    if (method === "check" || method === "uncheck") return this.setChecked(method === "check", method, args, frame);
+    if (method === "selectOption") { checkArgCount(args, 3, method); const result = await this.locate(method, args[0], args[1], frame, parseTimeout(checkOptions(args[2], ["timeout"], method).timeout)); if (result.error) throw new BrowserCdpError(result.error, "Cannot select option"); await this.reportAction(result, frame); return; }
     throw new BrowserCdpError("UNSUPPORTED_METHOD", `Unsupported browser method: ${method}`);
+  }
+
+  // ---- 状态读取、等待与带验证的操作。 ----
+  /** Current state of the one element a locator matches; waits up to `timeout` for it to exist. */
+  private async readState(query: any, frame: Frame, timeout: number): Promise<Record<string, any>> {
+    const deadline = Date.now() + timeout;
+    while (true) {
+      const result = await this.dom("state", query, sensitiveAutocompleteSource, frame);
+      if (!result.error) return result;
+      if (result.error !== "NOT_FOUND") throw new BrowserCdpError(result.error, `Locator failed: ${result.error}`);
+      if (Date.now() >= deadline) throw new BrowserCdpError("ACTION_TIMEOUT", "Locator did not match any element");
+      await this.wait(50);
+    }
+  }
+  /** Waits for attached, detached, visible or hidden. Unlike actions it tolerates navigation while waiting. */
+  private async waitFor(args: any[], frame: Frame) {
+    checkArgCount(args, 2, "waitFor");
+    const options = checkOptions(args[1], ["state", "timeout"], "waitFor");
+    const state = options.state === undefined ? "visible" : options.state;
+    if (typeof state !== "string" || !["attached", "detached", "visible", "hidden"].includes(state)) throw new BrowserCdpError("INVALID_ARGUMENT", "state must be attached, detached, visible or hidden");
+    const deadline = Date.now() + parseTimeout(options.timeout, 5000);
+    let note = "no element matched";
+    while (true) {
+      let result: any;
+      try { result = await this.dom("state", args[0], sensitiveAutocompleteSource, frame); }
+      catch (error) {
+        const code = (error as BrowserCdpError).code;
+        if (!["STALE_PAGE", "CONTEXT_UNAVAILABLE", "CDP_ERROR"].includes(code)) throw error;
+        note = String((error as Error).message);
+      }
+      if (result) {
+        if (result.error === "INVALID_QUERY") throw new BrowserCdpError("INVALID_QUERY", "Locator failed: INVALID_QUERY");
+        const gone = result.error === "NOT_FOUND" || result.error === "STALE_REF";
+        if (state === "attached" && !result.error) return result;
+        if (state === "visible" && !result.error && result.visible) return result;
+        if (state === "detached" && gone) return null;
+        if (state === "hidden" && (gone || (!result.error && !result.visible))) return null;
+        note = result.error === "AMBIGUOUS_LOCATOR" ? `the locator matches ${result.count} elements` : gone ? "no element matched" : result.visible ? "the element is visible" : "the element is not visible";
+      }
+      if (Date.now() >= deadline) throw new BrowserCdpError("ACTION_TIMEOUT", `Timed out waiting for the element to be ${state}: ${note}`);
+      await this.wait(50);
+    }
+  }
+  /** Clicks only when needed, then verifies the final state instead of trusting the click. */
+  private async setChecked(want: boolean, method: string, args: any[], frame: Frame) {
+    checkArgCount(args, 2, method);
+    const timeout = parseTimeout(checkOptions(args[1], ["timeout"], method).timeout);
+    const before = await this.readState(args[0], frame, timeout);
+    if (!("checked" in before)) throw new BrowserCdpError("NOT_CHECKABLE", `${method} requires a checkbox, a radio button or an element with aria-checked`);
+    if (before.checked === want) return { checked: want };
+    await this.callActive("click", [{ ref: before.ref }, { timeout }], frame.id);
+    const deadline = Date.now() + 1000;
+    while (true) {
+      const after = await this.dom("state", { ref: before.ref }, sensitiveAutocompleteSource, frame);
+      if (after.error) throw new BrowserCdpError(after.error, `Locator failed: ${after.error}`);
+      if (after.checked === want) return { checked: want };
+      if (Date.now() >= deadline) throw new BrowserCdpError("STATE_NOT_REACHED", `${method}: the element is still ${after.checked === "mixed" ? "mixed" : after.checked ? "checked" : "unchecked"} after the click`);
+      await this.wait(50);
+    }
+  }
+
+  // ---- 鼠标输入：定位器操作与坐标操作共用同一个指针输入层。 ----
+  /**
+   * Builds the frame-local → input-session mapping once, so a drag path costs one lookup instead of one per point.
+   * Same-process child coordinates are local; lift them through frame owners. OOPIF input uses its own session root.
+   */
+  private async inputMapper(frame: Frame): Promise<(point: Point) => Point> {
+    const steps: { width: number; height: number; q: number[] }[] = [];
+    let child = frame;
+    while (!frame.session && child.parentId) {
+      const parent = this.frame(child.parentId);
+      const viewport = await this.evaluate("({width: innerWidth, height: innerHeight})", child);
+      const owner = await this.send("DOM.getFrameOwner", { frameId: child.id }, parent.session);
+      const box = await this.send("DOM.getBoxModel", { backendNodeId: owner.backendNodeId }, parent.session);
+      const q = box.model.content as number[];
+      if (!(viewport.width > 0 && viewport.height > 0) || q.length !== 8) throw new BrowserCdpError("INVALID_FRAME_GEOMETRY", "Frame geometry unavailable");
+      // Content quad maps CSS scale, rotation and skew. Reject perspective rather than misclick.
+      if (Math.abs(q[0]! + q[4]! - q[2]! - q[6]!) > 0.5 || Math.abs(q[1]! + q[5]! - q[3]! - q[7]!) > 0.5) throw new BrowserCdpError("UNSUPPORTED_FRAME_TRANSFORM", "Perspective iframe transforms are unsupported");
+      steps.push({ width: viewport.width, height: viewport.height, q });
+      // CDP quads are relative to the root of the target session, including same-process ancestors.
+      if (!parent.session) break;
+      child = parent;
+      while (child.parentId && this.frame(child.parentId).session === child.session) child = this.frame(child.parentId);
+    }
+    return point => steps.reduce((p, { width, height, q }) => {
+      const u = p.x / width, v = p.y / height;
+      return { x: q[0]! + u * (q[2]! - q[0]!) + v * (q[6]! - q[0]!), y: q[1]! + u * (q[3]! - q[1]!) + v * (q[7]! - q[1]!) };
+    }, point);
+  }
+  private moveMouse(session: string | undefined, at: Point, modifiers: number, held?: MouseButton) {
+    return this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: at.x, y: at.y, button: held ?? "none", buttons: held ? MOUSE_BUTTONS[held] : 0, modifiers }, session);
+  }
+  /**
+   * Presses a button, runs `body` while it is held, and always releases it, even when the invocation was cancelled
+   * or the body failed, so a stuck button never leaks into later input. The release deliberately ignores the abort signal.
+   */
+  private async withButton(session: string | undefined, at: Point, button: MouseButton, modifiers: number, clickCount: number, body?: (move: (to: Point) => Promise<void>) => Promise<void>): Promise<void> {
+    let last = at;
+    const release = () => this.invocation.run(undefined, () => this.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: last.x, y: last.y, button, buttons: 0, clickCount, modifiers }, session));
+    try {
+      await this.send("Input.dispatchMouseEvent", { type: "mousePressed", x: at.x, y: at.y, button, buttons: MOUSE_BUTTONS[button], clickCount, modifiers }, session);
+      await body?.(async to => { last = to; await this.moveMouse(session, to, modifiers, button); });
+    } catch (error) {
+      await release().catch(() => {});
+      throw error;
+    }
+    await release();
+  }
+  private async clickAt(session: string | undefined, at: Point, button: MouseButton, clickCount: number, modifiers: number) {
+    await this.moveMouse(session, at, modifiers);
+    for (let count = 1; count <= clickCount; count++) await this.withButton(session, at, button, modifiers, count);
+  }
+  private async assertInViewport(points: Point[], frame: Frame) {
+    const viewport = await this.evaluate("({width: innerWidth, height: innerHeight})", frame);
+    for (const { x, y } of points) {
+      if (x < 0 || y < 0 || x > viewport.width || y > viewport.height) throw new BrowserCdpError("INVALID_ARGUMENT", `Point (${x}, ${y}) is outside the ${viewport.width}×${viewport.height} viewport`);
+    }
+  }
+  /** `click`, `dblclick` and `hover` on a located element. Options are validated before the page is touched. */
+  private async locatorMouse(method: "click" | "dblclick" | "hover", args: any[], frame: Frame) {
+    checkArgCount(args, 2, method);
+    const allowed = method === "click" ? ["button", "clickCount", "modifiers", "position", "timeout"] : method === "dblclick" ? ["button", "modifiers", "position", "timeout"] : ["modifiers", "position", "timeout"];
+    const options = checkOptions(args[1], allowed, method);
+    const timeout = parseTimeout(options.timeout);
+    const button = parseButton(options.button);
+    const clickCount = method === "dblclick" ? 2 : method === "click" ? parseClickCount(options.clickCount) : 0;
+    const modifiers = parseModifiers(options.modifiers);
+    const position = parsePosition(options.position);
+    const located = await this.locate("click", args[0], null, frame, timeout);
+    let point: Point = { x: located.x, y: located.y };
+    if (position) {
+      const [left, top, width, height] = located.rect as number[];
+      if (position.x < 0 || position.y < 0 || position.x > width! || position.y > height!) throw new BrowserCdpError("INVALID_ARGUMENT", "position is outside the element");
+      point = { x: left! + position.x, y: top! + position.y };
+    }
+    await this.reportAction(point, frame);
+    const at = (await this.inputMapper(frame))(point);
+    if (method === "hover") await this.moveMouse(frame.session, at, modifiers);
+    else await this.clickAt(frame.session, at, button, clickCount, modifiers);
+  }
+  /** Viewport-coordinate mouse input: `mouse.click/dblclick/move/wheel/drag`. Coordinates are local to the operated frame. */
+  private async mouse(method: string, args: any[], frame: Frame) {
+    const name = method.slice("mouse.".length);
+    if (name === "drag") {
+      checkArgCount(args, 2, method);
+      const options = checkOptions(args[1], ["button", "modifiers", "steps"], method);
+      const button = parseButton(options.button), modifiers = parseModifiers(options.modifiers), steps = parseDragSteps(options.steps);
+      const points = parseDragPath(args[0], steps);
+      await this.assertInViewport(points, frame);
+      await this.reportAction(points[0]!, frame);
+      const to = await this.inputMapper(frame);
+      const start = to(points[0]!), path = interpolatePath(points, steps).map(to);
+      await this.moveMouse(frame.session, start, modifiers);
+      await this.withButton(frame.session, start, button, modifiers, 1, async move => {
+        for (const next of path) await move(next);
+        await this.reportAction(points[points.length - 1]!, frame);
+      });
+      return;
+    }
+    if (!["click", "dblclick", "move", "wheel"].includes(name)) throw new BrowserCdpError("UNSUPPORTED_METHOD", `Unsupported browser method: ${method}`);
+    checkArgCount(args, 3, method);
+    const point = parsePoint(args[0], args[1]);
+    const options = checkOptions(args[2], name === "click" ? ["button", "clickCount", "modifiers"] : name === "dblclick" ? ["button", "modifiers"] : name === "move" ? ["modifiers"] : ["deltaX", "deltaY", "modifiers"], method);
+    const modifiers = parseModifiers(options.modifiers);
+    const button = name === "click" || name === "dblclick" ? parseButton(options.button) : "left";
+    const clickCount = name === "dblclick" ? 2 : name === "click" ? parseClickCount(options.clickCount) : 0;
+    const deltaX = name === "wheel" ? parseWheelDelta(options.deltaX, "deltaX") : 0, deltaY = name === "wheel" ? parseWheelDelta(options.deltaY, "deltaY") : 0;
+    if (name === "wheel" && deltaX === 0 && deltaY === 0) throw new BrowserCdpError("INVALID_ARGUMENT", "wheel requires a non-zero deltaX or deltaY");
+    await this.assertInViewport([point], frame);
+    await this.reportAction(point, frame);
+    const at = (await this.inputMapper(frame))(point);
+    if (name === "move") await this.moveMouse(frame.session, at, modifiers);
+    else if (name === "wheel") await this.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: at.x, y: at.y, deltaX, deltaY, modifiers }, frame.session);
+    else await this.clickAt(frame.session, at, button, clickCount, modifiers);
   }
 
   // ---- 元素批注：拾取、描述、跟踪与截图。全部走 CDP，不向页面注入脚本、不派发页面事件。 ----
@@ -775,7 +1007,7 @@ export class BrowserCdp {
     return this.annotate(async () => {
       const probe = await this.withNode(hit, async (objectId, session) => {
         const result = await this.send("Runtime.callFunctionOn", {
-          objectId, functionDeclaration: elementProbe.toString(), arguments: [{ value: sensitiveAutocompleteSource }], returnByValue: true,
+          objectId, functionDeclaration: withAriaHelpers(elementProbe), arguments: [{ value: sensitiveAutocompleteSource }], returnByValue: true,
         }, session);
         if (result.exceptionDetails) throw new BrowserCdpError("ELEMENT_UNAVAILABLE", "The element could not be described");
         return result.result.value;
@@ -872,7 +1104,7 @@ export class BrowserCdp {
   private async press(key: string, session?: string) {
     if (typeof key !== "string") throw new BrowserCdpError("INVALID_ARGUMENT", "press requires a key");
     const parts = key.split("+"); const name = parts.pop()!; let modifiers = 0;
-    for (const part of parts) { const flag = ({ Alt: 1, Control: 2, Meta: 4, Shift: 8, ControlOrMeta: process.platform === "darwin" ? 4 : 2 } as any)[part]; if (!flag) throw new BrowserCdpError("INVALID_KEY", `Unknown modifier ${part}`); modifiers |= flag; }
+    for (const part of parts) { const flag = Object.hasOwn(MODIFIER_FLAGS, part) ? MODIFIER_FLAGS[part] : 0; if (!flag) throw new BrowserCdpError("INVALID_KEY", `Unknown modifier ${part}`); modifiers |= flag; }
     const codes: Record<string, number> = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35, Space: 32 };
     const code = codes[name] || (name.length === 1 ? name.toUpperCase().charCodeAt(0) : 0);
     if (!code) throw new BrowserCdpError("INVALID_KEY", `Unsupported key ${name}`);

@@ -7,7 +7,19 @@ API (all remote operations are async):
 browser.tabs.list/open(url)/get(id)/selected()/select(id)/close(id).
 tab.url()/title()/goto(url)/back()/forward()/reload()/snapshot().
 tab.query({ref}|{role,name}|{text}|{css}) returns a locator with
-click()/fill(value)/type(text)/press(key)/selectOption(value).
+click(opts?)/dblclick(opts?)/hover(opts?)/fill(value)/type(text)/press(key)/selectOption(value)/
+check()/uncheck() (click only when needed, then verify the final state, else STATE_NOT_REACHED)/
+state() (role, name, visible, enabled, checked/selected/expanded/pressed, value; password values are redacted)/
+waitFor({state:"visible"|"hidden"|"attached"|"detached", timeout?}). Every locator method accepts a trailing
+{timeout} in ms (0-30000, default 3000) for how long to wait for the element; unknown options throw INVALID_ARGUMENT.
+Snapshot lines are "[ref] role name [states]"; a truncation line is added when the page has more than 2000 nodes.
+tab.waitForUrl(substring, {exact?, timeout?}) polls the tab URL (default 5000 ms).
+Locator mouse opts: {button:"left"|"right"|"middle"|"back"|"forward", clickCount:1-3 (click only),
+modifiers:["Shift","Control","Alt","Meta","ControlOrMeta"], position:{x,y} offset from the element's top-left}.
+tab.mouse works in viewport coordinates of the tab or frame: click(x,y,opts?)/dblclick(x,y,opts?)/
+move(x,y,{modifiers?})/wheel(x,y,{deltaX,deltaY,modifiers?}) (real wheel input at that point)/
+drag([{x,y},...],{button?,modifiers?,steps?}) (press at the first point, move along the path, release at the last).
+Unknown or invalid options throw INVALID_ARGUMENT and send no input. tab.scroll({x,y}) only scrolls the page by a delta.
 tab.frame(frameId) returns the same DOM interface for that frame.
 tab.press(key), scroll({x,y}), screenshot(), evaluate(expression,args?),
 console({since?,limit?}), network({since?,limit?}).
@@ -27,8 +39,24 @@ export function createBrowserClient(invoke: BrowserTransport) {
       result[method] = (...args: unknown[]) => call(method, ...args);
     }
     result.press = (key: string) => call("press", null, key);
+    result.mouse = Object.fromEntries(['click','dblclick','move','wheel','drag'].map(method => [method,
+      (...args: unknown[]) => call(`mouse.${method}`, ...args)]));
+    result.waitForUrl = async (match: string, options: { exact?: boolean; timeout?: number } = {}) => {
+      const fail = (code: string, message: string) => Object.assign(new Error(message), { code });
+      if (typeof match !== 'string' || !match) throw fail('INVALID_ARGUMENT', 'waitForUrl requires a non-empty string');
+      if (!options || typeof options !== 'object' || Object.keys(options).some(key => key !== 'exact' && key !== 'timeout')) throw fail('INVALID_ARGUMENT', 'waitForUrl supports only exact and timeout');
+      const timeout = options.timeout ?? 5000;
+      if (typeof timeout !== 'number' || !Number.isFinite(timeout) || timeout < 0 || timeout > 30000) throw fail('INVALID_ARGUMENT', 'timeout must be a number of milliseconds from 0 to 30000');
+      const deadline = Date.now() + timeout;
+      for (;;) {
+        const url = String(await call('url'));
+        if (options.exact ? url === match : url.includes(match)) return url;
+        if (Date.now() >= deadline) throw fail('ACTION_TIMEOUT', `Timed out waiting for the URL to ${options.exact ? 'equal' : 'contain'} ${match}; it is ${url}`);
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+    };
     result.query = (selector: unknown) => Object.fromEntries(
-      ['click','fill','type','press','selectOption'].map(method => [method,
+      ['click','dblclick','hover','fill','type','press','selectOption','check','uncheck','state','waitFor'].map(method => [method,
         (...args: unknown[]) => call(method, selector, ...args)]));
     return result;
   };

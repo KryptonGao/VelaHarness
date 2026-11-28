@@ -73,11 +73,51 @@ nodeRepl.emitImage(await tab.screenshot());
 Tabs expose `list`, `open(url)`, `get(id)`, `selected()`, `select(id)` and
 `close(id)`. A tab exposes `url`, `title`, `goto`, `back`, `forward`, `reload`,
 `snapshot`, `query`, `frame`, `press`, `scroll`, `screenshot`, `evaluate`,
-`console` and `network`. `query({ref}|{role,name}|{text}|{css})` returns a locator
-with `click`, `fill`, `type`, `press` and `selectOption`. `frame(frameId)` returns
+`console`, `network`, `mouse` and `waitForUrl`. `query({ref}|{role,name}|{text}|{css})`
+returns a locator with `click`, `dblclick`, `hover`, `fill`, `type`, `press`,
+`selectOption`, `check`, `uncheck`, `state` and `waitFor`. `frame(frameId)` returns
 the DOM interface scoped to that frame. Console/network accept `{since,limit}`;
 collection is bounded and does not automatically capture response bodies.
 Always inspect before acting and verify afterward. Await browser operations.
+
+## Mouse input
+
+Locator `click`, `dblclick` and `hover` take `{button, clickCount, modifiers,
+position, timeout}` (`dblclick` and `hover` accept the subset that applies).
+`button` is `left`, `right`, `middle`, `back` or `forward`; `clickCount` is 1–3;
+`position` is an offset from the element's top-left corner and must lie inside it.
+`tab.mouse` (also on `tab.frame(id)`) takes coordinates in the viewport of that
+tab or frame: `click(x, y, opts)`, `dblclick(x, y, opts)`, `move(x, y)`,
+`wheel(x, y, {deltaX, deltaY})` and `drag([{x, y}, ...], {button, modifiers, steps})`.
+`wheel` is real wheel input at a position; `scroll({x, y})` remains a page-level
+delta scroll. Every pointer action first moves the pointer, so `:hover` and
+`mouseover` fire before the press. A drag presses at the first point, moves along
+the interpolated path and releases at the last point inside one call.
+
+Locator and coordinate operations share one input layer. Frame coordinates are
+mapped through the owner content quad once per call; cross-process frames use their
+own session. Arguments are validated before the page is touched: unknown options,
+a bad `button`, non-finite or out-of-viewport coordinates, `clickCount` outside 1–3,
+or an oversized drag path throw `INVALID_ARGUMENT` and send no input. A pressed
+button is always released, including after cancellation, timeout or a failed move;
+modifiers travel with each event, so none is ever left held. Not covered: touch,
+multi-finger gestures, pen input, and HTML5 drag-and-drop (`DataTransfer`).
+
+## Page state and waiting
+
+The snapshot lists `[ref] role name [states]`. Roles, `aria-labelledby` (resolved
+inside the element's own Shadow Root) and states come from one set of page-side
+helpers shared with element annotations: radios, range inputs and submit buttons
+have their own roles, and `checked`, `selected`, `expanded`, `pressed`, `disabled`,
+`readonly`, `required` and a slider's value are shown. More than 2,000 listed nodes
+ends the snapshot with a truncation line and sets `truncated` and `nodeCount`.
+`state()` reads one element without scrolling or actionability checks (password and
+sensitive-autofill values are never returned). `waitFor({state, timeout})` waits for
+`visible`, `hidden`, `attached` or `detached` and tolerates navigation meanwhile;
+`tab.waitForUrl(text, {exact, timeout})` polls the tab URL. Every locator method
+accepts a trailing `{timeout}` in milliseconds (0–30,000, default 3,000) for how
+long to wait for the element. `check()` and `uncheck()` click only when needed and
+verify the final state, failing with `STATE_NOT_REACHED` or `NOT_CHECKABLE`.
 
 ## Ownership and lifecycle
 

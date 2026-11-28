@@ -159,7 +159,7 @@ export class BrowserHost {
       const guest = await this.waitGuest(tab,entry.abort.signal);
       guard(); const generation = tab.generation;
       if (['goto','back','forward','reload'].includes(method)) return this.navigation(tab,method, args[0] as string);
-      if (!['snapshot','click','fill','type','press','selectOption','scroll','screenshot','evaluate','console','network','query','frame'].includes(method)) throw new BrowserHostError('unsupported-method', 'Unsupported Browser Client method');
+      if (!['snapshot','click','dblclick','hover','mouse.click','mouse.dblclick','mouse.move','mouse.wheel','mouse.drag','fill','type','press','selectOption','check','uncheck','state','waitFor','scroll','screenshot','evaluate','console','network','query','frame'].includes(method)) throw new BrowserHostError('unsupported-method', 'Unsupported Browser Client method');
       guest.automation ??= this.automationFactory(guest.guest);
       const closeSignal = this.tabSignals.get(tab.id)!.signal;
       let result: unknown;
@@ -167,7 +167,7 @@ export class BrowserHost {
         result = await this.cancellable(guest.automation.call(method,args,frameId,entry.abort.signal, action => {
           // Adapter callbacks are scoped to this capability and page generation.
           if (entry.abort.signal.aborted || closeSignal.aborted || generation !== tab.generation) return;
-          if (!['click','fill','type','press','selectOption','scroll'].includes(method)) return;
+          if (!['click','dblclick','hover','mouse.click','mouse.dblclick','mouse.move','mouse.wheel','mouse.drag','fill','type','press','selectOption','check','uncheck','scroll'].includes(method)) return;
           this.showCursor(tab, context.invocationId, action);
         }),closeSignal,'tab-closed');
       } catch (error) {
@@ -179,7 +179,7 @@ export class BrowserHost {
       }
       guard();
       if (this.registry.list(context.windowId).find(t=>t.id===tab.id) !== tab || guest.guest.isDestroyed()) throw new BrowserHostError('tab-closed','Page was closed during the operation');
-      if (generation !== tab.generation && !['click','press','snapshot'].includes(method)) throw new BrowserHostError('page-changed','Page navigated during the operation');
+      if (generation !== tab.generation && !['click','dblclick','hover','mouse.click','mouse.dblclick','mouse.move','mouse.wheel','mouse.drag','check','uncheck','waitFor','press','snapshot'].includes(method)) throw new BrowserHostError('page-changed','Page navigated during the operation');
       return result;
     };
     return this.cancellable(execute(),entry.abort.signal);
@@ -236,7 +236,7 @@ export class BrowserHost {
   }
   private showCursor(tab: BrowserRecord, invocationId: string, action: BrowserAgentAction): void {
     if (![action.x,action.y,action.viewportWidth,action.viewportHeight].every(Number.isFinite) || action.viewportWidth <= 0 || action.viewportHeight <= 0) return;
-    if (!['click','type','press','select','scroll'].includes(action.kind)) return;
+    if (!['click','type','press','select','scroll','hover','drag','wheel'].includes(action.kind)) return;
     this.clearCursor(tab);
     tab.agentCursor = { ...action, sequence: ++this.cursorSequence, active: true };
     // Only the activity hint expires. The same pointer remains available for the next move.

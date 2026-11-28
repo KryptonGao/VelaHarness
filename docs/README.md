@@ -78,6 +78,7 @@
 | [requirements/agent-inbox.md](./requirements/agent-inbox.md) | 产品与开发者 | Agent Inbox 与常驻 Agent 需求：定位、阶段状态、关键约束、后续设计决定与验收；第一至第七阶段均已实现。 |
 | [requirements/resident-agent-autonomy.md](./requirements/resident-agent-autonomy.md) | 产品与开发者 | Resident Agent autonomy requirements: task results, follow-ups, and event-driven notifications are implemented in P1–P2; P3–P5 remain planned. |
 | [requirements/browser-annotations.md](./requirements/browser-annotations.md) | 产品与开发者 | 浏览器元素批注需求：在内置浏览器点选元素写批注，与“选中文字回复”共用卡片，随下一轮消息发送；P0–P2 分期、安全限制与验收；P0、框架源码定位与 Agent 读取复核已实现。 |
+| [requirements/browser-use-input-gaps.md](./requirements/browser-use-input-gaps.md) | 产品与开发者 | Browser Use 鼠标输入与调试能力差距：对标 Codex 内置浏览器，列出缺失的坐标点击、双击、悬停、路径拖拽、滚轮，静默忽略的点击选项，快照控件语义问题，以及 P0–P2 分期与验收；P0 已实现，P1 及以后尚未实现。 |
 | [requirements/competitive-gap-analysis.md](./requirements/competitive-gap-analysis.md) | 产品与开发者 | 竞品差距与新功能构想：对比 Codex、Claude Code、ZCode 缺失的能力，并按优先级列出构想；Historical proposal; Hooks implementation is documented separately. |
 
 ### 界面与设计参考

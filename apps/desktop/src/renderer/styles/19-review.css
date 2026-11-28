@@ -128,13 +128,15 @@
 .browser-agent-arrow { display: block; transform: translate(-1.5px, -1.5px); filter: drop-shadow(0 1px 2px rgb(0 0 0 / 35%)); }
 .browser-agent-feedback { position: absolute; left: -12px; top: -12px; width: 24px; height: 24px; border: 2px solid currentColor; border-radius: 50%; background: color-mix(in srgb, var(--accent-blue) 15%, transparent); animation: browser-agent-click 650ms ease-out both; }
 .is-type .browser-agent-feedback, .is-press .browser-agent-feedback, .is-select .browser-agent-feedback { animation: browser-agent-input 850ms ease-out both; }
-.is-scroll .browser-agent-feedback { width: 14px; height: 30px; left: -7px; top: -15px; border-radius: 9px; animation: browser-agent-scroll 700ms ease-out both; }
+.is-hover .browser-agent-feedback { animation: browser-agent-input 850ms ease-out both; }
+.is-drag .browser-agent-feedback { animation: browser-agent-click 900ms ease-out both; }
+.is-scroll .browser-agent-feedback, .is-wheel .browser-agent-feedback { width: 14px; height: 30px; left: -7px; top: -15px; border-radius: 9px; animation: browser-agent-scroll 700ms ease-out both; }
 @keyframes browser-agent-click { from { transform: scale(.5); opacity: .9; } to { transform: scale(2.2); opacity: 0; } }
 @keyframes browser-agent-input { 0%, 100% { transform: scale(.8); opacity: 0; } 35% { transform: scale(1.2); opacity: .8; } }
 @keyframes browser-agent-scroll { from { transform: translateY(-8px); opacity: .8; } to { transform: translateY(8px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   .browser-agent-pointer { transition: none; }
-  .browser-agent-feedback, .is-type .browser-agent-feedback, .is-press .browser-agent-feedback, .is-select .browser-agent-feedback, .is-scroll .browser-agent-feedback { animation: none; opacity: .45; }
+  .browser-agent-feedback, .is-type .browser-agent-feedback, .is-press .browser-agent-feedback, .is-select .browser-agent-feedback, .is-scroll .browser-agent-feedback, .is-wheel .browser-agent-feedback, .is-hover .browser-agent-feedback, .is-drag .browser-agent-feedback { animation: none; opacity: .45; }
 }
 
 .browser-operating { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 14px; font-size: calc(12px * var(--ui-scale)); color: var(--text-secondary); }

@@ -6,7 +6,7 @@ export interface BrowserAgentAction {
   y: number;
   viewportWidth: number;
   viewportHeight: number;
-  kind: 'click' | 'type' | 'press' | 'select' | 'scroll';
+  kind: 'click' | 'type' | 'press' | 'select' | 'scroll' | 'hover' | 'drag' | 'wheel';
 }
 export interface BrowserAgentCursor extends BrowserAgentAction {
   sequence: number;
