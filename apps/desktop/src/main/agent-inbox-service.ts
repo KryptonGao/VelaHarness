@@ -138,12 +138,16 @@ export class AgentInboxService {
     const archived = query.archived === true;
     const sorted = [...this.items.values()]
       .filter(item => (item.readState === "archived") === archived)
-      .filter(item => query.before === undefined || item.updatedAt < query.before)
+      .filter(item => query.before === undefined
+        || item.updatedAt < query.before
+        || (query.beforeId !== undefined && item.updatedAt === query.before && item.id > query.beforeId))
       .sort((a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? -1 : 1));
     const items = sorted.slice(0, limit);
+    const last = sorted.length > limit ? items[items.length - 1]! : null;
     return {
       items,
-      nextBefore: sorted.length > limit ? items[items.length - 1]!.updatedAt : null,
+      nextBefore: last ? last.updatedAt : null,
+      nextBeforeId: last ? last.id : null,
       badge: this.badge(),
       revision: this.revision,
       error: this.error,

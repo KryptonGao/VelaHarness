@@ -25,14 +25,26 @@ async function hasIdentity(cwd: string): Promise<boolean> {
   return name.code === 0 && name.stdout.trim() !== "" && email.code === 0 && email.stdout.trim() !== "";
 }
 
-/** 解析 `git diff --numstat -z`：每条 `added\tremoved\tpath`，二进制文件的数字是 `-`。 */
+/**
+ * 解析 `git diff --numstat -z`：普通条目是 `added\tremoved\tpath`，二进制文件的数字是 `-`。
+ * 重命名／复制条目的路径字段为空（`added\tremoved\t\0old\0new\0`），新路径在随后的第二个记录里。
+ */
 export function parseNumstat(output: string): { path: string; added: number; removed: number }[] {
   const entries: { path: string; added: number; removed: number }[] = [];
-  for (const record of output.split("\0")) {
+  const records = output.split("\0");
+  for (let index = 0; index < records.length; index += 1) {
+    const record = records[index]!;
     if (!record) continue;
-    const match = /^(\d+|-)\t(\d+|-)\t(.+)$/s.exec(record);
+    const match = /^(\d+|-)\t(\d+|-)\t(.*)$/s.exec(record);
     if (!match) continue;
-    entries.push({ path: match[3], added: match[1] === "-" ? 0 : Number(match[1]), removed: match[2] === "-" ? 0 : Number(match[2]) });
+    let path = match[3]!;
+    if (path === "") {
+      const newPath = records[index + 2];
+      index += 2;
+      if (!newPath) break;
+      path = newPath;
+    }
+    entries.push({ path, added: match[1] === "-" ? 0 : Number(match[1]), removed: match[2] === "-" ? 0 : Number(match[2]) });
   }
   return entries;
 }
@@ -58,7 +70,15 @@ export async function commitWorktreeChanges(cwd: string, base: string, message: 
   const stat = await runGit(cwd, ["diff", "--numstat", "-z", base, sha], 60_000);
   if (stat.code !== 0) throw new Error(firstLine(stat.stderr) ?? "无法统计 diff");
   const entries = parseNumstat(stat.stdout);
-  if (entries.length === 0) return { commitSha: null, files: [], added: 0, removed: 0 };
+  if (entries.length === 0) {
+    // 「有没有改动」以 git 自己的判断为准，不能只看展示用的统计能否解析出条目。
+    const differs = await runGit(cwd, ["diff", "--quiet", base, sha], 60_000);
+    if (differs.code === 0) return { commitSha: null, files: [], added: 0, removed: 0 };
+    if (differs.code !== 1) throw new Error(firstLine(differs.stderr) ?? "无法比较改动");
+    const names = await runGit(cwd, ["diff", "--name-only", "-z", base, sha], 60_000);
+    if (names.code !== 0) throw new Error(firstLine(names.stderr) ?? "无法统计 diff");
+    return { commitSha: sha, files: names.stdout.split("\0").filter(Boolean), added: 0, removed: 0 };
+  }
   return {
     commitSha: sha,
     files: entries.map(entry => entry.path),

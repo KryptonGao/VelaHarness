@@ -165,6 +165,10 @@ function parseQuery(raw: unknown): AgentInboxListQuery {
     if (typeof input.before !== "number" || !Number.isFinite(input.before)) throw new Error("参数不正确");
     query.before = input.before;
   }
+  if (input.beforeId !== undefined) {
+    if (typeof input.beforeId !== "string" || input.beforeId.length === 0 || input.beforeId.length > 200) throw new Error("参数不正确");
+    query.beforeId = input.beforeId;
+  }
   return query;
 }
 

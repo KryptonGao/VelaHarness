@@ -117,13 +117,17 @@ export type AgentInboxDecideResult =
 export interface AgentInboxListQuery {
   archived?: boolean;
   limit?: number;
-  /** 只返回 updatedAt 严格小于它的事项，用于翻页。 */
+  /** 翻页游标的时间戳部分：返回排在游标之后的事项（updatedAt 更小，或相同且 id 更大）。 */
   before?: number;
+  /** 翻页游标的 id 部分；与 `before` 一起使用，处理同一时间戳的多条事项。缺省时只返回 updatedAt 严格小于 before 的事项。 */
+  beforeId?: string;
 }
 
 export interface AgentInboxListResult {
   items: AgentInboxItem[];
+  /** 下一页游标（`before` + `beforeId`）；没有更多时均为 null。 */
   nextBefore: number | null;
+  nextBeforeId: string | null;
   badge: number;
   revision: number;
   /** 存储损坏等需要用户知道的错误。 */

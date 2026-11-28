@@ -18,6 +18,9 @@ export interface AgentInboxSnapshot {
   loadError: string | null;
 }
 
+/** 翻页的安全上限：本地事项总量有上限，远用不到这么多页。 */
+const maxPages = 100;
+
 const emptySnapshot: AgentInboxSnapshot = { items: [], badge: 0, error: null, loaded: false, loadError: null };
 
 /**
@@ -69,7 +72,7 @@ export class AgentInboxStore {
     const generation = ++this.generation;
     this.buffered = [];
     let result: AgentInboxListResult;
-    try { result = await this.api.list({}); }
+    try { result = await this.listAllPages(false); }
     catch (error) {
       if (generation !== this.generation) return;
       this.loadError = error instanceof Error ? error.message : String(error);
@@ -93,11 +96,30 @@ export class AgentInboxStore {
     this.publish();
   }
 
+  /**
+   * 沿 `nextBefore` / `nextBeforeId` 游标读完所有页：事项多于一页时，徽标统计的事项（可能是最旧的审批）
+   * 也必须能在列表里看到。头信息（修订号、徽标、错误）取第一页——之后的变更由推送补上。
+   */
+  private async listAllPages(archived: boolean): Promise<AgentInboxListResult> {
+    const first = await this.api.list(archived ? { archived: true } : {});
+    const items = [...first.items];
+    let page = first;
+    for (let pages = 1; page.nextBefore !== null && pages < maxPages; pages += 1) {
+      page = await this.api.list({
+        ...(archived ? { archived: true } : {}),
+        before: page.nextBefore,
+        ...(page.nextBeforeId === null ? {} : { beforeId: page.nextBeforeId }),
+      });
+      items.push(...page.items);
+    }
+    return { ...first, items };
+  }
+
   /** 进入归档视图时按需读取。 */
   async loadArchived(): Promise<void> {
     if (this.archivedLoaded) return;
     try {
-      const result = await this.api.list({ archived: true });
+      const result = await this.listAllPages(true);
       this.archivedLoaded = true;
       for (const item of result.items) this.put(item);
       this.publish();

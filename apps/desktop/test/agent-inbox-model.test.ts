@@ -79,7 +79,7 @@ const flush = () => new Promise<void>(resolve => setImmediate(resolve));
 
 it("store loads, applies contiguous pushes in place and takes the badge from the host", async () => {
   const a = item({ type: "approval", status: "pending" });
-  const fake = fakeApi({ items: [a], nextBefore: null, badge: 1, revision: 5, error: null });
+  const fake = fakeApi({ items: [a], nextBefore: null, nextBeforeId: null, badge: 1, revision: 5, error: null });
   const store = new AgentInboxStore(fake.api);
   const release = store.attach();
   await flush();
@@ -95,14 +95,14 @@ it("store loads, applies contiguous pushes in place and takes the badge from the
 
 it("store reloads on a revision gap and ignores stale or older pushes", async () => {
   const a = item({ type: "approval", status: "pending" });
-  const fake = fakeApi({ items: [a], nextBefore: null, badge: 1, revision: 5, error: null });
+  const fake = fakeApi({ items: [a], nextBefore: null, nextBeforeId: null, badge: 1, revision: 5, error: null });
   const store = new AgentInboxStore(fake.api);
   const release = store.attach();
   await flush();
   fake.emit({ revision: 4, upserts: [{ ...a, status: "rejected", revision: 9 }], badge: 0, error: null });
   assert.equal(store.getSnapshot().items[0]?.status, "pending", "an old push is ignored");
   const b = item({ type: "question", status: "pending" });
-  fake.setList({ items: [a, b], nextBefore: null, badge: 2, revision: 9, error: null });
+  fake.setList({ items: [a, b], nextBefore: null, nextBeforeId: null, badge: 2, revision: 9, error: null });
   fake.emit({ revision: 8, upserts: [b], badge: 2, error: null });
   await flush();
   assert.equal(fake.listCalls(), 2, "a gap triggers a full reload");
@@ -113,7 +113,7 @@ it("store reloads on a revision gap and ignores stale or older pushes", async ()
 
 it("store never lets an older business revision overwrite a newer one", async () => {
   const a = item({ type: "approval", status: "pending", revision: 1 });
-  const fake = fakeApi({ items: [a], nextBefore: null, badge: 1, revision: 1, error: null });
+  const fake = fakeApi({ items: [a], nextBefore: null, nextBeforeId: null, badge: 1, revision: 1, error: null });
   const store = new AgentInboxStore(fake.api);
   const release = store.attach();
   await flush();
@@ -127,7 +127,7 @@ it("store never lets an older business revision overwrite a newer one", async ()
 it("store keeps loaded archived items across reloads and reports load failures", async () => {
   const archived = item({ readState: "archived" });
   const live = item();
-  const fake = fakeApi({ items: [live, archived], nextBefore: null, badge: 0, revision: 1, error: null });
+  const fake = fakeApi({ items: [live, archived], nextBefore: null, nextBeforeId: null, badge: 0, revision: 1, error: null });
   const store = new AgentInboxStore(fake.api);
   const release = store.attach();
   await flush();
@@ -147,7 +147,7 @@ it("store keeps loaded archived items across reloads and reports load failures",
 it("store applies pushes that arrive while the first load is still in flight", async () => {
   const a = item({ type: "approval", status: "pending" });
   const b = item({ type: "question", status: "pending" });
-  const fake = fakeApi({ items: [a], nextBefore: null, badge: 1, revision: 5, error: null });
+  const fake = fakeApi({ items: [a], nextBefore: null, nextBeforeId: null, badge: 1, revision: 5, error: null });
   const store = new AgentInboxStore(fake.api);
   const release = store.attach();
   fake.emit({ revision: 6, upserts: [b], badge: 2, error: null });
@@ -155,4 +155,26 @@ it("store applies pushes that arrive while the first load is still in flight", a
   assert.deepEqual(store.getSnapshot().items.map(entry => entry.id).sort(), [a.id, b.id].sort());
   assert.equal(store.getSnapshot().badge, 2);
   release();
+});
+
+it("store follows the page cursor so items beyond the first page stay visible", async () => {
+  const all = Array.from({ length: 5 }, (_, index) => item({ updatedAt: 100 - index }));
+  const pages: AgentInboxListResult[] = [
+    { items: all.slice(0, 2), nextBefore: all[1]!.updatedAt, nextBeforeId: all[1]!.id, badge: 5, revision: 3, error: null },
+    { items: all.slice(2, 4), nextBefore: all[3]!.updatedAt, nextBeforeId: all[3]!.id, badge: 5, revision: 3, error: null },
+    { items: all.slice(4), nextBefore: null, nextBeforeId: null, badge: 5, revision: 3, error: null },
+  ];
+  const queries: Array<{ before?: number; beforeId?: string }> = [];
+  const api: AgentInboxApi = {
+    list: async query => { queries.push({ ...(query?.before === undefined ? {} : { before: query.before }), ...(query?.beforeId === undefined ? {} : { beforeId: query.beforeId }) }); return pages[queries.length - 1]!; },
+    get: async () => null,
+    decide: async () => ({ ok: false, reason: "stale", item: null }),
+    markRead: async () => null,
+    archive: async () => null,
+    subscribe: () => () => {},
+  } as unknown as AgentInboxApi;
+  const store = new AgentInboxStore(api);
+  await store.reload();
+  assert.equal(store.getSnapshot().items.length, 5);
+  assert.deepEqual(queries[2], { before: all[3]!.updatedAt, beforeId: all[3]!.id });
 });

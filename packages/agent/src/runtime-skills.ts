@@ -72,9 +72,11 @@ export class SkillLibrary {
     return scanExternalSkillSources(this.migrationOptions(cwd));
   }
 
-  /** 把选中的外部 Skill 复制到用户 Skill 目录。 */
-  migrate(cwd: string, ids: readonly string[]): Promise<SkillMigrationResult> {
-    return migrateExternalSkills(this.migrationOptions(cwd), ids);
+  /** 把选中的外部 Skill 复制到用户 Skill 目录；有文件落盘时递增修订号，已打开的会话下次发言前重新加载。 */
+  async migrate(cwd: string, ids: readonly string[]): Promise<SkillMigrationResult> {
+    const result = await migrateExternalSkills(this.migrationOptions(cwd), ids);
+    if (result.copied.length > 0 || result.replaced.length > 0) await this.changed();
+    return result;
   }
 
   /** 启动会话前读取一次停用列表；之后由变更操作刷新。 */

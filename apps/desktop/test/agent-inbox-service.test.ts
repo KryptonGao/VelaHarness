@@ -213,3 +213,20 @@ it("acknowledges errors without involving the host", async t => {
   assert.deepEqual(f.r.calls, []);
   await readdir(f.dir);
 });
+
+it("pages through items that share one timestamp without dropping any", async t => {
+  const f = await fixture(t);
+  for (let index = 0; index < 5; index += 1) {
+    f.service.upsert({ sourceEventId: `turn:c:${index}`, type: "result", origin: "turn", title: `t${index}`, summary: "s", detail: { kind: "text", text: "s" } });
+  }
+  const seen: string[] = [];
+  let page = f.service.list({ limit: 2 });
+  seen.push(...page.items.map(item => item.id));
+  while (page.nextBefore !== null) {
+    page = f.service.list({ limit: 2, before: page.nextBefore, ...(page.nextBeforeId === null ? {} : { beforeId: page.nextBeforeId }) });
+    assert.ok(page.items.length > 0, "a page with a cursor must not be empty");
+    seen.push(...page.items.map(item => item.id));
+  }
+  assert.equal(seen.length, 5);
+  assert.equal(new Set(seen).size, 5);
+});

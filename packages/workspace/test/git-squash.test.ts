@@ -73,6 +73,24 @@ describe("race git helpers", () => {
     assert.deepEqual(parseNumstat(""), []);
   });
 
+  it("parseNumstat 解析重命名条目：取新路径，并继续解析后面的条目", () => {
+    assert.deepEqual(parseNumstat("0\t0\t\0old.txt\0new.txt\0" + "2\t1\t\0a/x.txt\0b/x.txt\0" + "3\t1\tz.txt\0"), [
+      { path: "new.txt", added: 0, removed: 0 },
+      { path: "b/x.txt", added: 2, removed: 1 },
+      { path: "z.txt", added: 3, removed: 1 },
+    ]);
+  });
+
+  it("commitWorktreeChanges 把纯重命名算作有改动", async () => {
+    const root = await repo();
+    const base = (await currentHead(root)).sha;
+    const item = await lane(root, "rename");
+    await git(item.path, ["mv", "keep.txt", "kept.txt"]);
+    const result = await commitWorktreeChanges(item.path, base, "race: rename");
+    assert.match(result.commitSha ?? "", /^[0-9a-f]{40}$/);
+    assert.deepEqual(result.files, ["kept.txt"]);
+  });
+
   it("commitWorktreeChanges 统计新增、修改与删除，并在无变更时返回 null", async () => {
     const root = await repo();
     const base = (await currentHead(root)).sha;
