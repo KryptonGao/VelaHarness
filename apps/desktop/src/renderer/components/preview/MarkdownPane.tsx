@@ -22,6 +22,8 @@ import { splitFrontmatter, type FrontmatterEntry } from "./markdown-frontmatter"
 import { highlightSnippet, languageForFence, type ThemedToken } from "./highlighter";
 import { tr } from "../../locale";
 import { useFilePreview } from "./FilePreviewContext";
+import { MermaidBlock } from "../MermaidBlock";
+import { isMermaidLanguage } from "../mermaid-source";
 
 const remarkPlugins = [remarkGfm, remarkBreaks];
 const fontStyleMask = { italic: 1, bold: 2 } as const;
@@ -258,6 +260,7 @@ function PreviewCode({
   const end = node?.position?.end?.line;
   const isBlock = Boolean(className) || text.includes("\n") || (start != null && end != null && end > start);
   if (isBlock) {
+    if (isMermaidLanguage(className)) return <MermaidBlock code={text} />;
     const info = languageName(className);
     return <FencedCode info={info} code={text} />;
   }

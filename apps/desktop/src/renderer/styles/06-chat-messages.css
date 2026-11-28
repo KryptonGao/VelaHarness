@@ -126,6 +126,57 @@
   padding: 0;
   white-space: pre;
 }
+.md-content .md-mermaid-frame {
+  position: relative;
+  margin: 0.55em 0;
+  border-radius: 10px;
+  background: var(--bg-code);
+}
+.md-content .md-mermaid-frame:focus-visible { outline: none; }
+.md-content .md-mermaid-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 140ms var(--motion-ease-enter);
+}
+.md-content .md-mermaid-action {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: color 120ms;
+}
+.md-content .md-mermaid-action:hover { color: var(--text-primary); }
+.md-content .md-mermaid-frame:hover .md-mermaid-actions,
+.md-content .md-mermaid-actions:focus-within { opacity: 1; }
+/* 源码视图沿用代码块外观,框架只负责定位右上角的切换按钮。 */
+.md-content .md-mermaid-frame.is-source { background: none; }
+.md-content .md-mermaid-frame.is-source pre { margin: 0; }
+.md-content .md-mermaid {
+  padding: 12px 14px;
+  border-radius: inherit;
+  overflow-x: auto;
+  text-align: center;
+  line-height: 1;
+}
+.md-content .md-mermaid svg {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  height: auto;
+}
+.md-content .md-mermaid-source.is-failed {
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
 .user-bubble .md-content pre,
 .user-bubble .md-content :not(pre) > code {
   background: var(--bg-elevated);

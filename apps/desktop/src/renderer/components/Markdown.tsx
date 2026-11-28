@@ -11,6 +11,8 @@ import { useReducedMotion } from "../hooks/useMotionPresence";
 import { useFilePreview, type FilePreviewContextValue } from "./preview/FilePreviewContext";
 import { tr, useAppLocale } from "../locale";
 import { ConversationLinkContext } from "./ConversationLinkContext";
+import { MermaidBlock, MermaidStreamingContext } from "./MermaidBlock";
+import { mermaidSourceFromPre } from "./mermaid-source";
 
 const remarkPlugins = [remarkGfm, remarkBreaks, remarkScriptGap];
 
@@ -35,7 +37,15 @@ const baseComponents: Components = {
   a: MarkdownLink,
   img: MarkdownImage,
   table: MarkdownTable,
+  pre: MarkdownPre,
 };
+
+/** ```mermaid 代码块渲染成图表,其余代码块保持原样。 */
+function MarkdownPre({ node, children }: { node?: unknown; children?: ReactNode }) {
+  const mermaid = mermaidSourceFromPre(node);
+  if (mermaid !== null) return <MermaidBlock code={mermaid} />;
+  return <pre>{children}</pre>;
+}
 
 /** 有预览上下文时,内联代码若是工作区里的真实文件路径就变成可点击引用。 */
 function withFileReference(preview: FilePreviewContextValue): Components {
@@ -196,9 +206,11 @@ const MarkdownBlockView = memo(function MarkdownBlockView({ text, components, en
     [components, trailingEnd, trailing],
   );
   return <div className={`md-block${fade ? ` fade-${fade}` : ""}${arrival.current && motionAllowed && !fade ? " is-entering" : ""}`}>
+    <MermaidStreamingContext.Provider value={completing}>
     <ReactMarkdown remarkPlugins={plugins} urlTransform={localImages ? safeLinkTransform : safeUrl} components={blockComponents}>
       {completing && fade && motionAllowed ? completeInline(text) : text}
     </ReactMarkdown>
+    </MermaidStreamingContext.Provider>
     {trailing !== undefined && trailingEnd === undefined ? trailing : null}
   </div>;
 });
