@@ -19,6 +19,9 @@ export class QuestionManager {
   private readonly listeners = new Set<QuestionListener>();
   /** conversationId -> 前一个提问完全了结(含事件发出)后的 Promise,用来串行排队。 */
   private readonly queues = new Map<string, Promise<void>>();
+  /** 取消代数:cancelConversation 递增对应对话,cancelAll 递增全局;排队中的提问据此判断自己是否已被取消。 */
+  private readonly conversationEpochs = new Map<string, number>();
+  private globalEpoch = 0;
 
   subscribe(listener: QuestionListener): () => void {
     this.listeners.add(listener);
@@ -31,10 +34,11 @@ export class QuestionManager {
     const previous = this.queues.get(conversationId) ?? Promise.resolve();
     const release = withResolvers<void>();
     this.queues.set(conversationId, release.promise);
-    return previous.then(
-      () => this.emitRequest(conversationId, input),
-      () => this.emitRequest(conversationId, input),
-    ).finally(() => {
+    const epoch = this.epochOf(conversationId);
+    const run = (): Promise<string | null> =>
+      // 排队期间被取消(用户点停止)的提问不再推送,直接以 null 了结。
+      this.epochOf(conversationId) === epoch ? this.emitRequest(conversationId, input) : Promise.resolve(null);
+    return previous.then(run, run).finally(() => {
       if (this.queues.get(conversationId) === release.promise) this.queues.delete(conversationId);
       release.resolve();
     });
@@ -52,6 +56,7 @@ export class QuestionManager {
 
   /** 中断某个对话的全部待答问题(用户点停止时)。 */
   cancelConversation(conversationId: string): void {
+    this.conversationEpochs.set(conversationId, (this.conversationEpochs.get(conversationId) ?? 0) + 1);
     for (const [id, pending] of [...this.pending]) {
       if (pending.conversationId !== conversationId) continue;
       this.pending.delete(id);
@@ -61,11 +66,16 @@ export class QuestionManager {
   }
 
   cancelAll(): void {
+    this.globalEpoch += 1;
     for (const [id, pending] of [...this.pending]) {
       this.pending.delete(id);
       this.emit({ type: "resolved", id, answer: null });
       pending.resolve(null);
     }
+  }
+
+  private epochOf(conversationId: string): string {
+    return `${this.globalEpoch}:${this.conversationEpochs.get(conversationId) ?? 0}`;
   }
 
   private emitRequest(

@@ -90,6 +90,47 @@ describe("QuestionManager", () => {
     assert.equal(await second, null);
   });
 
+  it("cancelConversation 同时取消排队中的后续提问,且不再推送", async () => {
+    const manager = new QuestionManager();
+    const requests = recordRequests(manager);
+    const events: string[] = [];
+    manager.subscribe((event) => events.push(event.type));
+    const first = ask(manager, "c1", "当前问题");
+    const second = ask(manager, "c1", "排队问题");
+    const other = ask(manager, "c2", "其他对话");
+    await tick();
+    manager.cancelConversation("c1");
+    assert.equal(await first, null);
+    assert.equal(await second, null);
+    await tick();
+    assert.deepEqual(
+      requests.map((request) => request.question),
+      ["当前问题", "其他对话"],
+    );
+    assert.deepEqual(events, ["request", "request", "resolved"]);
+    // 取消之后的新提问不受影响;其他对话也不被牵连。
+    const later = ask(manager, "c1", "取消后的新问题");
+    await tick();
+    assert.equal(requests[requests.length - 1].question, "取消后的新问题");
+    manager.reply(requests[requests.length - 1].id, "好");
+    assert.equal(await later, "好");
+    manager.reply(requests[1].id, "仍在等待");
+    assert.equal(await other, "仍在等待");
+  });
+
+  it("cancelAll 取消所有对话排队中的提问", async () => {
+    const manager = new QuestionManager();
+    const requests = recordRequests(manager);
+    const first = ask(manager, "c1", "当前");
+    const queued = ask(manager, "c1", "排队");
+    await tick();
+    manager.cancelAll();
+    assert.equal(await first, null);
+    assert.equal(await queued, null);
+    await tick();
+    assert.equal(requests.length, 1);
+  });
+
   it("resolved 事件先发出再兑现 Promise", async () => {
     const manager = new QuestionManager();
     const requests = recordRequests(manager);
