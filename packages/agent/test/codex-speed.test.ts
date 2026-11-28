@@ -148,7 +148,7 @@ test("last-used chats inherit the Codex tier in both the snapshot and the outgoi
 test("re-entering a chat restores its last send, not an unsent picker change or another chat's model", async t => {
   const { runtime, cwd, provider, model, bodies, openRuntime } = await setupCodex(t);
   const other = (await runtime.getCatalog()).models.find(item => item.provider === provider && item.available && item.id !== model)!;
-  await runtime.saveAgentSettings({ ...await runtime.getAgentSettings(), provider, modelId: other.id });
+  await runtime.saveAgentSettings({ ...await runtime.getAgentSettings(), provider, modelId: other.id, newConversationSelection: "default" });
   const first = (await runtime.createConversation(cwd)).id!;
   await runtime.renameConversation(first, "First");
   await runtime.selectModel(provider, model, first);

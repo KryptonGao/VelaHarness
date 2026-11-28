@@ -25,7 +25,7 @@ describe("new conversation selection settings", () => {
       provider: null,
       modelId: null,
       thinkingLevel: "medium",
-      newConversationSelection: "default",
+      newConversationSelection: "lastUsed",
       instructions: "",
       subagentModels: [],
       subagentNamingStyle: "practical",
@@ -90,14 +90,14 @@ describe("new conversation selection settings", () => {
       lastUsed: { provider: "openai", modelId: "", thinkingLevel: "nope" },
     }));
     const directory = await ModelDirectory.open(dir);
-    assert.equal(directory.getSettings().newConversationSelection, "default");
+    assert.equal(directory.getSettings().newConversationSelection, "lastUsed");
     assert.equal(directory.getSettings().thinkingLevel, "low");
     assert.equal(directory.lastUsedThinkingLevel(), "medium");
     assert.equal(directory.availableLastUsed(), undefined);
 
     await writeFile(join(dir, "selection.json"), "not json");
     const broken = await ModelDirectory.open(dir);
-    assert.equal(broken.getSettings().newConversationSelection, "default");
+    assert.equal(broken.getSettings().newConversationSelection, "lastUsed");
     assert.equal(broken.getSettings().thinkingLevel, "medium");
   });
 

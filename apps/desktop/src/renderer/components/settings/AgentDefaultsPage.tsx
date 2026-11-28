@@ -210,7 +210,7 @@ export function AgentDefaultsPage({
       <SettingsBlock id="new-conversation" title={text.newConversation} hint={text.newConversationHint} layout="inline">
         <Segmented
           label={text.newConversation}
-          value={settings?.newConversationSelection ?? "default"}
+          value={settings?.newConversationSelection ?? "lastUsed"}
           options={newConversationChoices}
           onChange={(value) => persist({ newConversationSelection: value })}
         />

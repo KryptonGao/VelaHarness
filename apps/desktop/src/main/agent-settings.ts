@@ -56,8 +56,8 @@ export function parseAgentSettings(raw: unknown): AgentSettings {
 }
 
 function parseNewConversationSelection(value: unknown): NewConversationSelection {
-  // 旧版本没有这个字段,按「设置默认」处理。
-  if (value === undefined || value === null || value === "") return "default";
+  // 没有这个字段时按「上次使用」处理。
+  if (value === undefined || value === null || value === "") return "lastUsed";
   if (value === "default" || value === "lastUsed") return value;
   throw new Error("新对话的默认选择不正确");
 }

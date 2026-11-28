@@ -128,7 +128,7 @@ export class ModelDirectory {
     provider: null,
     modelId: null,
     thinkingLevel: defaultThinkingLevel,
-    newConversationSelection: "default",
+    newConversationSelection: "lastUsed",
     instructions: "",
     subagentModels: [],
     subagentNamingStyle: "practical",
@@ -440,7 +440,7 @@ export class ModelDirectory {
     if (!isThinkingLevel(input.thinkingLevel)) throw new Error("不支持这个思考强度");
     const newConversationSelection = isNewConversationSelection(input.newConversationSelection)
       ? input.newConversationSelection
-      : "default";
+      : "lastUsed";
     const instructions = normalizeInstructions(input.instructions);
     const hasProvider = Boolean(input.provider);
     const hasModel = Boolean(input.modelId);
@@ -775,7 +775,7 @@ export class ModelDirectory {
       const newConversationSelection =
         typeof record.newConversationSelection === "string" && isNewConversationSelection(record.newConversationSelection)
           ? record.newConversationSelection
-          : "default";
+          : "lastUsed";
       return {
         selection: {
           provider, modelId, thinkingLevel, newConversationSelection,

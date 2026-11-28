@@ -3518,7 +3518,7 @@ export class AgentRuntime {
     const selection = this.conversationSelection(directory);
     const previous = history && this.availableSentModel(directory, history);
     if (previous && (previous.provider !== selection.model?.provider || previous.id !== selection.model.id)) {
-      return { model: previous, thinkingLevel: clampToModel(previous, directory.selection.thinkingLevel) };
+      return { model: previous, thinkingLevel: clampToModel(previous, selection.thinkingLevel) };
     }
     const { model, codexSpeed } = selection;
     if (!model || !codexSpeed || codexSpeed === "standard") return selection;

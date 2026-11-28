@@ -202,7 +202,7 @@ export function OnboardingView({ preferences, models, project, mode = "full", in
       },
       () => {
         if (!active) return;
-        setSavedAgentSettings({ provider: null, modelId: null, thinkingLevel: "medium", newConversationSelection: "default", instructions: "" });
+        setSavedAgentSettings({ provider: null, modelId: null, thinkingLevel: "medium", newConversationSelection: "lastUsed", instructions: "" });
         setSettingsLoaded(true);
       },
     );
@@ -419,7 +419,7 @@ export function OnboardingView({ preferences, models, project, mode = "full", in
         provider: selectedProvider.id,
         modelId: selectedModel.id,
         thinkingLevel: normalizedThinking,
-        newConversationSelection: savedAgentSettings?.newConversationSelection ?? "default",
+        newConversationSelection: savedAgentSettings?.newConversationSelection ?? "lastUsed",
         instructions: savedAgentSettings?.instructions ?? "",
       };
       setSavedAgentSettings(await window.vela.saveAgentSettings(nextSettings));
