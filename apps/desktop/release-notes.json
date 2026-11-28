@@ -1,134 +1,139 @@
 {
-  "version": "1.3.3",
+  "version": "1.3.4",
   "locales": {
     "en": {
-      "summary": "See every action's result in window toasts, resume your workbench tabs and layout, keep the chat title pinned in the fullscreen workbench, and reset hidden settings in one click.",
+      "summary": "Search every conversation's messages and tool output, see Mermaid code blocks as diagrams, and let Browser Use drive the mouse. New conversations also start on your last used model.",
       "highlights": [
         {
-          "title": "Action toasts",
-          "body": "Chat, Git, pull request, workspace, settings and agent actions report their result in a window toast, and archiving offers Undo."
+          "title": "Full-text chat search",
+          "body": "Search message bodies, tool calls and tool output, including archived chats, with project and date filters. Results stream in newest first."
         },
         {
-          "title": "Workbench restored",
-          "body": "Reopening a conversation brings back its workbench tabs and layout, and tabs now open and close with motion."
+          "title": "Mermaid diagrams",
+          "body": "Mermaid code blocks render as diagrams in chat and in the Markdown preview."
         },
         {
-          "title": "Fullscreen workbench",
-          "body": "The chat title and actions stay pinned in the fullscreen workbench, with a smooth view transition."
+          "title": "Browser Use mouse input",
+          "body": "Browser Use can click, double-click, hover, scroll and drag with the mouse, and check page state before acting."
         },
         {
-          "title": "Reset hidden settings",
-          "body": "Interface settings can reset the hidden desktop settings to their defaults. Subagent cards show per-agent diff line counts."
+          "title": "Remembers your model",
+          "body": "New conversations default to the model you used last, and reopening a conversation keeps its thinking level."
         }
       ],
       "improvements": [
-        "Chat information cards and file preview toolbars are simpler, and the Environment card is hidden by default.",
-        "The main and subagent composers share the same margins, and live run status and change summaries stay aligned with them.",
-        "Greetings, counts and validation messages follow the interface language."
+        "Dialogs share one consistent look, and question cards, file deletions and tool icons are refined.",
+        "Agents waiting on a follow-up no longer block other agents, stopping a conversation cancels its queued questions, and the Agent Inbox loads every page.",
+        "New worktrees start from the checkout they were created from, and adding a provider no longer hangs behind a pending sign-in.",
+        "The interface saves and reads its settings faster."
       ]
     },
     "zh-CN": {
-      "summary": "每个操作的结果都会以窗口 Toast 提示，恢复工作台标签页与布局，全屏工作台中固定显示对话标题，并可一键重置隐藏设置。",
+      "summary": "可搜索所有对话的消息和工具输出，Mermaid 代码块会渲染为图表，浏览器操作可使用鼠标，新对话还会默认使用你上次用过的模型。",
       "highlights": [
         {
-          "title": "操作 Toast",
-          "body": "对话、Git、拉取请求、工作区、设置和代理等操作都会以窗口 Toast 反馈结果，归档对话时可撤销。"
+          "title": "全文对话搜索",
+          "body": "可搜索消息正文、工具调用和工具输出（包括已归档的对话），并支持按项目和日期筛选，结果按时间从新到旧实时呈现。"
         },
         {
-          "title": "恢复工作台",
-          "body": "重新打开对话时会恢复其工作台标签页与布局，标签页的打开和关闭也带有动画。"
+          "title": "Mermaid 图表",
+          "body": "Mermaid 代码块会在对话和 Markdown 预览中渲染为图表。"
         },
         {
-          "title": "全屏工作台",
-          "body": "全屏工作台中会固定显示对话标题和操作，进出时带有平滑的视图过渡。"
+          "title": "浏览器操作鼠标输入",
+          "body": "浏览器操作可使用鼠标点击、双击、悬停、滚动和拖拽，并会在操作前检查页面状态。"
         },
         {
-          "title": "重置隐藏设置",
-          "body": "界面设置可将隐藏的桌面设置恢复为默认值。子代理卡片会显示各代理的差异行数。"
+          "title": "记住上次的模型",
+          "body": "新对话默认使用你上次用过的模型，重新打开对话时会保留其思考等级。"
         }
       ],
       "improvements": [
-        "对话信息卡片和文件预览工具栏更简洁，「环境」卡片默认隐藏。",
-        "主对话与子代理对话的输入框边距一致，实时运行状态和更改摘要与输入框保持对齐。",
-        "问候语、数量和校验消息会跟随界面语言。"
+        "各类对话框外观统一，并优化了提问卡片、文件删除显示和工具图标。",
+        "等待后续任务的代理不再阻塞其他代理，停止对话会取消排队中的提问，代理收件箱会加载全部分页。",
+        "新建工作树会基于其来源检出创建，添加提供方不再被未完成的登录卡住。",
+        "界面设置的保存和读取更快。"
       ]
     },
     "zh-TW": {
-      "summary": "每個操作的結果都會以視窗 Toast 提示，還原工作台分頁與版面，全螢幕工作台中固定顯示對話標題，並可一鍵重設隱藏設定。",
+      "summary": "可搜尋所有對話的訊息與工具輸出，Mermaid 程式碼區塊會轉譯為圖表，瀏覽器操作可使用滑鼠，新對話也會預設使用你上次用過的模型。",
       "highlights": [
         {
-          "title": "操作 Toast",
-          "body": "對話、Git、拉取請求、工作區、設定與代理等操作都會以視窗 Toast 回報結果，封存對話時可復原。"
+          "title": "全文對話搜尋",
+          "body": "可搜尋訊息內文、工具呼叫與工具輸出（包含已封存的對話），並支援依專案與日期篩選，結果由新到舊即時呈現。"
         },
         {
-          "title": "還原工作台",
-          "body": "重新開啟對話時會還原其工作台分頁與版面，分頁的開啟與關閉也帶有動畫。"
+          "title": "Mermaid 圖表",
+          "body": "Mermaid 程式碼區塊會在對話與 Markdown 預覽中轉譯為圖表。"
         },
         {
-          "title": "全螢幕工作台",
-          "body": "全螢幕工作台中會固定顯示對話標題與操作，進出時帶有流暢的檢視轉場。"
+          "title": "瀏覽器操作滑鼠輸入",
+          "body": "瀏覽器操作可使用滑鼠點擊、雙擊、懸停、捲動與拖曳，並會在操作前檢查頁面狀態。"
         },
         {
-          "title": "重設隱藏設定",
-          "body": "介面設定可將隱藏的桌面設定還原為預設值。子代理卡片會顯示各代理的差異行數。"
+          "title": "記住上次的模型",
+          "body": "新對話預設使用你上次用過的模型，重新開啟對話時會保留其思考等級。"
         }
       ],
       "improvements": [
-        "對話資訊卡片與檔案預覽工具列更簡潔，「環境」卡片預設隱藏。",
-        "主對話與子代理對話的輸入框邊距一致，即時執行狀態與變更摘要與輸入框保持對齊。",
-        "問候語、數量與驗證訊息會跟隨介面語言。"
+        "各類對話框外觀一致，並調整了提問卡片、檔案刪除顯示與工具圖示。",
+        "等待後續任務的代理不再阻塞其他代理，停止對話會取消排隊中的提問，代理收件匣會載入全部分頁。",
+        "新建工作樹會以其來源檢出為基礎，新增提供者不再被未完成的登入卡住。",
+        "介面設定的儲存與讀取更快。"
       ]
     },
     "ja": {
-      "summary": "すべての操作の結果をウィンドウトーストで確認でき、ワークベンチのタブとレイアウトを復元し、全画面ワークベンチでもチャットのタイトルを固定表示し、非表示設定をワンクリックでリセットできます。",
+      "summary": "すべての会話のメッセージとツール出力を検索でき、Mermaid コードブロックを図として表示し、Browser Use でマウス操作ができます。新しい会話は前回使ったモデルで始まります。",
       "highlights": [
         {
-          "title": "操作トースト",
-          "body": "チャット、Git、プルリクエスト、ワークスペース、設定、エージェントの操作結果をウィンドウトーストで通知し、アーカイブは元に戻せます。"
+          "title": "全文チャット検索",
+          "body": "メッセージ本文、ツール呼び出し、ツール出力（アーカイブ済みのチャットを含む）を検索でき、プロジェクトと日付で絞り込めます。結果は新しい順に表示されます。"
         },
         {
-          "title": "ワークベンチの復元",
-          "body": "会話を開き直すとワークベンチのタブとレイアウトが復元され、タブの開閉にはアニメーションが付きます。"
+          "title": "Mermaid 図",
+          "body": "Mermaid コードブロックがチャットと Markdown プレビューで図として表示されます。"
         },
         {
-          "title": "全画面ワークベンチ",
-          "body": "全画面ワークベンチでもチャットのタイトルと操作が固定表示され、出入りはスムーズなビュー遷移になります。"
+          "title": "Browser Use のマウス入力",
+          "body": "Browser Use でクリック、ダブルクリック、ホバー、スクロール、ドラッグができ、操作の前にページの状態を確認できます。"
         },
         {
-          "title": "非表示設定のリセット",
-          "body": "インターフェース設定で非表示のデスクトップ設定を既定値に戻せます。サブエージェントのカードにはエージェントごとの差分行数が表示されます。"
+          "title": "前回のモデルを記憶",
+          "body": "新しい会話は前回使ったモデルで始まり、会話を開き直しても思考レベルが保持されます。"
         }
       ],
       "improvements": [
-        "チャットの情報カードとファイルプレビューのツールバーがシンプルになり、「環境」カードは既定で非表示になります。",
-        "メインとサブエージェントのコンポーザーの余白が揃い、実行状況と変更サマリーもコンポーザーに揃います。",
-        "あいさつ、件数、検証メッセージがインターフェース言語に従います。"
+        "ダイアログの見た目を統一し、質問カード、ファイル削除の表示、ツールアイコンを調整しました。",
+        "フォローアップを待つエージェントが他のエージェントを妨げなくなり、会話を停止すると待機中の質問がキャンセルされ、エージェント受信トレイはすべてのページを読み込みます。",
+        "新しいワークツリーは作成元のチェックアウトを基点にし、プロバイダー追加が未完了のサインインで止まらなくなりました。",
+        "インターフェースの設定の保存と読み込みが高速になりました。"
       ]
     },
     "ko": {
-      "summary": "모든 작업 결과를 창 토스트로 확인하고, 워크벤치 탭과 레이아웃을 복원하고, 전체 화면 워크벤치에서도 채팅 제목을 고정하며, 숨겨진 설정을 한 번에 초기화할 수 있습니다.",
+      "summary": "모든 대화의 메시지와 도구 출력을 검색하고, Mermaid 코드 블록을 다이어그램으로 보고, Browser Use로 마우스를 조작할 수 있습니다. 새 대화는 마지막으로 사용한 모델로 시작됩니다.",
       "highlights": [
         {
-          "title": "작업 토스트",
-          "body": "채팅, Git, 풀 리퀘스트, 워크스페이스, 설정, 에이전트 작업 결과를 창 토스트로 알려 주며, 보관 처리는 실행 취소할 수 있습니다."
+          "title": "전체 텍스트 채팅 검색",
+          "body": "메시지 본문, 도구 호출, 도구 출력(보관된 채팅 포함)을 검색하고 프로젝트와 날짜로 필터링할 수 있습니다. 결과는 최신순으로 표시됩니다."
         },
         {
-          "title": "워크벤치 복원",
-          "body": "대화를 다시 열면 워크벤치 탭과 레이아웃이 복원되고, 탭이 열리고 닫힐 때 애니메이션이 적용됩니다."
+          "title": "Mermaid 다이어그램",
+          "body": "Mermaid 코드 블록이 채팅과 Markdown 미리 보기에서 다이어그램으로 표시됩니다."
         },
         {
-          "title": "전체 화면 워크벤치",
-          "body": "전체 화면 워크벤치에서도 채팅 제목과 작업이 고정되며, 드나들 때 부드러운 뷰 전환이 적용됩니다."
+          "title": "Browser Use 마우스 입력",
+          "body": "Browser Use가 클릭, 더블 클릭, 호버, 스크롤, 드래그를 할 수 있고 동작 전에 페이지 상태를 확인합니다."
         },
         {
-          "title": "숨겨진 설정 초기화",
-          "body": "인터페이스 설정에서 숨겨진 데스크톱 설정을 기본값으로 되돌릴 수 있습니다. 서브에이전트 카드에는 에이전트별 diff 줄 수가 표시됩니다."
+          "title": "마지막 모델 기억",
+          "body": "새 대화는 마지막으로 사용한 모델로 시작하고, 대화를 다시 열어도 생각 수준이 유지됩니다."
         }
       ],
       "improvements": [
-        "채팅 정보 카드와 파일 미리보기 도구 모음이 더 간결해지고, '환경' 카드는 기본으로 숨겨집니다.",
-        "메인과 서브에이전트 입력창의 여백이 같아지고, 실시간 실행 상태와 변경 요약도 입력창에 맞춰 정렬됩니다.",
-        "인사말, 개수, 검증 메시지가 인터페이스 언어를 따릅니다."
+        "대화 상자의 모양을 통일하고 질문 카드, 파일 삭제 표시, 도구 아이콘을 다듬었습니다.",
+        "후속 작업을 기다리는 에이전트가 다른 에이전트를 막지 않고, 대화를 중지하면 대기 중인 질문이 취소되며, 에이전트 받은편지함이 모든 페이지를 불러옵니다.",
+        "새 워크트리는 생성한 체크아웃을 기준으로 시작하고, 제공자 추가가 끝나지 않은 로그인 때문에 멈추지 않습니다.",
+        "인터페이스 설정을 더 빠르게 저장하고 읽습니다."
       ]
     }
   }
