@@ -5142,12 +5142,19 @@ export class AgentRuntime {
     return { enabled: this.memorySettings.enabled };
   }
 
-  setMemoryEnabled(enabled: boolean): { enabled: boolean } {
-    this.memorySettings.setEnabled(enabled);
+  async setMemoryEnabled(enabled: boolean): Promise<{ enabled: boolean }> {
+    await this.memorySettings.setEnabled(enabled);
     if (!enabled) this.memoryLoads.clear();
     for (const entry of this.conversations.values()) {
-      if (!enabled) this.patchEntry(entry, { memory: [] });
-      this.applyActiveTools(entry);
+      if (!entry.session) {
+        entry.snapshot = {
+          ...entry.snapshot,
+          ...(!enabled ? { memory: [] } : {}),
+          tools: this.tools.active(entry),
+        };
+        continue;
+      }
+      this.applyActiveTools(entry, !enabled ? { memory: [] } : undefined);
     }
     return this.getMemorySettings();
   }

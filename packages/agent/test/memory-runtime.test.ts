@@ -157,7 +157,7 @@ describe("AgentRuntime 记忆加载", { timeout: 30_000 }, () => {
     const check = f.script([async () => { await gate; return "第一条"; }, "第二条"], f.session());
     const running = f.prompt(f.id, "任务");
     await eventually(() => f.requests.length, (value) => value === 1, "没有发出模型请求");
-    f.runtime.setMemoryEnabled(false);
+    await f.runtime.setMemoryEnabled(false);
     await f.prompt(f.id, "继续", "steer");
     release();
     await running;
@@ -177,7 +177,13 @@ describe("AgentRuntime 记忆加载", { timeout: 30_000 }, () => {
     await f.prompt(f.id, "第一次");
     assert.match(effectiveSystemText(f.requests[0]!), new RegExp(marker("SWITCH_PROJECT")));
 
-    f.runtime.setMemoryEnabled(false);
+    let switchStatuses = 0;
+    const unsubscribe = f.runtime.subscribe((event) => {
+      if (event.type === "status" && event.conversationId === f.id) switchStatuses++;
+    });
+    await f.runtime.setMemoryEnabled(false);
+    unsubscribe();
+    assert.equal(switchStatuses, 1, "开关应合并记忆与工具状态更新");
     assert.ok(!f.session().getActiveToolNames().some((name) => name.startsWith("memory_")));
     assert.deepEqual(f.runtime.getMemoryStatus(f.id), []);
     await f.prompt(f.id, "第二次");
@@ -188,12 +194,12 @@ describe("AgentRuntime 记忆加载", { timeout: 30_000 }, () => {
     assert.equal(await readFile(join(f.agentDir, "MEMORY.md"), "utf8"), `${marker("SWITCH_GLOBAL")}\n`);
     assert.equal(await readFile(join(f.workspace, ".vela", "MEMORY.md"), "utf8"), `${marker("SWITCH_PROJECT")}\n`);
 
-    f.runtime.setMemoryEnabled(true);
+    await f.runtime.setMemoryEnabled(true);
     await f.prompt(f.id, "第三次");
     check();
     assert.match(effectiveSystemText(f.requests[2]!), new RegExp(marker("SWITCH_PROJECT")));
     assert.ok(f.session().getActiveToolNames().includes("memory_update"));
-    f.runtime.setMemoryEnabled(false);
+    await f.runtime.setMemoryEnabled(false);
     await f.restore(f.id);
     assert.deepEqual(f.runtime.getMemorySettings(), { enabled: false });
     const restored = f.script(["恢复"], f.session());
@@ -205,7 +211,7 @@ describe("AgentRuntime 记忆加载", { timeout: 30_000 }, () => {
   it("关闭时新建的子代理不读取记忆，也不提供记忆工具", async (t) => {
     const f = await fixture(t);
     await f.writeMemory(f.workspace, `${marker("DISABLED_CHILD")}\n`);
-    f.runtime.setMemoryEnabled(false);
+    await f.runtime.setMemoryEnabled(false);
     const child = await f.internals().createChildSession(f.internals().conversations.get(f.id), {
       agentId: "disabled-child", parentId: f.id, parentPath: "/root", parentSession: f.session(), kind: "general",
       name: "general", path: "/root/general", forkMessages: [], customTools: [], sessionFile: null,
@@ -216,7 +222,7 @@ describe("AgentRuntime 记忆加载", { timeout: 30_000 }, () => {
     check();
     assert.doesNotMatch(effectiveSystemText(f.requests[0]!), new RegExp(marker("DISABLED_CHILD")));
     assert.deepEqual(f.runtime.getMemoryStatus(f.id, "disabled-child"), []);
-    f.runtime.setMemoryEnabled(true);
+    await f.runtime.setMemoryEnabled(true);
     assert.ok(child.getActiveToolNames().includes("memory_read"));
     assert.ok(!child.getActiveToolNames().includes("memory_update"));
   });
@@ -446,15 +452,19 @@ describe("记忆开关持久化", () => {
     t.after(() => rm(root, { recursive: true, force: true }));
     const settings = new MemorySettings(root);
     assert.equal(settings.enabled, true);
-    settings.setEnabled(false);
+    const saving = settings.setEnabled(false);
+    assert.equal(settings.enabled, true, "异步落盘完成前不应提前改变状态");
+    await saving;
     assert.equal(new MemorySettings(root).enabled, false);
+    await Promise.all([settings.setEnabled(true), settings.setEnabled(false)]);
+    assert.equal(new MemorySettings(root).enabled, false, "连续切换应按调用顺序持久化");
     await writeFile(join(root, "memory-settings.json"), "invalid json");
     assert.equal(new MemorySettings(root).enabled, false);
     const unusable = join(root, "file");
     await writeFile(unusable, "not a directory");
     const unavailable = new MemorySettings(unusable);
     assert.equal(unavailable.enabled, false);
-    assert.throws(() => unavailable.setEnabled(true));
+    await assert.rejects(unavailable.setEnabled(true));
     assert.equal(unavailable.enabled, false);
   });
 });

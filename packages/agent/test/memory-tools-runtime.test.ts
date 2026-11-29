@@ -298,8 +298,8 @@ it("定时任务和配方执行的根会话只激活 memory_read", async (t) => 
     f.session().getActiveToolNames().filter((name) => name.startsWith("memory_")),
     [memoryReadToolName],
   );
-  f.runtime.setMemoryEnabled(false);
+  await f.runtime.setMemoryEnabled(false);
   assert.deepEqual(f.session().getActiveToolNames().filter((name) => name.startsWith("memory_")), []);
-  f.runtime.setMemoryEnabled(true);
+  await f.runtime.setMemoryEnabled(true);
   assert.deepEqual(f.session().getActiveToolNames().filter((name) => name.startsWith("memory_")), [memoryReadToolName]);
 });

@@ -98,17 +98,25 @@ export function MemorySettingsSection({ locale, conversationId }: MemorySettings
 
   async function toggleMemory(): Promise<void> {
     if (!api || !catalog || toggleBusy || loading) return;
+    const previousEnabled = catalog.enabled;
+    const nextEnabled = !previousEnabled;
+    const restorePrevious = () => setCatalog((current) => current ? { ...current, enabled: previousEnabled } : current);
     setToggleBusy(true);
+    setCatalog((current) => current ? { ...current, enabled: nextEnabled } : current);
     try {
-      const result = await api.setEnabled({ enabled: !catalog.enabled });
+      const result = await api.setEnabled({ enabled: nextEnabled });
       if (!alive.current) return;
       if (!result.ok) {
+        restorePrevious();
         showToast(memoryErrorText(result.error, copy), { kind: "error" });
         return;
       }
       setCatalog((current) => current ? { ...current, enabled: result.value.enabled } : current);
     } catch (error) {
-      if (alive.current) showToast(memoryUnexpectedError(error, copy), { kind: "error" });
+      if (alive.current) {
+        restorePrevious();
+        showToast(memoryUnexpectedError(error, copy), { kind: "error" });
+      }
     } finally {
       if (alive.current) setToggleBusy(false);
     }

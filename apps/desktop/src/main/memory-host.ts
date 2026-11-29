@@ -141,7 +141,7 @@ export class MemoryHost {
     };
     handle(IpcChannel.memoryList, "list", (input) => this.list(input));
     handle(IpcChannel.memorySetEnabled, "set-enabled", async (input) => ({
-      ok: true, value: this.runtime.setMemoryEnabled(input.enabled!),
+      ok: true, value: await this.runtime.setMemoryEnabled(input.enabled!),
     }));
     handle(IpcChannel.memoryRead, "read", (input) => this.read(input));
     handle(IpcChannel.memorySave, "save", (input) => this.save(input));

@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 
@@ -6,6 +7,7 @@ import { join } from "node:path";
 export class MemorySettings {
   enabled = true;
   private readonly path: string;
+  private writeGate: Promise<void> = Promise.resolve();
 
   constructor(private readonly agentDir: string) {
     this.path = join(agentDir, "memory-settings.json");
@@ -18,16 +20,21 @@ export class MemorySettings {
     }
   }
 
-  setEnabled(enabled: boolean): void {
-    if (typeof enabled !== "boolean") throw new Error("记忆开关必须是布尔值");
-    mkdirSync(this.agentDir, { recursive: true });
-    const temporary = `${this.path}.${randomUUID()}.tmp`;
-    try {
-      writeFileSync(temporary, `${JSON.stringify({ enabled })}\n`, { mode: 0o600, flag: "wx" });
-      renameSync(temporary, this.path);
-      this.enabled = enabled;
-    } finally {
-      rmSync(temporary, { force: true });
-    }
+  setEnabled(enabled: boolean): Promise<void> {
+    if (typeof enabled !== "boolean") return Promise.reject(new Error("记忆开关必须是布尔值"));
+    const save = async () => {
+      await mkdir(this.agentDir, { recursive: true });
+      const temporary = `${this.path}.${randomUUID()}.tmp`;
+      try {
+        await writeFile(temporary, `${JSON.stringify({ enabled })}\n`, { mode: 0o600, flag: "wx" });
+        await rename(temporary, this.path);
+        this.enabled = enabled;
+      } finally {
+        await rm(temporary, { force: true });
+      }
+    };
+    const pending = this.writeGate.then(save, save);
+    this.writeGate = pending.catch(() => undefined);
+    return pending;
   }
 }

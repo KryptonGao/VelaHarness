@@ -240,12 +240,12 @@ describe("modular system prompt", () => {
     assert.match(records, /<reference id="memory">[\s\S]*Prefers tabs over spaces\./);
     assert.match(records, /<control id="memory_guidance">/);
     assert.doesNotMatch(withMemory.head, /Prefers tabs/, "memory excerpts never enter the locked base");
-    f.runtime().setMemoryEnabled(false);
+    await f.runtime().setMemoryEnabled(false);
     const without = await f.send(id, "agent");
     assert.equal(without.head, withMemory.head);
     assert.doesNotMatch(JSON.stringify(without.messages), /Prefers tabs over spaces/);
     assert.match(contextRecords(without).at(-1)!, /<removed id="memory" \/>/);
-    f.runtime().setMemoryEnabled(true);
+    await f.runtime().setMemoryEnabled(true);
     assert.match(JSON.stringify((await f.send(id, "agent")).messages), /Prefers tabs over spaces/);
   });
 });

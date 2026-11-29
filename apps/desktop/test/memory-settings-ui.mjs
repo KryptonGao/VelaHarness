@@ -211,7 +211,7 @@ if (!process.versions.electron) {
       // 开关只改变 Agent 权限，不调用删除或保存；等待保存时禁止重复切换。
       assert.equal(await evaluate("document.querySelector('[role=switch]').getAttribute('aria-checked')"), "true");
       await evaluate("fixture.holdToggle = true; document.querySelector('[role=switch]').click()");
-      await until("document.querySelector('[role=switch]').disabled");
+      await until("document.querySelector('[role=switch]').disabled && document.querySelector('[role=switch]').getAttribute('aria-checked') === 'false'");
       await evaluate("document.querySelector('[role=switch]').click(); fixture.releaseToggle(); fixture.holdToggle = false");
       await until("document.querySelector('[role=switch]').getAttribute('aria-checked') === 'false' && !document.querySelector('[role=switch]').disabled");
       assert.equal(await evaluate("fixture.calls.filter(call => call.method === 'setEnabled').length"), 1);
