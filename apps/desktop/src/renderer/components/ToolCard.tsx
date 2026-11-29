@@ -5,7 +5,6 @@ import { QuestionContext } from "./QuestionContext";
 import { LazyMount } from "./LazyMount";
 import { ContentSwap } from "./BatchMotion";
 import { ActivityIndicator } from "./ActivityIndicator";
-import { AgentAvatar } from "./AgentAvatar";
 import { AgentCallDetails } from "./AgentCallDetails";
 import { Markdown } from "./Markdown";
 import { McpToolDetails } from "./McpToolDetails";
@@ -54,7 +53,7 @@ import { fileManagerName } from "../platform";
 import { cardToolGroup } from "./tool-groups";
 import { toolNameIcon } from "./tool-name-icon";
 
-import { AgentHeadlineIcon, BashSubject, BrowserHeadlineSteps, KindIcon, subjectOf, subjectIsCode, agentToolTitle, todoFocus, toolKind, type ToolKind } from "./ToolHeadline";
+import { AgentHeadlineIcon, BashSubject, BrowserHeadlineSteps, KindIcon, subjectOf, subjectIsCode, agentToolTitle, isMainRecipient, todoFocus, toolKind, type ToolKind } from "./ToolHeadline";
 import { Icon } from "./icons";
 
 const kindLabels: Record<ToolKind, string> = {
@@ -225,9 +224,11 @@ function AgentToolCard({ tool, compact = false }: { tool: ToolTrace; compact?: b
   const roster = useAgentRoster();
   const activity = tool.activity ?? {};
   const live = findAgentInfo(roster, activity.agentId, activity.agentPath);
-  const title = agentToolTitle(live, activity);
+  const isMessage = tool.name === "send_message";
+  const title = agentToolTitle(live, activity, tool.name);
   const profile = live?.customProfile ?? activity.customProfile;
-  const targetId = live?.id ?? activity.agentId ?? null;
+  const mainAgent = isMainRecipient(live, activity);
+  const targetId = isMessage && mainAgent ? null : live?.id ?? activity.agentId ?? null;
   const avatarId = profile?.icon ?? targetId ?? activity.agentPath;
   const canOpen = Boolean(targetId);
   const openInPane = (): void => {
@@ -260,15 +261,14 @@ function AgentToolCard({ tool, compact = false }: { tool: ToolTrace; compact?: b
             aria-label={summaryLabel}
           >
             <span className="tool-compact-icon" aria-hidden="true">
-              <AgentHeadlineIcon avatarId={avatarId} name={tool.name} />
+              <AgentHeadlineIcon mainAgent={mainAgent} avatarId={avatarId} name={tool.name} />
             </span>
-            <AgentTypeLabel className="tool-compact-action" kind={live?.kind ?? activity.agent} profile={profile} />
           </button>
           <button
             className="agent-compact-name"
             type="button"
             disabled={!targetId}
-            title={canOpen ? trf("在右侧查看 {0}", "Open {0} in pane", title) : titleText}
+            title={canOpen ? trf("在右侧查看 {0}", "Open {0} in pane", live?.name ?? activity.agentPath ?? activity.agentId ?? title) : titleText}
             onClick={openInPane}
           >
             <span className="overflow-fade-text">{title}</span>
@@ -280,6 +280,7 @@ function AgentToolCard({ tool, compact = false }: { tool: ToolTrace; compact?: b
             title={summaryLabel}
             aria-label={summaryLabel}
           >
+            {!isMessage && <AgentTypeLabel className="tool-compact-action" kind={live?.kind ?? activity.agent} profile={profile} />}
             <Icon name="chevron-right" size={12} className="tool-compact-chevron" />
             {live ? (
               <AgentStatusMark status={live.status} />
@@ -310,11 +311,11 @@ function AgentToolCard({ tool, compact = false }: { tool: ToolTrace; compact?: b
           disabled={!canOpen}
         >
           <span className="tool-card-icon" aria-hidden="true">
-            {avatarId ? <AgentAvatar agentId={avatarId} size={22} /> : toolNameIcon(tool.name) ?? <Icon name="tool" size={14} />}
+            <AgentHeadlineIcon mainAgent={mainAgent} avatarId={avatarId} name={tool.name} size={22} />
           </span>
-          <AgentTypeLabel className="tool-kind-label" kind={live?.kind ?? activity.agent} profile={profile} />
           <span className="tool-card-main">
-            <span className="tool-card-name grow">{title}</span>
+            <span className="tool-card-name">{title}</span>
+            {!isMessage && <AgentTypeLabel className="tool-kind-label" kind={live?.kind ?? activity.agent} profile={profile} />}
           </span>
           {live ? <AgentStatusMark status={live.status} /> : <StatusMark status={tool.status} compact />}
         </button>

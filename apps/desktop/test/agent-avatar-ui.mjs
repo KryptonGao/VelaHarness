@@ -52,11 +52,12 @@ if (!process.versions.electron) {
           const calls = [
             ['spawn_agent', 'Create\\n  with indentation', 'Spawn receipt'],
             ['send_message', 'Follow-up message', 'Send receipt'],
+            ['send_message', 'Progress report', 'Send receipt', '/root'],
             ['followup_task', 'Wait for agent', 'Archived result'],
           ];
           flushSync(() => root.render(<AppLocaleProvider locale="en"><AgentWorkspaceProvider agents={[agent]} activeAgentId={null} openAgent={noop} closeAgent={noop}>
-            {calls.map(([name, agentPrompt, body]) => <ToolCard key={name} compact={display === 'compact'} tool={{id: name, name, status: 'done',
-              activity: {agentId: agent.id, agentPrompt, body, ...(name === 'send_message' && {thinkingLevel: 'low'})}}} />)}
+            {calls.map(([name, agentPrompt, body, agentPath]) => <ToolCard key={agentPrompt} compact={display === 'compact'} tool={{id: agentPrompt, name, status: 'done',
+              activity: {agentId: agentPath ? 'main-conversation-id' : agent.id, agentPath, agentPrompt, body, ...(name === 'send_message' && {thinkingLevel: 'low'})}}} />)}
           </AgentWorkspaceProvider></AppLocaleProvider>));
         };
         const chat = 'avatar-fixture', store = createMessageStore();
@@ -319,11 +320,14 @@ if (!process.versions.electron) {
       for (const display of ['card', 'compact']) {
         currentCase = `call details/${display}`;
         await evaluate(`window.renderCalls('${display}')`);
+        const names = display === 'compact' ? '.agent-compact-name' : '.tool-card-name';
+        assert.deepEqual(await evaluate(`[...document.querySelectorAll('${names}')].map(el => el.textContent)`),
+          ['review', 'Send message to review', 'Send message to Main agent', 'review']);
         const buttons = display === 'compact' ? '.agent-compact-toggle.is-tail' : '.tool-card-open[aria-expanded]';
         await evaluate(`[...document.querySelectorAll('${buttons}')].forEach(button => button.click())`);
-        await until(`document.querySelectorAll('.agent-call-details').length === 3 && document.body.innerText.includes('Archived result')`);
+        await until(`document.querySelectorAll('.agent-call-details').length === 4 && document.body.innerText.includes('Archived result')`);
         const rows = await evaluate(`[...document.querySelectorAll('.agent-call-details')].map(row => [row.querySelector('strong').textContent, row.querySelector('dt').textContent, row.querySelector('dd').textContent.trim()])`);
-        assert.deepEqual(rows, [['High', 'Prompt', 'Create\n  with indentation'], ['Low', 'Prompt', 'Follow-up message'], ['High', 'Result', 'Archived result']], currentCase);
+        assert.deepEqual(rows, [['High', 'Prompt', 'Create\n  with indentation'], ['Low', 'Message', 'Follow-up message'], ['Low', 'Message', 'Progress report'], ['High', 'Result', 'Archived result']], currentCase);
         assert.doesNotMatch(await evaluate('document.body.innerText'), /Spawn receipt|Send receipt|Wait for agent|检查完成/);
       }
       currentCase = '子代理 diff 胶囊';

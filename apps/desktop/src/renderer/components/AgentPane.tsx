@@ -13,7 +13,7 @@ import type { UiMessage } from "../hooks/useSession";
 import { tr, useAppLocale } from "../locale";
 import { agentNameFromReference } from "../agent-roster";
 import { ActivityIndicator } from "./ActivityIndicator";
-import { AgentAvatar } from "./AgentAvatar";
+import { AgentAvatar, MainAgentAvatar } from "./AgentAvatar";
 import { AgentComposer } from "./AgentComposer";
 import {
   AgentElapsed, AgentModelTag, AgentTypeLabel, agentKindLabel, findAgentInfo, useAgentClock,
@@ -303,15 +303,14 @@ const AgentStreamMessage = memo(function AgentStreamMessage({
     const sender = message.inputSender;
     const label = sender === "/root" ? agentKindLabel("root") : sender === "user" ? tr("用户", "User")
       : senderAgent?.name ?? agentNameFromReference(sender);
-    const roleIcon = sender === "/root" ? "sparkles" : sender === "user" ? "user" : undefined;
     return (
       <article className="agent-stream-message is-user" data-arrival-key={message.id}>
         <div className="agent-stream-user">
           {label && (
             <div className="agent-input-sender">
-              {senderAgent && !roleIcon
+              {sender === "/root" ? <MainAgentAvatar /> : senderAgent && sender !== "user"
                 ? <AgentAvatar agentId={senderAgent.id} icon={senderAgent.customProfile?.icon} size={20} />
-                : <Icon name={roleIcon ?? "subagent"} size={16} />}
+                : <Icon name={sender === "user" ? "user" : "subagent"} size={16} />}
               <span>{label}</span>
             </div>
           )}

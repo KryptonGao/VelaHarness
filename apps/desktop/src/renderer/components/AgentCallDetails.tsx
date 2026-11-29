@@ -20,7 +20,7 @@ export function AgentCallDetails({ tool, agent }: { tool: ToolTrace; agent: Agen
       </div>
       <dl className="agent-call-fields">
         {!showResult && <>
-          <dt>{tr("提示词", "Prompt")}</dt>
+          <dt>{tool.name === "send_message" ? tr("消息", "Message") : tr("提示词", "Prompt")}</dt>
           <dd className="agent-call-prompt">{activity.agentPrompt || missing}</dd>
         </>}
         {(showResult || failed) && <>

@@ -6,17 +6,26 @@ import * as bottts from "@dicebear/bottts";
 const avatars = new Map<string, string>();
 const cacheLimit = 256;
 
-export function agentAvatarDataUri(agentId: string): string {
-  const cached = avatars.get(agentId);
-  if (cached) return cached;
+function renderAvatar(agentId: string, alternateEyes = false): string {
   const svg = createAvatar(bottts, {
     seed: agentId,
     size: 64,
     textureProbability: 0,
-    eyes: ["eva", "glow", "happy", "robocop", "round"],
+    eyes: alternateEyes ? ["happy"] : ["eva", "glow", "happy", "robocop", "round"],
     mouth: ["grill01", "smile01", "smile02", "square01"],
   }).toString();
-  const uri = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+// This is the approved /root portrait, independent of the conversation UUID.
+export const mainAgentAvatarUri = renderAvatar("/root");
+
+export function agentAvatarDataUri(agentId: string): string {
+  const cached = avatars.get(agentId);
+  if (cached) return cached;
+  const candidate = renderAvatar(agentId);
+  // Different seeds can render identical art. Reserve the portrait itself, not just its seed.
+  const uri = candidate === mainAgentAvatarUri ? renderAvatar(agentId, true) : candidate;
   if (avatars.size >= cacheLimit) avatars.delete(avatars.keys().next().value!);
   avatars.set(agentId, uri);
   return uri;

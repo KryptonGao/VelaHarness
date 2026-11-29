@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer, type ViteDevServer } from "vite";
 import type { AgentInfo, ToolTrace } from "@vela/shared";
-import { agentAvatarDataUri } from "../src/renderer/components/agent-avatar.ts";
+import { agentAvatarDataUri, mainAgentAvatarUri } from "../src/renderer/components/agent-avatar.ts";
 import { indexAgentHistory } from "../src/renderer/agent-roster.ts";
 
 let server: ViteDevServer;
@@ -90,6 +91,21 @@ describe("Bottts 子代理头像生成", () => {
     assert.match(svg, /<\/svg>/);
     assert.doesNotMatch(svg, /<(?:script|foreignObject|image)\b/i);
     assert.doesNotMatch(svg, /(?:href|src)\s*=\s*["'](?:https?:|\/\/)/i);
+  });
+
+  it("locks the approved portrait and reserves it even for an explicit custom icon seed", () => {
+    assert.equal(createHash("sha256").update(mainAgentAvatarUri).digest("hex"),
+      "63c129bd5d39a5010214d6041e6d3da436f9f8eb92bf2c63b0b637e558d64979");
+    const substitute = agentAvatarDataUri("/root");
+    assert.notEqual(substitute, mainAgentAvatarUri);
+    const custom = renderToStaticMarkup(createElement(avatar.AgentAvatar, { agentId: first.id, icon: "/root" }));
+    assert.deepEqual(imageSources(custom), [substitute]);
+    for (const agentId of [first.id, second.id]) {
+      const message: ToolTrace = { ...tool(first), name: "send_message", activity: { agentPath: "/root", agentId } };
+      for (const compact of [true, false]) {
+        assert.deepEqual(imageSources(workspace(createElement(cards.ToolCard, { tool: message, compact }), [])), [mainAgentAvatarUri]);
+      }
+    }
   });
 
   it("为两个固定的代理 ID 生成不同的外观", () => {

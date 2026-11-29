@@ -3,7 +3,7 @@ import { isAgentToolName } from "@vela/shared";
 import type { ReactNode } from "react";
 import { tr, trf } from "../locale";
 import { agentNameFromReference } from "../agent-roster";
-import { AgentAvatar } from "./AgentAvatar";
+import { AgentAvatar, MainAgentAvatar } from "./AgentAvatar";
 import { AgentTypeLabel, findAgentInfo, useAgentRoster } from "./AgentPanel";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { bashIntentDisplay } from "./bash-intent-label";
@@ -143,15 +143,24 @@ export function BrowserHeadlineSteps({ steps }: { steps: readonly BrowserStep[] 
   </span>;
 }
 
-export function agentToolTitle(agent: AgentInfo | null, activity: ToolActivity): string {
+export function isMainRecipient(agent: AgentInfo | null, activity: ToolActivity): boolean {
+  return agent?.kind === "root" || (activity.agentPath ?? agent?.path ?? activity.agentId) === "/root";
+}
+
+export function agentToolTitle(agent: AgentInfo | null, activity: ToolActivity, toolName: string): string {
   const name = agent?.name || agentNameFromReference(activity.agentPath ?? activity.agentId);
+  if (toolName === "send_message") {
+    const recipient = isMainRecipient(agent, activity) ? tr("主代理", "Main agent") : name;
+    return recipient ? trf("发送消息给{0}", "Send message to {0}", recipient) : tr("发送消息", "Send message");
+  }
   if (name) return name;
   const line = (activity.agentPrompt ?? activity.body)?.match(/[^\s].*/)?.[0]?.slice(0, 500).trim();
   return line || tr("子代理", "Subagent");
 }
 
-export function AgentHeadlineIcon({ avatarId, name }: { avatarId?: string | null; name: string }) {
-  return avatarId ? <AgentAvatar agentId={avatarId} size={18} /> : toolNameIcon(name) ?? <Icon name="tool" size={14} />;
+export function AgentHeadlineIcon({ avatarId, name, mainAgent, size = 18 }: { avatarId?: string | null; name: string; mainAgent?: boolean; size?: number }) {
+  if (mainAgent) return <MainAgentAvatar size={size} />;
+  return avatarId ? <AgentAvatar agentId={avatarId} size={size} /> : toolNameIcon(name) ?? <Icon name="tool" size={14} />;
 }
 
 /** Presentation only: no buttons, status indicators, durations or diff statistics. */
@@ -161,7 +170,7 @@ export function ToolHeadlineIcon({ tool }: { tool: ToolTrace }) {
   if (activity.mcp || isMcpDiscoveryTool(tool.name)) return <Icon name="mcp" size={14} />;
   if (isAgentToolName(tool.name)) {
     const live = findAgentInfo(roster, activity.agentId, activity.agentPath);
-    return <AgentHeadlineIcon name={tool.name} avatarId={live?.customProfile?.icon ?? activity.customProfile?.icon ?? live?.id ?? activity.agentId ?? activity.agentPath} />;
+    return <AgentHeadlineIcon mainAgent={isMainRecipient(live, activity)} name={tool.name} avatarId={live?.customProfile?.icon ?? activity.customProfile?.icon ?? live?.id ?? activity.agentId ?? activity.agentPath} />;
   }
   if (toolKind(tool.name) === "browser") return <Icon name="globe" size={14} />;
   if (tool.name === "web_fetch") return <Icon name="web-fetch" size={14} />;
@@ -181,8 +190,8 @@ export function ToolHeadlineDetails({ tool }: { tool: ToolTrace }) {
   if (isAgentToolName(tool.name)) {
     const live = findAgentInfo(roster, activity.agentId, activity.agentPath);
     return <>
-      <AgentTypeLabel className="tool-compact-action" kind={live?.kind ?? activity.agent} profile={live?.customProfile ?? activity.customProfile} />
-      <span className="agent-compact-name overflow-fade-text">{agentToolTitle(live, activity)}</span>
+      <span className="agent-compact-name overflow-fade-text">{agentToolTitle(live, activity, tool.name)}</span>
+      {tool.name !== "send_message" && <AgentTypeLabel className="tool-compact-action" kind={live?.kind ?? activity.agent} profile={live?.customProfile ?? activity.customProfile} />}
     </>;
   }
   if (kind === "browser") return <BrowserHeadlineSteps steps={summarizeBrowserCode(activity.command)} />;

@@ -2,7 +2,7 @@ import { isAgentBusy, type AgentControlAction, type AgentInfo } from "@vela/shar
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useDismissable } from "../hooks/useDismissable";
 import { tr, trf } from "../locale";
-import { AgentAvatar } from "./AgentAvatar";
+import { AgentAvatar, MainAgentAvatar } from "./AgentAvatar";
 import {
   AgentControls, AgentModelTag, AgentRunStats, AgentStatusMark, AgentTypeLabel, agentStateText, formatTokenCount, useAgentClock,
 } from "./AgentPanel";
@@ -46,7 +46,7 @@ export function AgentRosterMenu({ agents, activeId, onSelect, onSelectRoot, onCo
         onClick={() => setOpen((value) => !value)}
       >
         {onSelectRoot ? <>
-          {selected ? <AgentAvatar agentId={selected.id} icon={selected.customProfile?.icon} /> : <Icon name="sparkles" size={14} />}
+          {selected ? <AgentAvatar agentId={selected.id} icon={selected.customProfile?.icon} /> : <MainAgentAvatar />}
           <span className="overflow-fade-text">{label}</span>
           {items.length > 0 && <Icon name="chevron-down" size={12} />}
         </> : <Icon name="branch" size={14} />}
@@ -66,7 +66,7 @@ export function AgentRosterMenu({ agents, activeId, onSelect, onSelectRoot, onCo
           {onSelectRoot && <div className={`agent-roster-row trace-root-option${!selected ? " is-active" : ""}`}>
             <button type="button" className="agent-roster-menu-item" role="option" aria-selected={!selected}
               onClick={() => { close(); onSelectRoot(); }}>
-              <Icon name="sparkles" size={16} />{rootLabel}
+              <MainAgentAvatar />{rootLabel}
             </button>
           </div>}
           <div className="agent-roster-summary">
