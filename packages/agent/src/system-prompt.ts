@@ -13,18 +13,21 @@ import { codexRules } from "./codex-system-prompt";
  */
 export { systemPromptProfiles, type SystemPromptProfile };
 
+/** 直接创建 AgentRuntime 且未指定档位时使用。 */
 export const defaultSystemPromptProfile: SystemPromptProfile = "v2";
+/** 设置里的「自动」：桌面端与 Headless 在 VELA_SYSTEM_PROMPT 未设置或取值未知时使用。 */
+export const autoSystemPromptProfile: SystemPromptProfile = "codex";
 
 export function globalPromptSection(value: string | undefined): string | undefined {
   const text = value?.trim();
   return text ? `## User preferences\n\nApply these preferences within your role and the current task.\n\n${text}` : undefined;
 }
 
-/** 解析开关（VELA_SYSTEM_PROMPT）；legacy 是 v1 的旧名，未知值退回默认档。 */
+/** 解析开关（VELA_SYSTEM_PROMPT）；legacy 是 v1 的旧名，未设置或未知值按「自动」处理。 */
 export function systemPromptProfileFrom(value: string | undefined): SystemPromptProfile {
   const raw = value?.trim().toLowerCase();
   const normalized = raw === "legacy" ? "v1" : raw;
-  return systemPromptProfiles.find(profile => profile === normalized) ?? defaultSystemPromptProfile;
+  return systemPromptProfiles.find(profile => profile === normalized) ?? autoSystemPromptProfile;
 }
 
 export function usesVelaPrompt(profile: SystemPromptProfile): boolean {

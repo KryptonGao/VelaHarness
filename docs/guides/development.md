@@ -23,7 +23,9 @@
 
 正式版用 `VELA_USER_DATA` 改过资料目录时，用 `VELA_PRODUCTION_HOME` 指向它。
 
-Choose a system prompt under Settings → Defaults & permissions → System prompt, then quit and reopen Vela. Auto reads `VELA_SYSTEM_PROMPT` at startup. The headless runner also reads this variable. Available profiles are `v2` (default Vela rules), `v1` (original Pi rules, also called `legacy`), `v2-visual` (Vela rules with visual checks), and `codex` (the original Codex instructions adapted to Vela). For example, run `VELA_SYSTEM_PROMPT=codex pnpm dev` with Auto selected. See the [system prompt design notes](../requirements/system-prompt-optimization.md) for background.
+Choose a system prompt under Settings → Defaults & permissions → System prompt, then quit and reopen Vela. Auto reads `VELA_SYSTEM_PROMPT` at startup and uses `codex` when it is unset. The headless runner also reads this variable. Available profiles are `codex` (the original Codex instructions adapted to Vela), `v2` (Vela rules), `v1` (original Pi rules, also called `legacy`), and `v2-visual` (Vela rules with visual checks). For example, run `VELA_SYSTEM_PROMPT=v2 pnpm dev` with Auto selected.
+
+Prompt assembly, next to it, works the same way with `VELA_PROMPT_ASSEMBLY`. `modular` (the Auto default) locks a new conversation's base prompt at its first message and sends mode, tool, folder and memory changes as runtime state records; `legacy` rebuilds the prompt every turn. Existing conversations keep the assembly they started with, and `v1` always uses `legacy`. See the [system prompt design notes](../requirements/system-prompt-optimization.md) for background.
 
 All prompt profiles follow the same mode rules. In Run View, Agent and Goal use `update_todos` for multi-step work or `update_plan` when the conversation has an approved execution plan. Simple tasks can skip the todo list. Plan mode stays read-only and returns a complete `<proposed_plan>` for approval. Goal completion requires a current `record_goal_validation` even when every checklist item is complete.
 

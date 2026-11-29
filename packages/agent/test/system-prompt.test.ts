@@ -107,14 +107,14 @@ describe("velaRules", () => {
     assert.equal(velaRules({ ...base, kind: "resident", tools: ["ask_user_question"], language: "Japanese" }).includes("defaulting to Japanese"), true);
   });
 
-  it("parses the switch, accepts legacy as v1 and defaults to v2", () => {
+  it("parses the switch, accepts legacy as v1 and falls back to Codex for Auto", () => {
     assert.equal(systemPromptProfileFrom("v2"), "v2");
     assert.equal(systemPromptProfileFrom(" V2-Visual "), "v2-visual");
     assert.equal(systemPromptProfileFrom(" Codex "), "codex");
     assert.equal(systemPromptProfileFrom("v1"), "v1");
     assert.equal(systemPromptProfileFrom("legacy"), "v1");
-    assert.equal(systemPromptProfileFrom("other"), "v2");
-    assert.equal(systemPromptProfileFrom(undefined), "v2");
+    assert.equal(systemPromptProfileFrom("other"), "codex");
+    assert.equal(systemPromptProfileFrom(undefined), "codex");
   });
 
   it("scopes the Intelligent UI restriction to chat fences only when asked", () => {

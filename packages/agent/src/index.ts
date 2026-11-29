@@ -111,5 +111,7 @@ export {
 export { parseAiTextRequest, TextAssistService, parseGeneratedText, splitDiff } from "./text-assist";
 export { createBrowserTools, createBrowserAnnotationTools, browserToolNames, browserAnnotationToolNames, browserUseInstructions, browserAnnotationInstructions, type BrowserReplService, type BrowserAnnotationService, type BrowserAnnotationCall, type BrowserReplPermission, type BrowserReplContent } from "./browser-use";
 export { systemPromptProfileFrom, systemPromptProfiles, type SystemPromptProfile } from "./system-prompt";
+export { promptAssemblyFrom, promptAssemblyModes, type PromptAssemblyMode, type PromptAssemblyStatus } from "./prompt-assembly";
+export { promptSnapshotPath } from "./prompt-snapshot";
 export { createResidentTools, residentInstructions, residentToolNames, type ResidentToolHost, type ResidentInboxSummary, type ResidentDelegateResult } from "./resident-tools";
 export { loadCustomCommands, parseCommandMarkdown, type LoadCustomCommandsOptions, type ParsedCommandMarkdown } from "./custom-commands";

@@ -28,6 +28,9 @@ const processAlive = (marker: string): Promise<boolean> =>
 
 const bash = (command: string, extra: Record<string, unknown> = {}) => ({ toolCalls: [{ name: "bash", arguments: { command, ...extra } }] });
 
+/** The newest message other than a Vela runtime context record, which a session's first request appends after the task. */
+const lastWork = (request: FakeRequest) => request.body.messages.findLast(message => !JSON.stringify(message.content).includes("<vela_runtime_context"));
+
 describe("runHeadless", () => {
   it("completes a plain reply and reports the final text", { timeout: 60_000 }, async (t) => {
     const f = await fixture(t, () => "All done.");
@@ -97,7 +100,7 @@ describe("runHeadless", () => {
   });
 
   it("does not report a result until a running subagent has finished and the main agent has replied", { timeout: 60_000 }, async (t) => {
-    const lastText = (request: FakeRequest): string => JSON.stringify(request.body.messages.at(-1));
+    const lastText = (request: FakeRequest): string => JSON.stringify(lastWork(request));
     const f = await fixture(t, async (request) => {
       const last = lastText(request);
       if (request.index === 0) return { toolCalls: [{ name: "spawn_agent", arguments: { agent: "explore", task: "SUBTASK_MARKER look around", name: "scout" } }] };
@@ -136,7 +139,7 @@ describe("runHeadless", () => {
     assert.match(parentMessages, /Fast for read-only reviews/);
     assert.doesNotMatch(parentMessages, /Unavailable model note/);
     const effortFor = (task: string) => f.model.requests.find(({ body }) =>
-      JSON.stringify(body.messages.at(-1)?.content).includes(task))?.body.reasoning_effort;
+      JSON.stringify(lastWork({ body } as FakeRequest)?.content).includes(task))?.body.reasoning_effort;
     assert.equal(effortFor("Check explicit effort"), "high");
     assert.equal(effortFor("Check inherited effort"), "low");
     const index = JSON.parse(await readFile(join(result.runDir, "agent", "conversations.json"), "utf8"));

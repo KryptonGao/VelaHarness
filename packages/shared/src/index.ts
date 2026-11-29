@@ -17,6 +17,9 @@ export * from "./context-limit";
 
 export const systemPromptProfiles = ["v1", "v2", "v2-visual", "codex"] as const;
 export type SystemPromptProfile = (typeof systemPromptProfiles)[number];
+/** legacy: the prompt is rebuilt every turn. modular: a base sealed at the first send plus live runtime records. */
+export const promptAssemblyModes = ["legacy", "modular"] as const;
+export type PromptAssemblyMode = (typeof promptAssemblyModes)[number];
 import type { ContextLimitSettings, ConversationContextLimit } from "./context-limit";
 import type { MarketplaceSkillEntry, MarketplaceSkillId } from "./marketplace-protocol";
 import type { ConversationTaskBudget, TaskBudgetSettings, TaskBudgetState } from "./task-budget";
@@ -1260,6 +1263,8 @@ export interface CheckpointDeleteResult {
 /** 从检查点分叉；restoreFiles 会把工作区文件恢复到这一轮之后，原对话后续轮次的改动随之撤销。 */
 export interface BranchConversationOptions {
   restoreFiles?: boolean;
+  /** Seal the branch with the current defaults on its next send instead of copying the source's locked prompt. */
+  latestPrompt?: boolean;
 }
 
 export type AgentStreamEvent =

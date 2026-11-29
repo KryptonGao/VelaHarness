@@ -1,5 +1,5 @@
-import { systemPromptProfiles, type SystemPromptProfile, type AgentSettings, type ModelCatalog, type NewConversationSelection, type SandboxMode, type ThinkingLevel } from "@vela/shared";
-import { promptPreferenceKey, readPromptPreference } from "../../../system-prompt-preference";
+import { promptAssemblyModes, systemPromptProfiles, type PromptAssemblyMode, type SystemPromptProfile, type AgentSettings, type ModelCatalog, type NewConversationSelection, type SandboxMode, type ThinkingLevel } from "@vela/shared";
+import { promptAssemblyPreferenceKey, promptPreferenceKey, readPromptAssemblyPreference, readPromptPreference } from "../../../system-prompt-preference";
 import { uiStorage } from "../../ui-storage";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ProjectApi } from "../../hooks/useProject";
@@ -36,9 +36,13 @@ export function AgentDefaultsPage({
   const [instructions, setInstructions] = useState("");
   const [promptProfile, setPromptProfile] = useState<SystemPromptProfile | "auto" | null>(null);
   const [promptError, setPromptError] = useState<string | null>(null);
+  const [assembly, setAssembly] = useState<PromptAssemblyMode | "auto" | null>(null);
+  const [assemblyError, setAssemblyError] = useState<string | null>(null);
   useEffect(() => {
     try { setPromptProfile(readPromptPreference(uiStorage) ?? "auto"); }
     catch (caught) { setPromptError(caught instanceof Error ? caught.message : text.loadError); }
+    try { setAssembly(readPromptAssemblyPreference(uiStorage) ?? "auto"); }
+    catch (caught) { setAssemblyError(caught instanceof Error ? caught.message : text.loadError); }
   }, [text.loadError]);
   const [error, setError] = useState<string | null>(null);
   // 最近一次发起的目标值(含尚未落盘的乐观修改)与最近一次落盘确认的值。
@@ -240,6 +244,29 @@ export function AgentDefaultsPage({
           }}
         />
         {promptError && <span role="alert" className="settings-error">{localizeError(promptError)}</span>}
+      </SettingsBlock>
+
+      <SettingsBlock id="prompt-assembly" title={text.promptAssembly} hint={text.promptAssemblyHint} layout="inline">
+        <SettingsSelect
+          label={text.promptAssembly}
+          value={assembly ?? "auto"}
+          disabled={assembly === null}
+          options={[
+            { value: "auto", label: text.promptAuto },
+            ...promptAssemblyModes.map(value => ({ value, label: text.promptAssemblyModes[value] })),
+          ]}
+          onChange={value => {
+            const mode = promptAssemblyModes.find(item => item === value);
+            try {
+              if (mode) uiStorage.setItem(promptAssemblyPreferenceKey, mode);
+              else uiStorage.removeItem(promptAssemblyPreferenceKey);
+              setAssembly(mode ?? "auto");
+              setAssemblyError(null);
+              showToast(text.saved, { icon: "check" });
+            } catch (caught) { setAssemblyError(caught instanceof Error ? caught.message : text.loadError); }
+          }}
+        />
+        {assemblyError && <span role="alert" className="settings-error">{localizeError(assemblyError)}</span>}
       </SettingsBlock>
 
       <GlobalPromptBlock text={text} />

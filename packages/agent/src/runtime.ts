@@ -14,7 +14,7 @@ import { createScheduledTaskTools, scheduledTaskClockExtension, scheduledTaskIns
 import { RecipeGenerator, parseRecipeGenerateInput } from './recipe-generator';
 import type { RaceTokens, RecipeExecution, RecipeRun, RecipeStageSubmission, RecipeSubmitResult, RecipeStageEvidence, RecipeUseDraft, ScheduledTaskInput, BackgroundShellEvents, BackgroundShellExit, BackgroundShellItem, BackgroundShellOutput, ToolFactoryContext, SandboxMode, ScheduledTaskService } from "@vela/shared";
 import type { McpCatalog, McpCatalogInput, McpServerInput, McpServerTarget, McpEnabledInput, McpProjectTrustInput, McpToolReadOnlyInput, McpStatusEvent, MemoryLoadReport, SideChatEvent, SideChatRequest, SideChatResult } from "@vela/shared";
-import { memoryLoadReport, modelLanguageName, visualToolName, type AppLocale } from "@vela/shared";
+import { memoryLoadReport, modelLanguageName, visualToolName, type AppLocale, type PromptAssemblyMode } from "@vela/shared";
 import { browserAnnotationInstructions, browserUseInstructions, createBrowserAnnotationTools, createBrowserTools, type BrowserAnnotationService, type BrowserReplService, type BrowserReplPermission } from "./browser-use";
 import { TurnCheckpoints, changedPaths, sharedDirectory, type TurnCheckpoint } from "./turn-checkpoints";
 import { checkpointUsage, cleanCheckpoints, defaultCheckpointPolicy, deleteAllCheckpoints } from "./checkpoint-storage";
@@ -138,6 +138,9 @@ import { intelligentUiInstructions } from "./intelligent-ui-prompt";
 import { browserVisualCheckNote, checksVisualWork, defaultSystemPromptProfile, globalPromptSection, intelligentUiScopeNote, usesVelaPrompt, velaHeadlessPreamble, velaPreamble, rulesForProfile, type RuleKind, type SystemPromptProfile } from "./system-prompt";
 import { createResidentTools, residentInstructions, type ResidentToolHost } from "./resident-tools";
 import { createMemoryContextExtension, memoryTargetsFor } from "./memory-context";
+import { createPromptAssembly, promptSealRequestEntryType, type PromptAssembly, type PromptAssemblyStatus } from "./prompt-assembly";
+import { copyPromptSnapshot, type PromptRole } from "./prompt-snapshot";
+import type { PromptSource } from "./prompt-modules";
 import { workspaceFoldersInstructions } from "./workspace-folders";
 import { createMemoryTools, memoryDisabledInstructions, memoryInstructions, memoryReadOnlyInstructions, type MemoryWritePermission } from "./memory-tools";
 import { auxiliaryRequestOptions } from "./provider-headers";
@@ -148,6 +151,7 @@ import {
   isGoalContinuePrompt,
   goalTurnLimit,
   goalTurnLimitNote,
+  updateTodosToolName,
   type AskUserInput,
   type AskUserOutcome,
   type ToolOutcome,
@@ -284,6 +288,12 @@ export interface AgentRuntimeOptions {
   onRecipeStop?: (conversationId: string) => void;
   /** 系统提示档位；默认 v2，可用 VELA_SYSTEM_PROMPT=v1 切回 Pi 原有基础段。 */
   systemPromptProfile?: SystemPromptProfile;
+  /**
+   * legacy（默认）：系统提示每轮重建，偏好修改影响已有对话。
+   * modular：新对话在首次发送时锁定基础提示词并持久化，模式、工具、文件夹等实时状态以运行时上下文记录追加。
+   * 只决定新对话；已锁定的对话始终沿用自己的快照，已有历史的传统对话保持传统组装。仅 Vela 档位（非 v1）生效。
+   */
+  promptAssembly?: PromptAssemblyMode;
   /** User-authored desktop preferences, read when each chat turn starts. */
   globalPrompt?: () => string;
   /** 当前界面语言；每轮读取，用作提示里「用户语言不明时」的默认写作语言。 */
@@ -365,8 +375,18 @@ interface ConversationSelection {
   codexSpeed?: CodexSpeed;
 }
 
+/**
+ * 锁定的规则不点名清单工具：Run View 开关和 Plan 批准会在 update_todos 与 update_plan 之间切换，
+ * 两者的用法由模式说明（运行时上下文记录）随当前工具给出。
+ */
+function sealedRuleTools(tools: readonly string[]): string[] {
+  return tools.filter(name => name !== updateTodosToolName && name !== "update_plan");
+}
+
 interface Conversation {
   hasWorkspace: boolean;
+  /** 当前 Pi 会话的系统提示组装；会话启动时创建。 */
+  promptAssembly?: PromptAssembly;
   /** 运行在受管 worktree 里时的归属;cwd 即 worktree 目录。 */
   worktree?: ConversationWorktree;
   scheduledSandboxMode?: SandboxMode | null;
@@ -1237,6 +1257,7 @@ export class AgentRuntime {
       const source = this.conversations.get(conversationId);
       if (!source) throw new Error("对话不存在或已结束");
       if (source.driving || source.session?.isStreaming) throw new Error("回复进行中，不能分支到新聊天");
+      if (options.latestPrompt && !usesVelaPrompt(this.promptProfile)) throw new Error("当前系统提示档位不能锁定提示词，请先选择 Vela 档位");
       const sessionFile = source.sessionFile;
       if (!sessionFile) throw new Error("这个对话还没有可以分支的回复");
       // 分支会改写调用方管理器的会话文件,所以在独立的临时管理器上创建。
@@ -1264,7 +1285,10 @@ export class AgentRuntime {
       }
       const branchedFile = manager.createBranchedSession(leaf);
       if (!branchedFile) throw new Error("无法创建分支会话");
+      // 默认按值继承原对话已锁定的基础提示词；「用最新提示词分支」则在下次发送时用当前默认设置重新锁定。
+      if (!options.latestPrompt) copyPromptSnapshot(sessionFile, branchedFile);
       const branched = SessionManager.open(branchedFile, this.sessionDir(), source.snapshot.cwd);
+      if (options.latestPrompt) branched.appendCustomEntry(promptSealRequestEntryType, { reason: "latest" });
       copyTurnTimings(sourceTimings, branched);
       const branchedSources = transcriptSourcesFromProjection(branched.buildSessionProjection());
       await this.rememberSelection();
@@ -3296,6 +3320,22 @@ export class AgentRuntime {
       const instructions = entry.instructions.trim();
       await this.skills.load();
       const mcp = this.createMcpBridge(cwd, entry.id, () => entry.snapshot.mode === "plan");
+      // APPEND_SYSTEM.md 内容在资源加载时取得；锁定基础提示词时作为独立模块保存。
+      let appendedFiles: string[] = [];
+      const assembly = this.promptAssemblyFor({
+        role: () => this.isResident(entry.id) ? "resident" : "root",
+        sessionManager,
+        failure: message => this.hookFailures.set(entry.id, message),
+        frozenParts: sections => ({
+          vela_rules: sections.vela_rules,
+          vela_host: (this.isResident(entry.id) ? [residentInstructions]
+            : [...(this.options.scheduledTasks ? [scheduledTaskInstructions] : []), ...(this.options.browserRepl ? [this.browserInstructions()] : [])]).join("\n\n"),
+          vela_appended_instructions: appendedFiles.join("\n\n"),
+          vela_global_prompt: sections.vela_global_prompt,
+          vela_instructions: instructions,
+        }),
+      });
+      entry.promptAssembly = assembly;
       const resourceLoader = new DefaultResourceLoader({
         cwd,
         agentDir: this.options.agentDir,
@@ -3304,7 +3344,13 @@ export class AgentRuntime {
         skillsOverride: (base) => this.skills.withoutDisabled(base),
         ...this.preambleOverride(),
         ...this.contextFilesOverride(entry),
-        extensionFactories: [...this.rulesExtension(() => this.isResident(entry.id) ? "resident" : entry.snapshot.mode), {
+        extensionFactories: [{ name: "vela-prompt-resolve", hidden: true, factory: assembly.resolve },
+          ...this.rulesExtension(() => this.isResident(entry.id) ? "resident" : entry.snapshot.mode, {
+            modular: () => assembly.modular(),
+            kind: () => this.isResident(entry.id) ? "resident" : "agent",
+            tools: () => sealedRuleTools(this.isResident(entry.id) ? this.tools.native("agent", false, entry)
+              : [...this.tools.native("agent", false, entry), ...(this.options.browserRepl ? ["browser_repl"] : [])]),
+          }), {
           name: "vela-mode",
           hidden: true,
           factory: createModeExtension(() => ({
@@ -3320,7 +3366,7 @@ export class AgentRuntime {
         }, { name: "vela-task-budget", hidden: true, factory: createTaskBudgetExtension(() => entry.budget?.exhausted === true) },
         { name: "vela-global-prompt", hidden: true, factory: this.globalPromptExtension() },
         { name: "vela-hooks", hidden: true, factory: this.hooksExtension(entry) },
-        { name: "vela-memory", hidden: true, factory: this.memoryExtension(entry, null) }, {
+        { name: "vela-memory", hidden: true, factory: this.memoryExtension(entry, null, assembly) }, {
           name: "vela-intelligent-ui",
           hidden: true,
           factory: ((pi) => { pi.on("before_agent_start", event => {
@@ -3355,15 +3401,20 @@ export class AgentRuntime {
           factory: this.subagentModelsExtension(),
         }, ...(this.options.scheduledTasks ? [{ name: "vela-scheduled-tasks-clock", hidden: true,
           factory: scheduledTaskClockExtension,
-        }] : []), ...mcp.factories()],
-        appendSystemPromptOverride: (base) => this.isResident(entry.id)
-          ? [...base, ...(instructions ? [instructions] : []), residentInstructions]
-          : [
-            ...base,
-            ...(instructions ? [instructions] : []),
-            ...(this.options.scheduledTasks ? [scheduledTaskInstructions] : []),
-            ...(this.options.browserRepl ? [this.browserInstructions()] : []),
-          ],
+        }] : []), ...mcp.factories(),
+        // 必须最后：锁定后用快照替换全部提示输入，并把前面扩展写入的实时段落移到运行时上下文记录。
+        { name: "vela-prompt-apply", hidden: true, factory: assembly.apply }],
+        appendSystemPromptOverride: (base) => {
+          appendedFiles = [...base];
+          return this.isResident(entry.id)
+            ? [...base, ...(instructions ? [instructions] : []), residentInstructions]
+            : [
+              ...base,
+              ...(instructions ? [instructions] : []),
+              ...(this.options.scheduledTasks ? [scheduledTaskInstructions] : []),
+              ...(this.options.browserRepl ? [this.browserInstructions()] : []),
+            ];
+        },
       });
       await resourceLoader.reload();
       const control = new AgentControl({
@@ -4357,6 +4408,40 @@ export class AgentRuntime {
     const settingsManager = SettingsManager.inMemory({ defaultTools: childNativeTools() });
     const instructions = entry.instructions.trim();
     const mcp = this.createMcpBridge(cwd, entry.id, () => input.kind === "explore" || entry.snapshot.mode === "plan", childNativeTools);
+    // 子代理独立落盘；恢复时沿用自己的历史，新建时才复制 fork 上下文。
+    const sessionDir = this.childSessionDir(entry.id);
+    const restoring = input.sessionFile && existsSync(input.sessionFile);
+    const sessionManager = restoring
+      ? SessionManager.open(input.sessionFile!, sessionDir, cwd)
+      : createPersistedSession(cwd, sessionDir);
+    if (!restoring) {
+      for (const message of input.forkMessages) {
+        sessionManager.appendMessage(message as Parameters<SessionManager["appendMessage"]>[0]);
+      }
+      // 锁定的根会话派生的子代理也锁定自己的基础提示词，即使带着 fork 历史。
+      if (entry.promptAssembly?.modular()) sessionManager.appendCustomEntry(promptSealRequestEntryType, { reason: "child" });
+    }
+    const childBrowser = this.options.browserRepl && input.kind === "general";
+    const ultra = isUltra(level);
+    let appendedFiles: string[] = [];
+    // 子代理继承根会话快照里已锁定的偏好，而不是当前正在编辑的全局默认值。
+    const inherited = (id: string) => entry.promptAssembly?.snapshot()?.base.modules.find(module => module.id === id)?.text;
+    const assembly = this.promptAssemblyFor({
+      role: () => input.kind,
+      sessionManager,
+      sealNew: () => false,
+      failure: message => log.warn("subagent prompt assembly", message),
+      frozenParts: sections => ({
+        vela_rules: usesVelaPrompt(this.promptProfile) ? rulesForProfile(this.promptProfile, { kind: input.kind, imageInput: true,
+          visualCheck: checksVisualWork(this.promptProfile), language: this.writingLanguage(),
+          tools: sealedRuleTools([...childNativeTools(), ...(childBrowser ? ["browser_repl"] : [])]) }) : undefined,
+        vela_host: [agentKindPrompt(input.kind), ...(ultra ? [ultraInstructions] : []), ...(childBrowser ? [this.browserInstructions()] : [])].join("\n\n"),
+        vela_appended_instructions: inherited("vela_appended_instructions") ?? appendedFiles.join("\n\n"),
+        vela_global_prompt: inherited("vela_global_prompt") ?? sections.vela_global_prompt,
+        vela_instructions: inherited("vela_instructions") ?? instructions,
+        vela_child_profile: input.customProfile?.systemPrompt,
+      }),
+    });
     const resourceLoader = new DefaultResourceLoader({
       cwd,
       agentDir: this.options.agentDir,
@@ -4368,17 +4453,31 @@ export class AgentRuntime {
       ...this.preambleOverride(),
       ...this.contextFilesOverride(entry),
       extensionFactories: [
+        { name: "vela-prompt-resolve", hidden: true, factory: assembly.resolve },
         ...(input.kind === "explore" ? [{ name: "vela-explore", hidden: true, factory: createExploreGuardExtension() }] : []),
         { name: "vela-global-prompt", hidden: true, factory: this.globalPromptExtension() },
         { name: "vela-task-budget", hidden: true, factory: createTaskBudgetExtension(() => entry.budget?.exhausted === true) },
         { name: "vela-subagent-models", hidden: true, factory: this.subagentModelsExtension(input.kind) },
         ...(input.beforeToolCall ? [{ name: "vela-agent-pause", hidden: true, factory: createAgentPauseExtension(input.beforeToolCall) }] : []),
         { name: "vela-hooks", hidden: true, factory: this.hooksExtension(entry, input.agentId, input.kind) },
-        { name: "vela-memory", hidden: true, factory: this.memoryExtension(entry, input.agentId) },
+        { name: "vela-memory", hidden: true, factory: this.memoryExtension(entry, input.agentId, assembly) },
         { name: "vela-web-tools", hidden: true, factory: this.webToolsExtension(() => this.tools.web().length > 0) },
+        {
+          name: "vela-workspace-folders",
+          hidden: true,
+          // 传统组装把文件夹写进加载时的追加段；锁定后改为实时状态。
+          factory: ((pi) => { pi.on("before_agent_start", event => {
+            if (!assembly.modular()) return;
+            const extra = workspaceFoldersInstructions(cwd, this.options.workspaceFolders?.(cwd) ?? []);
+            if (extra) event.systemPromptOptions.sections.vela_workspace_folders = extra;
+          }); }) as ExtensionFactory,
+        },
         ...mcp.factories(),
+        { name: "vela-prompt-apply", hidden: true, factory: assembly.apply },
       ],
-      appendSystemPromptOverride: (base) => [
+      appendSystemPromptOverride: (base) => {
+        appendedFiles = [...base];
+        return [
         ...(usesVelaPrompt(this.promptProfile) ? [rulesForProfile(this.promptProfile, { kind: input.kind, imageInput: model.input.includes("image"),
           visualCheck: checksVisualWork(this.promptProfile), language: this.writingLanguage(),
           tools: [...childNativeTools(), ...(this.options.browserRepl && input.kind === "general" ? ["browser_repl"] : [])] })] : []),
@@ -4389,20 +4488,10 @@ export class AgentRuntime {
         ...(isUltra(level) ? [ultraInstructions] : []),
         ...(workspaceFoldersInstructions(cwd, this.options.workspaceFolders?.(cwd) ?? []) ?? []),
         ...(this.options.browserRepl && input.kind === "general" ? [this.browserInstructions()] : []),
-      ],
+        ];
+      },
     });
     await resourceLoader.reload();
-    // 子代理独立落盘；恢复时沿用自己的历史，新建时才复制 fork 上下文。
-    const sessionDir = this.childSessionDir(entry.id);
-    const restoring = input.sessionFile && existsSync(input.sessionFile);
-    const sessionManager = restoring
-      ? SessionManager.open(input.sessionFile!, sessionDir, cwd)
-      : createPersistedSession(cwd, sessionDir);
-    if (!restoring) {
-      for (const message of input.forkMessages) {
-        sessionManager.appendMessage(message as Parameters<SessionManager["appendMessage"]>[0]);
-      }
-    }
     const sandboxTools = this.options.toolFactory?.(cwd, { conversationId: entry.id, sandboxMode: entry.scheduledSandboxMode }) ?? [];
     const childSandboxTools = input.kind === "explore"
       ? sandboxTools.filter((tool) => tool.name === "bash" || tool.name === "read")
@@ -4647,13 +4736,46 @@ export class AgentRuntime {
    * 主会话的工作规则按当前模式、工具与模型每轮生成，独立于模式说明。
    * 模式切换不会重载资源，所以不能写进 appendSystemPromptOverride。
    */
-  private rulesExtension(kind: () => RuleKind): { name: string; hidden: true; factory: ExtensionFactory }[] {
+  private rulesExtension(kind: () => RuleKind, sealed?: { modular: () => boolean; kind: () => RuleKind; tools: () => string[] }): { name: string; hidden: true; factory: ExtensionFactory }[] {
     if (!usesVelaPrompt(this.promptProfile)) return [];
     const visualCheck = checksVisualWork(this.promptProfile);
     return [{ name: "vela-rules", hidden: true, factory: ((pi) => { pi.on("before_agent_start", (event, ctx) => {
-      event.systemPromptOptions.sections.vela_rules = rulesForProfile(this.promptProfile, { kind: kind(), tools: event.systemPromptOptions.selectedTools,
-        imageInput: ctx.model?.input.includes("image") ?? false, visualCheck, language: this.writingLanguage() });
+      // 锁定的基础提示词在所有模式下都成立：按完整工具集与可看图的模型写规则，模式限制与模型能力由运行时上下文补充。
+      event.systemPromptOptions.sections.vela_rules = sealed?.modular()
+        ? rulesForProfile(this.promptProfile, { kind: sealed.kind(), tools: sealed.tools(), imageInput: true, visualCheck, language: this.writingLanguage() })
+        : rulesForProfile(this.promptProfile, { kind: kind(), tools: event.systemPromptOptions.selectedTools,
+          imageInput: ctx.model?.input.includes("image") ?? false, visualCheck, language: this.writingLanguage() });
     }); }) as ExtensionFactory }];
+  }
+
+  /** 只在 Vela 档位下锁定新对话；v1 是 Pi 原有基础段的对照档，始终走传统组装。 */
+  private sealsNewPrompts(): boolean {
+    return this.options.promptAssembly === "modular" && usesVelaPrompt(this.promptProfile);
+  }
+
+  private promptAssemblyFor(input: {
+    role: () => PromptRole;
+    sessionManager: SessionManager;
+    failure: (message: string) => void;
+    frozenParts: (sections: Readonly<Record<string, string>>) => Record<string, string | undefined>;
+    sealNew?: () => boolean;
+  }): PromptAssembly {
+    return createPromptAssembly({
+      role: input.role,
+      profile: this.promptProfile,
+      sessionManager: input.sessionManager,
+      sealNew: input.sealNew ?? (() => this.sealsNewPrompts()),
+      frozenParts: input.frozenParts,
+      preambleSource: (preamble): PromptSource => preamble === velaPreamble || preamble === velaHeadlessPreamble ? "host" : "custom-preamble",
+      visualCheck: checksVisualWork(this.promptProfile),
+      failure: input.failure,
+    });
+  }
+
+  /** 对话的提示词状态：草稿（首次发送时锁定）、已锁定、传统或快照损坏。 */
+  getPromptStatus(conversationId: string): PromptAssemblyStatus | null {
+    const entry = this.conversations.get(conversationId);
+    return entry?.promptAssembly?.status() ?? null;
   }
 
   private browserInstructions(): string {
@@ -5035,9 +5157,10 @@ export class AgentRuntime {
    * 项目绑定始终取会话自己的工作区；子代理跟随所属根会话，
    * 不会因为界面当前选中的工作区不同而读取别的项目。
    */
-  private memoryExtension(entry: Conversation, agentId: string | null): ExtensionFactory {
+  private memoryExtension(entry: Conversation, agentId: string | null, assembly?: PromptAssembly): ExtensionFactory {
     const key = agentId ? `${entry.id}/${agentId}` : entry.id;
     return createMemoryContextExtension({
+      target: () => assembly?.modular() ? "sections" : "addendum",
       service: this.memory,
       enabled: () => this.memorySettings.enabled,
       instructions: () => !this.memorySettings.enabled ? memoryDisabledInstructions

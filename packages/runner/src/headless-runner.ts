@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { RunConversationError, systemPromptProfileFrom, type RunReport, type RuntimeEvent } from "@vela/agent";
+import { promptAssemblyFrom, RunConversationError, systemPromptProfileFrom, type RunReport, type RuntimeEvent } from "@vela/agent";
 import { isAppLocale, redactSensitive, thinkingLevels, type SandboxApprovalRequest, type SandboxMode } from "@vela/shared";
 import { SandboxPermissionManager } from "@vela/workspace";
 import { environmentSecrets, runtimeEventView } from "./event-view";
@@ -254,6 +254,7 @@ export async function runHeadless(request: HeadlessRunRequest, options: Headless
       hostProfile: "headless",
       locale: () => input.locale,
       systemPromptProfile: systemPromptProfileFrom(process.env.VELA_SYSTEM_PROMPT),
+      promptAssembly: promptAssemblyFrom(process.env.VELA_PROMPT_ASSEMBLY),
       isWorkspaceCwd: () => true,
       sandbox,
       onCleanupIssue: message => warnings.push(message),

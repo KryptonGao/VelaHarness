@@ -615,9 +615,10 @@ function parseQuestionAnswer(value: unknown): string | null {
 function parseBranchOptions(value: unknown): BranchConversationOptions {
   if (value === undefined) return {};
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("分支参数不正确");
-  const { restoreFiles } = value as Record<string, unknown>;
+  const { restoreFiles, latestPrompt } = value as Record<string, unknown>;
   if (restoreFiles !== undefined && typeof restoreFiles !== "boolean") throw new Error("分支参数不正确");
-  return { restoreFiles: restoreFiles === true };
+  if (latestPrompt !== undefined && typeof latestPrompt !== "boolean") throw new Error("分支参数不正确");
+  return { restoreFiles: restoreFiles === true, ...(latestPrompt === true ? { latestPrompt: true } : {}) };
 }
 
 function parseTurnIndex(value: unknown): number {

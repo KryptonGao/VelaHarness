@@ -38,6 +38,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
 it("imports live history into the sidebar without switching chats; deduplicates and retains independent copies after restart", async t => {
   const f = await fixture(t);
   const entry = await f.conversation();
+  await writeFile(entry.sessionFile.replace(/\.jsonl$/, ".prompt.json"), "{\"locked\":true}\n");
   await f.index([entry]);
   const original = await readFile(entry.sessionFile, "utf8");
   const sourceIndex = await readFile(join(f.source, "conversations.json"), "utf8");
@@ -52,6 +53,7 @@ it("imports live history into the sidebar without switching chats; deduplicates 
   assert.ok(imported.sessionFile.startsWith(join(f.destination, "sessions")));
   assert.notEqual(imported.sessionFile, entry.sessionFile);
   assert.equal(await readFile(imported.sessionFile, "utf8"), original);
+  assert.equal(await readFile(imported.sessionFile.replace(/\.jsonl$/, ".prompt.json"), "utf8"), "{\"locked\":true}\n", "a locked prompt travels with its session");
   await f.runtime.switchConversation(entry.id);
   assert.equal(f.runtime.getMessages(entry.id)[0]?.text, "Production history");
   await f.runtime.renameConversation(entry.id, "Development edit");

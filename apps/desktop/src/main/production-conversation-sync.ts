@@ -1,4 +1,4 @@
-import type { AgentRuntime } from "@vela/agent";
+import { promptSnapshotPath, type AgentRuntime } from "@vela/agent";
 import type { ConversationSyncResult } from "@vela/shared";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "node:crypto";
@@ -131,6 +131,9 @@ export async function syncProductionConversations(
           for (const file of files) {
             await writeFile(file.staged, file.lines.map(line => JSON.stringify(rewritePaths(line, paths))).join("\n") + "\n", { mode: 0o600 });
             SessionManager.open(file.staged, dirname(file.staged), entry.cwd).buildSessionProjection();
+            // 锁定的对话带着自己的提示词快照；缺少它时打开会报错而不是重新生成。
+            try { await copyFile(await safeFile(promptSnapshotPath(file.from)), promptSnapshotPath(file.staged), constants.COPYFILE_EXCL); }
+            catch (error) { if (!missing(error)) throw error; }
           }
           const entryMoves: Array<[string, string]> = [];
           for (const [from, to] of dryRun ? [] : [
