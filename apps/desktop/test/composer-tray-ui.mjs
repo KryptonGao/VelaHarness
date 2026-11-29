@@ -312,7 +312,7 @@ if (!process.versions.electron) {
       assert.deepEqual(failures, []);
       assert.deepEqual(errors, []);
       console.log("PASS Goal permission selection, inherited and locked permissions, and mode shortcuts");
-      console.log(`PASS: 托盘 ${widths.length} 次宽窄切换 × 6 组语言/权限/强度；40 组字号/长模型名；速度恢复和隐藏后重现，无重叠、无溢出、无过度收起`);
+      console.log(`PASS: Composer tray across ${widths.length} wide/narrow transitions × 6 language/permission/effort combinations; 40 font-size/long-model-name combinations; speed restoration and reappearance after hiding, with no overlap, overflow, or excessive collapsing`);
     } catch (error) { console.error(error); process.exitCode = 1; }
     finally { win.destroy(); app.exit(process.exitCode ?? 0); }
   }).catch(error => { console.error(error); app.exit(1); });

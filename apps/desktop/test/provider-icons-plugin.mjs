@@ -11,7 +11,7 @@ export const providerIconsPlugin = {
       ]));
       const source = readFileSync(path, "utf8");
       const contents = source.replace(/import\.meta\.glob<string>\([^;]+\)/, JSON.stringify(urls));
-      if (contents === source) throw new Error("无法转换供应商图标的 import.meta.glob");
+      if (contents === source) throw new Error("Unable to transform import.meta.glob for provider icons");
       return { contents, loader: "tsx", resolveDir: dirname(path) };
     });
   },

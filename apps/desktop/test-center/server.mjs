@@ -27,27 +27,27 @@ function parseArgs(argv) {
     else if (arg === "--port") options.port = Number(argv[++index]);
     else if (arg === "--help" || arg === "-h") options.help = true;
     else if (!options.run && !arg.startsWith("--")) options.run = arg;
-    else throw new Error(`未知参数: ${arg}`);
+    else throw new Error(`Unknown argument: ${arg}`);
   }
   return options;
 }
 
 function printHelp() {
-  console.log(`Vela 测试中心
+  console.log(`Vela Test Center
 
-用法:
-  node test-center/server.mjs                    启动看板(浏览器打开打印的地址)
-  node test-center/server.mjs --list             列出全部任务
-  node test-center/server.mjs --run all          无头运行全部任务
-  node test-center/server.mjs --run failed       只重跑上次失败的任务
-  node test-center/server.mjs --run <id,id>      运行指定任务
-  node test-center/server.mjs --port 5200        指定端口
+Usage:
+  node test-center/server.mjs                    Start the dashboard (open the printed URL in a browser)
+  node test-center/server.mjs --list             List all tasks
+  node test-center/server.mjs --run all          Run all tasks headlessly
+  node test-center/server.mjs --run failed       Rerun only tasks that failed last time
+  node test-center/server.mjs --run <id,id>      Run selected tasks
+  node test-center/server.mjs --port 5200        Use a specific port
 
-环境变量:
-  VELA_TEST_CENTER_PORT   固定端口(默认 5190,占用时自动向后尝试)
-  VELA_TEST_CONCURRENCY   node --test 并发数
-  VELA_TEST_TIMEOUT_MS    Node 批次超时(默认 10 分钟)
-  VELA_TEST_CENTER_SHOW   设为 1 时显示浏览器检查窗口`);
+Environment variables:
+  VELA_TEST_CENTER_PORT   Fixed port (default: 5190; otherwise tries subsequent ports)
+  VELA_TEST_CONCURRENCY   node --test concurrency
+  VELA_TEST_TIMEOUT_MS    Node batch timeout (default: 10 minutes)
+  VELA_TEST_CENTER_SHOW   Set to 1 to show browser check windows`);
 }
 
 async function electronVersion() {
@@ -64,14 +64,14 @@ function resolveSelection(selection, tasks, lastRun) {
   if (selection === "all") return allIds;
   if (selection === "failed") {
     const failed = lastRun ? Object.entries(lastRun.results ?? {}).filter(([, result]) => result.status === "failed").map(([id]) => id) : [];
-    if (failed.length === 0) throw new Error("上次运行没有失败的任务");
+    if (failed.length === 0) throw new Error("The previous run has no failed tasks");
     return failed.filter((id) => allIds.includes(id));
   }
   const requested = selection.split(",").map((id) => id.trim()).filter(Boolean);
   const known = new Set(allIds);
   const unknown = requested.filter((id) => !known.has(id));
-  if (unknown.length > 0) throw new Error(`未知任务: ${unknown.join(", ")}`);
-  if (requested.length === 0) throw new Error("没有指定任务");
+  if (unknown.length > 0) throw new Error(`Unknown tasks: ${unknown.join(", ")}`);
+  if (requested.length === 0) throw new Error("No tasks were specified");
   return requested;
 }
 
@@ -121,7 +121,7 @@ async function runCommand(selection) {
   process.on("SIGTERM", onSignal);
 
   const runId = manager.start(taskIds);
-  process.stderr.write(`开始运行 ${runId}: ${taskIds.length} 个任务\n`);
+  process.stderr.write(`Starting run ${runId}: ${taskIds.length} tasks\n`);
   const run = await finished;
   process.off("SIGINT", onSignal);
   process.off("SIGTERM", onSignal);
@@ -130,7 +130,7 @@ async function runCommand(selection) {
   }
   const summary = run?.summary ?? { total: 0, passed: 0, failed: 0, cancelled: 0 };
   process.stderr.write(
-    `运行结束: ${summary.passed} 通过, ${summary.failed} 失败, ${summary.cancelled} 取消, ${Math.round(summary.durationMs / 1000)}s\n`,
+    `Run finished: ${summary.passed} passed, ${summary.failed} failed, ${summary.cancelled} cancelled, ${Math.round(summary.durationMs / 1000)}s\n`,
   );
   process.exitCode = run?.status === "finished" && summary.failed === 0 ? 0 : 1;
 }
@@ -146,7 +146,7 @@ async function readJsonBody(request, limit = 1024 * 1024) {
   let size = 0;
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > limit) throw new Error("请求体过大");
+    if (size > limit) throw new Error("Request body is too large");
     chunks.push(chunk);
   }
   if (size === 0) return {};
@@ -225,7 +225,7 @@ async function startServer({ manager, discovery, quiet = false, port: requestedP
           try {
             body = await readJsonBody(request);
           } catch (error) {
-            jsonResponse(response, 400, { error: `请求体无效: ${String(error?.message ?? error)}` });
+            jsonResponse(response, 400, { error: `Invalid request body: ${String(error?.message ?? error)}` });
             return;
           }
           const taskIds = Array.isArray(body.taskIds) ? body.taskIds.filter((id) => typeof id === "string") : [];
@@ -298,10 +298,10 @@ async function startServer({ manager, discovery, quiet = false, port: requestedP
 
   if (!quiet) {
     const url = `http://127.0.0.1:${port}/`;
-    console.log("Vela 测试中心");
-    console.log(`  看板:     ${url}`);
-    console.log(`  任务数:   ${tasks.length}(Node ${tasks.filter((task) => task.kind === "node").length} + 浏览器 ${tasks.filter((task) => task.kind === "ui").length})`);
-    console.log("  Ctrl+C 退出");
+    console.log("Vela Test Center");
+    console.log(`  Dashboard: ${url}`);
+    console.log(`  Tasks:     ${tasks.length} (Node ${tasks.filter((task) => task.kind === "node").length} + browser ${tasks.filter((task) => task.kind === "ui").length})`);
+    console.log("  Press Ctrl+C to exit");
   }
 
   return {
@@ -340,10 +340,10 @@ async function listen(server, requestedPort) {
       return port;
     } catch (error) {
       if (error?.code !== "EADDRINUSE") throw error;
-      if (fixed) throw new Error(`端口 ${port} 已被占用(VELA_TEST_CENTER_PORT)`);
+      if (fixed) throw new Error(`Port ${port} is already in use (VELA_TEST_CENTER_PORT)`);
     }
   }
-  throw new Error(`从 ${fixed ?? defaultPort} 开始连续 ${attempts} 个端口都被占用`);
+  throw new Error(`${attempts} consecutive ports starting at ${fixed ?? defaultPort} are already in use`);
 }
 
 async function main() {

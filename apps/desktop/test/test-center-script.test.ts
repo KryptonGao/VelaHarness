@@ -25,18 +25,18 @@ test("script UI checks stream output and require the completed success marker", 
 });
 test("script UI checks preserve failed exit diagnostics", async () => {
   const {result}=await fixture('console.error("FAIL pointer is missing");process.exitCode=2;');
-  assert.equal(result.status,"failed");assert.match(result.error.message,/exit code 2/);assert.match(result.error.message,/pointer is missing/);
+  assert.equal(result.status,"failed");assert.match(result.error.message,/exited with code 2/);assert.match(result.error.message,/pointer is missing/);
 });
 test("script UI check cancellation ends a hanging process", async () => {
   const abort=new AbortController();const timer=setTimeout(()=>abort.abort(),100);
   try {
     const {result}=await fixture('setInterval(()=>{},1000);',{signal:abort.signal});
-    assert.equal(result.status,"failed");assert.match(result.error.message,/取消/);
+    assert.equal(result.status,"failed");assert.match(result.error.message,/cancelled/);
   } finally {clearTimeout(timer);}
 });
 test("script UI check timeout cleans up its own child processes", async () => {
   const {result,childPid}=await fixture('import {spawn} from "node:child_process";import {writeFileSync} from "node:fs";const child=spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{stdio:"ignore"});writeFileSync("child.pid",String(child.pid));setInterval(()=>{},1000);',{timeoutMs:400});
-  assert.equal(result.status,"failed");assert.match(result.error.message,/超时/);
+  assert.equal(result.status,"failed");assert.match(result.error.message,/timed out/);
   if (process.platform!=="win32") {
     assert.ok(childPid);
     // A killed child may linger as a zombie until it is reaped; macOS reports that as EPERM.
@@ -47,5 +47,5 @@ test("script UI check timeout cleans up its own child processes", async () => {
 });
 test("script UI checks report unavailable runtimes as failures", async () => {
   const {result}=await fixture('',{nodePath:"/missing/vela-node"});
-  assert.equal(result.status,"failed");assert.match(result.error.message,/无法启动/);
+  assert.equal(result.status,"failed");assert.match(result.error.message,/Unable to start/);
 });

@@ -124,7 +124,7 @@ if (!process.versions.electron) {
         writeFileSync(join(process.env.VELA_SHORTCUTS_CAPTURE, "shortcuts.png"), (await win.webContents.capturePage()).toPNG());
       }
       assert.deepEqual(errors, [], "no console errors");
-      console.log("PASS 快捷键页:录入、冲突/保留/无修饰键提示、Esc 取消、添加与清除、恢复默认");
+      console.log("PASS Shortcuts page: recording, conflict/reserved/unmodified-key warnings, Esc cancellation, add/clear, and restore defaults");
       app.exit(0);
     } catch (error) {
       console.error(error);

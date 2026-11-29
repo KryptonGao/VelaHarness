@@ -232,7 +232,7 @@ describe("测试中心 · reporter 归约", () => {
     const messages = finalizeNodeBatch(tasks, results, { exitCode: 1, now: 2000 });
     assert.equal(messages.length, 1);
     assert.equal(results["node:b"].status, "failed");
-    assert.match(results["node:b"].error?.message ?? "", /exit code 1/);
+    assert.match(results["node:b"].error?.message ?? "", /exited with code 1/);
     assert.equal(results["node:a"].status, "passed");
   });
 });

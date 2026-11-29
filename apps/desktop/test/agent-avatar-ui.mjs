@@ -178,7 +178,7 @@ if (!process.versions.electron) {
         if (await evaluate(code)) return;
         await new Promise(done => setTimeout(done, 20));
       }
-      throw new Error(`超时 (${currentCase}): ${code}\n${await evaluate('document.body.innerText.slice(-1600)')}`);
+      throw new Error(`Timed out (${currentCase}): ${code}\n${await evaluate('document.body.innerText.slice(-1600)')}`);
     };
     const imagesReady = "document.querySelectorAll('img.agent-avatar').length >= 5 && [...document.querySelectorAll('img.agent-avatar')].every(img => img.complete && img.naturalWidth > 0 && img.naturalHeight > 0)";
     const menu = "#pane button[aria-haspopup='listbox']";
@@ -349,7 +349,7 @@ if (!process.versions.electron) {
       await evaluate(`window.setAgentStatus(${JSON.stringify(firstId)}, 'running')`);
       await evaluate("document.querySelectorAll('.workbench-tab')[0].click()");
       await until(`document.querySelector('.agent-pane') && !document.querySelector('${badge}')`);
-      console.log('子代理 diff：归属隔离、行数去重、显示开关、实时审查和新回合清空通过。');
+      console.log('PASS Subagent diff ownership isolation, line-count deduplication, visibility toggle, live review, and new-turn reset.');
       currentCase = '子代理信息卡 Diff 行数';
       await evaluate('window.finalSaved = false; window.diffStep(1); window.renderAgentCard()');
       const cardCounts = `[...document.querySelectorAll('#info .info-card-row')].map(row => row.querySelector('.info-card-agent-diff')?.textContent ?? null)`;
@@ -359,11 +359,11 @@ if (!process.versions.electron) {
       assert.deepEqual(await evaluate(cardCounts), ['+3−1', null, '+1', '−1'], '卡片按子代理累计跨回合变更');
       assert.deepEqual(external, [], "头像加载不依赖任何外部网络请求");
       assert.deepEqual(errors, [], "组件加载与交互不产生控制台错误");
-      console.log("Bottts 头像 UI：浅/深色 × 紧凑/卡片；图片加载、跨界面同图、六种状态、暂停/继续、roster 与工作面板标签切换全部通过。");
+      console.log("PASS Bottts avatar UI: light/dark × compact/card; image loading, cross-surface consistency, six states, pause/resume, and roster/workbench tab switching.");
       app.exit(0);
     } catch (error) {
       console.error(error);
-      if (errors.length) console.error("渲染错误：", errors);
+      if (errors.length) console.error("Renderer errors:", errors);
       app.exit(1);
     }
   });

@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 /** Run one trusted registry script, including its Electron children, as a UI task. */
 export async function runScriptFixture({ nodePath, script, cwd, timeoutMs, successText, signal, onOutput = () => {} }) {
   const startedAt = Date.now();
-  if (signal?.aborted) return { status: "failed", durationMs: 0, error: { message: "检查已取消" } };
+  if (signal?.aborted) return { status: "failed", durationMs: 0, error: { message: "Check cancelled" } };
   let child;
   let timer;
   let forceKill;
@@ -27,21 +27,21 @@ export async function runScriptFixture({ nodePath, script, cwd, timeoutMs, succe
         failure = message; killOwned("SIGTERM");
         forceKill = setTimeout(() => killOwned("SIGKILL"), 300);
       };
-      abort = () => stop("检查已取消");
+      abort = () => stop("Check cancelled");
       signal?.addEventListener("abort", abort, { once: true });
       if (signal?.aborted) abort();
-      timer = setTimeout(() => stop(`检查超时(${timeoutMs}ms)`), timeoutMs);
+      timer = setTimeout(() => stop(`Check timed out after ${timeoutMs}ms`), timeoutMs);
       for (const stream of ["stdout", "stderr"]) {
         child[stream].setEncoding("utf8");
         child[stream].on("data", (chunk) => {
           output = (output + chunk).slice(-64 * 1024); onOutput(stream, chunk);
         });
       }
-      child.once("error", (error) => { failure = `无法启动检查: ${error.message}`; });
+      child.once("error", (error) => { failure = `Unable to start check: ${error.message}`; });
       child.once("close", (code) => resolve(code));
     });
-    if (!failure && exitCode !== 0) failure = `检查进程退出(exit code ${exitCode ?? "signal"})`;
-    if (!failure && successText && !output.includes(successText)) failure = "检查进程未报告完整通过结果";
+    if (!failure && exitCode !== 0) failure = `Check process exited with code ${exitCode ?? "signal"}`;
+    if (!failure && successText && !output.includes(successText)) failure = "Check process did not report the complete success marker";
     return { status: failure ? "failed" : "passed", durationMs: Date.now() - startedAt,
       error: failure ? { message: `${failure}\n${output.trim().slice(-4000)}`.trim() } : null };
   } catch (error) {

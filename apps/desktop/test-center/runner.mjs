@@ -31,7 +31,7 @@ const lastRunOutputLimit = 64 * 1024;
 
 export class RunBusyError extends Error {
   constructor() {
-    super("已有测试在运行");
+    super("A test run is already in progress");
     this.name = "RunBusyError";
   }
 }
@@ -98,7 +98,7 @@ export class RunManager extends EventEmitter {
   start(taskIds) {
     if (this.running) throw new RunBusyError();
     const selection = [...new Set(taskIds)].filter((id) => this.tasks.has(id));
-    if (selection.length === 0) throw new Error("没有可运行的任务");
+    if (selection.length === 0) throw new Error("No runnable tasks were selected");
     const run = {
       id: `run-${Date.now().toString(36)}`,
       status: "running",
@@ -175,7 +175,7 @@ export class RunManager extends EventEmitter {
       run.status = this.cancelled ? "cancelled" : "finished";
     } catch (error) {
       run.status = "error";
-      this.pushLog(run, `运行失败: ${String(error?.stack ?? error)}`);
+      this.pushLog(run, `Run failed: ${String(error?.stack ?? error)}`);
     } finally {
       run.finishedAt = Date.now();
       run.summary = summarize(run.selection, run.results, run.startedAt, run.finishedAt);
@@ -203,7 +203,7 @@ export class RunManager extends EventEmitter {
       this.child = child;
       this.startPhaseTimer(this.timeoutMs, () => {
         this.phaseTimedOut = true;
-        this.pushLog(run, `Node 测试批次超过 ${Math.round(this.timeoutMs / 1000)}s,已终止`);
+        this.pushLog(run, `Node test batch exceeded ${Math.round(this.timeoutMs / 1000)}s and was terminated`);
         this.killChild();
       });
 
@@ -220,7 +220,7 @@ export class RunManager extends EventEmitter {
         for (const line of chunk.split("\n")) this.pushLog(run, line);
       });
       child.on("error", (error) => {
-        this.pushLog(run, `无法启动 Node 测试进程: ${error.message}`);
+        this.pushLog(run, `Unable to start the Node test process: ${error.message}`);
       });
       child.on("close", (code) => {
         if (buffer.trim()) this.handleReporterLine(run, buffer);
@@ -265,14 +265,14 @@ export class RunManager extends EventEmitter {
         const result = run.results[task.id];
         result.status = this.cancelled ? "cancelled" : "failed";
         result.finishedAt = now;
-        result.error = { message: "找不到 Electron 可执行文件,无法运行浏览器检查" };
+        result.error = { message: "Electron executable not found; browser checks cannot run" };
         this.emitMessage({
           type: "task:update",
           taskId: task.id,
           patch: { status: result.status, finishedAt: now, error: result.error },
         });
       }
-      this.pushLog(run, "找不到 Electron 可执行文件,跳过浏览器检查");
+      this.pushLog(run, "Electron executable not found; skipping browser checks");
       return;
     }
 
@@ -289,7 +289,7 @@ export class RunManager extends EventEmitter {
       this.child = child;
       this.startPhaseTimer(totalTimeout, () => {
         this.phaseTimedOut = true;
-        this.pushLog(run, "浏览器检查批次超时,已终止");
+        this.pushLog(run, "Browser check batch timed out and was terminated");
         this.killChild();
       });
 
@@ -306,7 +306,7 @@ export class RunManager extends EventEmitter {
         for (const line of chunk.split("\n")) this.pushLog(run, line);
       });
       child.on("error", (error) => {
-        this.pushLog(run, `无法启动浏览器检查进程: ${error.message}`);
+        this.pushLog(run, `Unable to start the browser check process: ${error.message}`);
       });
       child.on("close", () => {
         if (buffer.trim()) this.handleUiLine(run, buffer);
@@ -325,7 +325,7 @@ export class RunManager extends EventEmitter {
       result.status = this.cancelled ? "cancelled" : "failed";
       result.finishedAt = now;
       result.error = result.error ?? {
-        message: this.cancelled ? "运行已取消" : this.phaseTimedOut ? "浏览器检查超时" : "浏览器检查未产生结果",
+        message: this.cancelled ? "Run cancelled" : this.phaseTimedOut ? "Browser checks timed out" : "Browser checks produced no results",
       };
       this.emitMessage({
         type: "task:update",
@@ -350,7 +350,7 @@ export class RunManager extends EventEmitter {
       return;
     }
     if (payload.type === "runner:error") {
-      this.pushLog(run, `浏览器检查: ${payload.message ?? "未知错误"}`);
+      this.pushLog(run, `Browser checks: ${payload.message ?? "Unknown error"}`);
       return;
     }
     const taskId = payload.id;
@@ -375,7 +375,7 @@ export class RunManager extends EventEmitter {
         result.status = payload.status === "passed" ? "passed" : "failed";
         result.durationMs = typeof payload.durationMs === "number" ? payload.durationMs : null;
         result.finishedAt = now;
-        result.error = payload.status === "passed" ? null : serializeError(payload.error) ?? { message: "浏览器检查失败" };
+        result.error = payload.status === "passed" ? null : serializeError(payload.error) ?? { message: "Browser check failed" };
         this.emitMessage({
           type: "task:update",
           taskId,
@@ -442,7 +442,7 @@ export class RunManager extends EventEmitter {
       await mkdir(dirname(this.lastRunPath), { recursive: true });
       await writeFile(this.lastRunPath, JSON.stringify(payload), "utf8");
     } catch (error) {
-      this.pushLog(run, `保存上次运行结果失败: ${String(error?.message ?? error)}`);
+      this.pushLog(run, `Failed to save the previous run results: ${String(error?.message ?? error)}`);
     }
   }
 }

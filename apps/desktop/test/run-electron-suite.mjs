@@ -92,7 +92,7 @@ suites.all = [...suites.ui, ...suites.smoke];
 const [suiteName = "all", ...filters] = process.argv.slice(2);
 const suite = suites[suiteName];
 if (!suite) {
-  console.error(`未知套件 ${suiteName}，可选：${Object.keys(suites).join(", ")}`);
+  console.error(`Unknown suite ${suiteName}. Available suites: ${Object.keys(suites).join(", ")}`);
   process.exit(2);
 }
 // 显式按名字点到的检查即使标了 skip 也照跑，方便修的时候验证。
@@ -100,7 +100,7 @@ const selected = filters.length
   ? suite.filter(({ name }) => filters.some((filter) => name.includes(filter))).map((entry) => ({ ...entry, skip: undefined }))
   : suite;
 if (selected.some(({ name }) => name.includes("smoke")) && !existsSync(join(appRoot, "out/main/index.mjs"))) {
-  console.error("缺少 out/main/index.mjs，冒烟测试前先执行 pnpm build。");
+  console.error("out/main/index.mjs is missing. Run pnpm build before smoke tests.");
   process.exit(2);
 }
 
@@ -128,7 +128,7 @@ function run({ name, runner }) {
       clearTimeout(timer);
       const seconds = ((Date.now() - started) / 1000).toFixed(1);
       const ok = code === 0 && !timedOut && !error;
-      const reason = timedOut ? `超时 ${timeoutMs / 1000}s` : error ? error.message : `退出码 ${code}`;
+      const reason = timedOut ? `timed out after ${timeoutMs / 1000}s` : error ? error.message : `exit code ${code}`;
       console.log(`${ok ? "✔" : "✖"} ${name} (${seconds}s)${ok ? "" : ` — ${reason}`}`);
       done({ name, ok, seconds, reason });
     };
@@ -142,7 +142,7 @@ const skipped = selected.filter(({ skip }) => skip);
 for (const entry of selected) if (!entry.skip) results.push(await run(entry));
 
 const failed = results.filter(({ ok }) => !ok);
-console.log(`\n${suiteName}: ${results.length - failed.length}/${results.length} 通过${skipped.length ? `，跳过 ${skipped.length}` : ""}`);
+console.log(`\n${suiteName}: ${results.length - failed.length}/${results.length} passed${skipped.length ? `, ${skipped.length} skipped` : ""}`);
 for (const { name, reason } of failed) console.log(`  ✖ ${name} — ${reason}`);
 for (const { name, skip } of skipped) console.log(`  ⏭ ${name} — ${skip}`);
 process.exit(failed.length ? 1 : 0);

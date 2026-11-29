@@ -31,7 +31,7 @@ if (!process.versions.electron) {
     win.webContents.session.webRequest.onBeforeRequest({ urls: ["http://*/*", "https://*/*"] }, (_, callback) => callback({ cancel: true }));
     const js = code => win.webContents.executeJavaScript(code);
     const pause = () => new Promise(done => setTimeout(done, 150));
-    const until = async code => { const deadline = Date.now() + 7000; while (Date.now() < deadline) { if (await js(code)) return; await new Promise(done => setTimeout(done, 25)); } throw new Error(`超时：${code}\n${errors.join("\n")}`); };
+    const until = async code => { const deadline = Date.now() + 7000; while (Date.now() < deadline) { if (await js(code)) return; await new Promise(done => setTimeout(done, 25)); } throw new Error(`Timed out: ${code}\n${errors.join("\n")}`); };
     const click = selector => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
     const tabExpr = name => `Array.from(document.querySelectorAll('.workbench-tab')).find(t=>t.textContent.trim()===${JSON.stringify(name)})`;
     const paneExpr = name => `${tabExpr(name)}.closest('.workbench-group')`;
@@ -232,8 +232,8 @@ if (!process.versions.electron) {
       assert.equal(await js(`(()=>{const host=document.createElement('div');host.style.cssText='position:fixed;left:0;top:0;width:300px;height:200px;display:flex;flex-direction:column';
         host.innerHTML='<div class="start-view"><div class="start-view-inner"><div style="height:600px"></div></div></div>';document.body.append(host);
         const view=host.firstChild,inner=view.firstChild;view.scrollTop=0;const ok=inner.getBoundingClientRect().top>=view.getBoundingClientRect().top;host.remove();return ok})()`), true);
-      console.log("PASS 真实鼠标按下/移动/松开分屏、强调色落点、各三窗方向、四窗上限及稳定草稿 DOM");
-      console.log("PASS 顶栏透明、52px 原高度、原胶囊尺寸和留白");
+      console.log("PASS Split panes via real mouse down/move/up, accent-colored drop target, every three-pane direction, four-pane limit, and stable draft DOM");
+      console.log("PASS Transparent title bar, original 52px height, capsule size, and spacing");
       await click('.workbench-group .workbench-group-action[aria-label="放大窗口"]'); await pause();
       assert.equal(await js("document.querySelectorAll('.workbench-group:not([hidden])').length"), 1);
       const headerAndBody = await js("(()=>{const g=document.querySelector('.workbench-group:not([hidden])'),id=g.dataset.workbenchPane;return {bar:g.querySelector('.workbench-tabbar').getBoundingClientRect().bottom,body:[...document.querySelectorAll('[data-workbench-content-pane]')].find(e=>e.dataset.workbenchContentPane===id&&!e.classList.contains('is-inactive')).getBoundingClientRect().top}})()");
@@ -248,7 +248,7 @@ if (!process.versions.electron) {
       await pointerDrag('.workbench-panel > .sidebar-resize-handle', -110);
       assert.ok(await js("document.querySelector('.workbench-panel').getBoundingClientRect().width") > oldWidth + 80);
       assert.equal(await js("document.querySelector('.workbench-split-handle').getAttribute('aria-valuenow')"), ratio);
-      console.log("PASS 放大/还原、关闭窗口保留标签、内部调比及原有外层调宽");
+      console.log("PASS Maximize/restore, retaining tabs when closing panes, internal ratio adjustment, and existing outer resize");
       await reset(); await drop("C", "A", "bottom");
       const inactiveSource = await js(`${paneExpr("B")}.dataset.workbenchPane`), inactiveTarget = await js(`${paneExpr("C")}.dataset.workbenchPane`);
       await drop("B", "C", "center");
@@ -257,7 +257,7 @@ if (!process.versions.electron) {
       assert.equal(await js(`${paneExpr("C")}.dataset.workbenchPane`),inactiveSource);
       assert.equal(await js(`${tabExpr("A")}.getAttribute('aria-selected')`),'true');
       assert.equal(await js(`${tabExpr("C")}.getAttribute('aria-selected')`),'false');
-      console.log("PASS 拖动非当前标签只交换槽位，不打断源窗口当前页面");
+      console.log("PASS Dragging an inactive tab swaps only slots without interrupting the source pane's active page");
       await reset(); await drop("B", "A", "right");
       const restoreNames=await names();
       await js("window.restoredDraft=document.querySelector('textarea[aria-label=\"Draft B\"]'); window.restoredDraft.value='收回草稿'");
@@ -274,7 +274,7 @@ if (!process.versions.electron) {
       assert.equal(await count(),2);
       assert.equal(await js(`${paneExpr("C")}.dataset.workbenchPane===${paneExpr("B")}.dataset.workbenchPane`),true);
       assert.equal(await js(`${tabExpr("A")}.getAttribute('aria-selected')`),'true');
-      console.log("PASS 真实拖回标签栏自动收拢空源窗口，多标签源窗口保留，下面一排标签栏命中正确");
+      console.log("PASS Real drag back to the tab bar collapses an empty source pane, preserves a multi-tab source pane, and targets the lower tab row correctly");
       await reset(); await js(`${tabExpr("B")}.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',altKey:true,shiftKey:true,bubbles:true}))`); await pause(); assert.equal(await count(), 2);
       await js(`${paneExpr("A")}.querySelector('.workbench-new-tab').click()`); await until("document.querySelectorAll('.workbench-tab').length===5");
       assert.equal(await js(`${paneExpr("new-2")}.dataset.workbenchPane===${paneExpr("A")}.dataset.workbenchPane`), true);
@@ -286,10 +286,10 @@ if (!process.versions.electron) {
       await js(`document.querySelector('[data-placing]').dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:${point.x},clientY:${point.y}}))`); await pause();
       assert.equal(await js(`${paneExpr("D")}.dataset.workbenchPane`), oldBPane);
       assert.equal(await js(`${paneExpr("B")}.dataset.workbenchPane`), oldDPane);
-      console.log("PASS 键盘拆分、新建标签分组归属、非拖动的点击放置替代操作");
+      console.log("PASS Keyboard splitting, new-tab group ownership, and click-to-place alternative to dragging");
       await reset(); await js("splitFixture.requestLateTab()");
       await until(`${tabExpr("late-tab")}?.getAttribute('aria-selected')==='true'`);
-      console.log("PASS 待激活标签先请求、后异步挂载时仍正确显示");
+      console.log("PASS A requested inactive tab displays correctly after asynchronous mounting");
       await reset(); await js("splitFixture.openFile('one.ts')"); await until("document.querySelector('.code-line-content') || document.querySelector('.panel-file-preview-view')");
       await js("splitFixture.openFile('two.ts')"); await pause(); await drop("two.ts", "one.ts", "right");
       await until("[...document.querySelectorAll('.workbench-tabpanel:not(.is-inactive) .panel-file-preview-view')].length===2");
@@ -302,7 +302,7 @@ if (!process.versions.electron) {
       assert.equal(await js(`${paneExpr("one.ts")}.dataset.workbenchPane`), secondFilePane);
       assert.equal(await js(`${paneExpr("two.ts")}.dataset.workbenchPane`), firstFilePane);
       assert.equal(await js("window.savedFileNodes.every(e=>e.isConnected)"),true);
-      console.log("PASS 两个文件独立显示、原位互换保留 DOM 且 Git 刷新同时更新");
+      console.log("PASS Two files display independently, in-place swaps preserve DOM, and Git refresh updates both");
       await reset("browser"); await until("Object.keys(splitFixture.binds).length===2");
       const ids = await js("({...splitFixture.binds})");
       const guests = [webContents.fromId(ids['browser-1']), webContents.fromId(ids['browser-2'])];
@@ -324,13 +324,13 @@ if (!process.versions.electron) {
       assert.equal(await js(`${paneExpr("Browser 1")}.dataset.workbenchPane`), secondBrowserPane);
       assert.equal(await js(`${paneExpr("Browser 2")}.dataset.workbenchPane`), firstBrowserPane);
       for (let i = 0; i < guests.length; i++) assert.equal(await guests[i].executeJavaScript("document.querySelector('#draft').value"), `saved-${i}`);
-      console.log("PASS 两个真实 webview 原位互换后仍同时可见，页面与输入状态保留");
+      console.log("PASS Two real webviews remain visible after an in-place swap while preserving page and input state");
       await drop("Browser 1", "Browser 2", "tabbar"); assert.equal(await count(),1);
       await until("document.querySelectorAll('.browser-guest-frame[aria-hidden=\"false\"]').length===1");
       assert.equal(await js(`${paneExpr("Browser 1")}.dataset.workbenchPane===${paneExpr("Browser 2")}.dataset.workbenchPane`),true);
       assert.deepEqual(await js("({...splitFixture.binds})"),ids);
       for (let i=0;i<guests.length;i++) assert.equal(await guests[i].executeJavaScript("document.querySelector('#draft').value"),`saved-${i}`);
-      console.log("PASS 网页拖回标签栏后 guest 不重建，输入和登录承载页面保持存活");
+      console.log("PASS Dragging a web page back to the tab bar does not recreate its guest, preserving input and authenticated host-page state");
       // 窄窗格里标签不能被右侧按钮挤没：次要按钮收进菜单，标签列表至少容得下一个最小宽度的标签。
       await setPanelWidth(560); await reset(); await drop("B", "A", "right");
       const narrow = await js("[...document.querySelectorAll('.workbench-group')].map(g=>({w:g.getBoundingClientRect().width,list:g.querySelector('.workbench-tablist').clientWidth,secondary:[...g.querySelectorAll('.workbench-group-action.is-secondary')].every(b=>getComputedStyle(b).display==='none')}))");
@@ -372,7 +372,7 @@ if (!process.versions.electron) {
       assert.equal(await js("document.querySelectorAll('.workbench-group:not([hidden])').length"), 2);
       // 分隔条命中区只压住相邻窗格各 1px，不盖住内容滚动条。
       assert.equal(await js("(()=>{const h=document.querySelector('.workbench-split-handle').getBoundingClientRect(),p=[...document.querySelectorAll('.workbench-tabpanel')].filter(e=>!e.hidden).map(e=>e.getBoundingClientRect());return Math.round(h.width)===6&&Math.round(Math.min(...p.map(r=>Math.abs(r.right-h.left))))<=1})()"), true);
-      console.log("PASS 窗口内标签重排、拖动反馈、Option+数字、输入框 Esc、聚焦窗口提示、分隔条命中区");
+      console.log("PASS In-pane tab reordering, drag feedback, Option+number shortcuts, Esc in inputs, focused-pane hint, and divider hit area");
       // 拖自己窗口里的标签：窗口中部不留死区，下半部分都能拆出下方窗口。
       await reset();
       { const canvas = await js("(()=>{const r=document.querySelector('.workbench-canvas').getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}})()");
@@ -477,7 +477,7 @@ if (!process.versions.electron) {
         assert.equal(await js("document.querySelectorAll('.layout-switch,.layout-button').length"), 0);
         if (process.env.VELA_WORKBENCH_SPLIT_CAPTURE) { await pause(); writeFileSync(`${process.env.VELA_WORKBENCH_SPLIT_CAPTURE}-${scheme}.png`, (await win.webContents.capturePage()).toPNG()); }
       }
-      console.log("PASS 折叠滑出动画、快速重新展开、减少动态效果、保留布局和草稿、深浅色");
+      console.log("PASS Collapse slide-out animation, rapid re-expansion, reduced motion, preserved layout and drafts, and light/dark themes");
       // Terminal close uses the real compact in-app dialog, not a native OS alert.
       await reset("terminal"); await drop("Terminal", "A", "right");
       const closeTerminal = () => js(`(()=>{const b=document.querySelector('.workbench-tab-close[aria-label="关闭 Terminal"]');b.focus();b.click()})()`);
@@ -565,7 +565,7 @@ if (!process.versions.electron) {
       assert.equal(await js("Boolean(document.querySelector('.terminal-close-dialog'))"), false);
       await prompt(); await reset("terminal-only"); await pause();
       assert.equal(await js("Boolean(document.querySelector('.terminal-close-dialog'))"), false);
-      console.log("PASS 应用内终端关闭卡片：深浅色、紧凑布局、默认取消、Enter/Escape、焦点循环与恢复、取消保留进程及 DOM、确认关闭、空闲直关及旧请求隔离");
+      console.log("PASS In-app terminal close card: light/dark themes, compact layout, cancel by default, Enter/Escape, focus cycling/restoration, cancellation preserving process and DOM, confirmed close, direct idle close, and stale-request isolation");
       await reset();
       await js("document.documentElement.style.setProperty('--sidebar-right-width','340px'); splitFixture.setContext(true)");
       await new Promise(done => setTimeout(done, 350));
@@ -638,8 +638,8 @@ if (!process.versions.electron) {
       await checkLayoutControls(2);
       assert.equal(await js("document.querySelector('.panel-layout-actions > button').getAttribute('aria-expanded')"), 'true');
       if (process.env.VELA_WORKBENCH_SPLIT_CAPTURE) writeFileSync(`${process.env.VELA_WORKBENCH_SPLIT_CAPTURE}-context.png`, (await win.webContents.capturePage()).toPNG());
-      console.log("PASS 信息栏收展不重排、手动拖动宽度保留、窄窗口浮层及并排布局");
-      assert.deepEqual(errors, []); console.log("PASS 无控制台错误"); app.exit(0);
+      console.log("PASS Info panel expands/collapses without reordering, preserves manual width, and supports narrow overlay and side-by-side layouts");
+      assert.deepEqual(errors, []); console.log("PASS No console errors"); app.exit(0);
     } catch (error) { console.error(error); console.error(errors.join("\n")); app.exit(1); }
   });
 }

@@ -74,7 +74,7 @@ if (!process.versions.electron) {
         if (await evaluate(code)) return;
         await new Promise(done => setTimeout(done, 20));
       }
-      throw new Error(`超时: ${code}`);
+      throw new Error(`Timed out: ${code}`);
     };
     const toggle = '.tb-subagents [role="switch"]';
     const clickToggle = () => evaluate(`document.querySelector(${JSON.stringify(toggle)}).click()`);
@@ -120,7 +120,7 @@ if (!process.versions.electron) {
       await evaluate("window.readBudget('global-check').global.subagentsEnabled = false; document.querySelectorAll('.tb-seg [role=radio]')[1].click()");
       await until("document.querySelector('.tb-note')?.textContent.includes('SubAgents off')");
       assert.deepEqual(errors, []);
-      console.log("PASS: SubAgents 会话开关，五种语言 × 两种主题、独立保存、重载、会话隔离、恢复限制、失败反馈和全局摘要");
+      console.log("PASS: SubAgents conversation toggle, five languages × two themes, independent persistence, reload, conversation isolation, inherited limits, failure feedback, and global summary");
     } catch (error) { console.error(error); process.exitCode = 1; }
     finally { win.destroy(); app.exit(process.exitCode ?? 0); }
   }).catch(error => { console.error(error); app.exit(1); });

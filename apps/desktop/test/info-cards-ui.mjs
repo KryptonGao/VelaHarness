@@ -49,7 +49,7 @@ if (!process.versions.electron) {
     await server?.close();
     // 只删除本次创建的绝对临时路径,不碰工作区和已有 Electron 用户资料。
     assert.ok(isAbsolute(temporary) && dirname(temporary) === resolve(tmpdir()) && basename(temporary).startsWith("vela-info-cards-ui-"));
-    console.log(`清理已确认的临时目录：${temporary}`);
+    console.log(`Removed confirmed temporary directory: ${temporary}`);
     rmSync(temporary, { recursive: true, force: true });
   }
 } else {
@@ -70,7 +70,7 @@ if (!process.versions.electron) {
       if (await evaluate(code)) return;
       await pause(15);
     }
-    throw new Error(`等待超时：${label}`);
+    throw new Error(`Timed out waiting for: ${label}`);
   };
   const metricsCode = `(() => {
     const root = document.querySelector('.info-drawer');
@@ -160,7 +160,7 @@ if (!process.versions.electron) {
     await evaluate(`window.__infoRoot.querySelector('[data-id="context"] .info-card-title').click()`);
     await until(`!window.__infoRoot.querySelector('[data-entering]')`, 'Restored card is settled');
     const initial = await metrics();
-    console.log(`初始卡片几何：${JSON.stringify(initial)}`);
+    console.log(`Initial card geometry: ${JSON.stringify(initial)}`);
     assert.equal(initial.inert, false);
     assert.equal(initial.ariaHidden, null);
 
@@ -342,7 +342,7 @@ if (!process.versions.electron) {
     assert.ok((await metrics()).textWidth < (await metrics()).threshold);
     await resize(wide);
     await settled(false);
-    console.log("PASS 真实 Electron 窗口宽→窄→宽自动显隐");
+    console.log("PASS Real Electron window automatically hides and restores cards across wide → narrow → wide transitions");
 
     // 精确边界单独用 pane 的 CSS 宽度测试,无需窗口系统支持恰好某个整数尺寸。
     const beforeExact = await metrics();
@@ -350,7 +350,7 @@ if (!process.versions.electron) {
     await setPaneWidth(paneBoundary);
     await settled(false);
     const exact = await metrics();
-    console.log(`精确边界几何：${JSON.stringify(exact)}`);
+    console.log(`Exact boundary geometry: ${JSON.stringify(exact)}`);
     assert.equal(exact.textWidth, exact.threshold, "精确测到 1.25 倍边界");
     assert.equal(exact.concealed, false, "恰好 1.25 倍时显示");
     const exitFrames = await capture(() => setPaneWidth(paneBoundary - 1));
@@ -371,7 +371,7 @@ if (!process.versions.electron) {
     assertSlide(enterFrames, false, "自动从右进入");
     await settled(false);
     assert.equal((await metrics()).inert, false);
-    console.log("PASS 宽→窄→宽、10% 预算替换、1.25 倍精确边界、释放文字宽度、inert/a11y 和双向动画");
+    console.log("PASS Wide → narrow → wide transitions, 10% budget replacement, exact 1.25× boundary, released text width, inert/a11y state, and bidirectional animation");
 
     // 动画进行中反转,同一个栈从当前位置返回;稳定宽度不产生显隐振荡。
     await evaluate(`window.__infoChanges = []; window.__infoObserver = new MutationObserver(() => {
@@ -390,7 +390,7 @@ if (!process.versions.electron) {
     await pause(450);
     assert.deepEqual(await evaluate("window.__infoChanges"), [true, false], "快速反转之后不应自动振荡");
     await evaluate("window.__infoObserver.disconnect(); true");
-    console.log("PASS 动画中途快速反转保持连续、卡片栈不卸载且稳定后不振荡");
+    console.log("PASS Rapid mid-animation reversal stays continuous; the card stack remains mounted and does not oscillate after settling");
 
     // 手动切换同样滑动,且卡片折叠状态与 DOM 节点都保留。
     await evaluate(`window.__stateCard = window.__infoRoot.querySelector('.info-card');
@@ -402,7 +402,7 @@ if (!process.versions.electron) {
     await checkToggle(toggleCards, false, "手动从右进入");
     assert.equal(await evaluate("window.__stateCard === window.__infoRoot.querySelector('.info-card') && window.__stateCard.hasAttribute('data-collapsed')"), true);
     assert.equal(await evaluate("localStorage.getItem('vela.infoCards') === window.__cardState"), true);
-    console.log("PASS 手动按钮折叠/展开双向动画并保留卡片内部状态");
+    console.log("PASS Manual collapse/expand button animates both ways and preserves card state");
 
     win.webContents.debugger.attach("1.3");
     await win.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
@@ -432,7 +432,7 @@ if (!process.versions.electron) {
     }
     await win.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
     win.webContents.debugger.detach();
-    console.log("PASS prefers-reduced-motion 无位移、无可见 transition, 显隐与交互状态正确");
+    console.log("PASS prefers-reduced-motion has no displacement or visible transition, with correct visibility and interaction state");
 
     await evaluate(`document.querySelector('${panelToggle}').click()`);
     await until(`!!document.querySelector('.workbench-fullscreen-button')`);
@@ -510,7 +510,7 @@ if (!process.versions.electron) {
     await checkToggle(toggleEnvironment, true, "单张环境卡向右退出");
     assert.equal((await metrics()).inert, true);
     await checkToggle(toggleEnvironment, false, "单张环境卡从右进入");
-    console.log("PASS 单卡与卡片栈进退场时消息、回复和输入框逐帧同步");
+    console.log("PASS Messages, replies, and the composer stay frame-synchronized while individual cards and stacks enter or exit");
     await resize(narrow);
     await until(`(() => {
       const m = ${metricsCode};
@@ -524,13 +524,13 @@ if (!process.versions.electron) {
     })()`);
     assert.ok(legacy.cardShrink >= legacy.natural * 0.4, "窄面板达到 40% 收窄上限时应保留文字宽度");
     assert.equal(legacy.concealed, false);
-    assert.deepEqual(diagnostics, [], "预览页面不应产生渲染错误");
-    console.log("PASS layout=floating 窄面板保留文字宽度");
+    assert.deepEqual(diagnostics, [], "The preview page must not produce renderer errors");
+    console.log("PASS layout=floating preserves text width in a narrow panel");
     app.exit(0);
   } catch (error) {
     console.error(error);
-    try { console.error(`失败时几何：${JSON.stringify(await metrics())}`); } catch { /* 渲染进程可能已退出 */ }
-    if (diagnostics.length) console.error(`渲染诊断：\n${diagnostics.join("\n")}`);
+    try { console.error(`Geometry at failure: ${JSON.stringify(await metrics())}`); } catch { /* The renderer may already have exited. */ }
+    if (diagnostics.length) console.error(`Renderer diagnostics:\n${diagnostics.join("\n")}`);
     app.exit(1);
   }
   });

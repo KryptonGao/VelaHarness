@@ -152,11 +152,11 @@ export function applyReporterEvent(result, taskId, event, now = Date.now()) {
           nesting,
           status: "failed",
           durationMs: duration ?? null,
-          error: error ?? { message: "测试失败" },
+          error: error ?? { message: "Test failed" },
         });
         if (subtest) messages.push({ type: "subtest:update", taskId, subtest: { ...subtest } });
       }
-      markFailed(error ?? { message: "测试失败" });
+      markFailed(error ?? { message: "Test failed" });
       break;
     }
     case "test:stdout":
@@ -173,7 +173,7 @@ export function applyReporterEvent(result, taskId, event, now = Date.now()) {
       const failed = data.success === false || Number(counts.failed ?? 0) > 0;
       const skipped = Number(counts.tests ?? 0) === 0 && Number(counts.skipped ?? 0) > 0;
       if (failed) {
-        markFailed(result.error ?? { message: "测试失败" });
+        markFailed(result.error ?? { message: "Test failed" });
       } else if (result.status !== "failed") {
         result.status = skipped ? "skipped" : "passed";
       }
@@ -213,10 +213,10 @@ export function finalizeNodeBatch(nodeTasks, results, { exitCode, cancelled = fa
     result.finishedAt = now;
     result.error = result.error ?? {
       message: cancelled
-        ? "运行已取消"
+        ? "Run cancelled"
         : timedOut
-          ? "测试运行超时,进程已被终止"
-          : `测试进程退出(exit code ${exitCode ?? "unknown"}),未产生测试结果`,
+          ? "Test run timed out and the process was terminated"
+          : `Test process exited with code ${exitCode ?? "unknown"} without producing a result`,
     };
     messages.push({
       type: "task:update",
@@ -261,5 +261,5 @@ export function summarize(selection, results, startedAt, finishedAt) {
 /** 持久化或展示前截断输出,保留尾部。 */
 export function truncateOutput(text, max = 64 * 1024) {
   if (typeof text !== "string" || text.length <= max) return text ?? "";
-  return `…(前 ${text.length - max} 字符已截断)\n${text.slice(-max)}`;
+  return `…(${text.length - max} leading characters truncated)\n${text.slice(-max)}`;
 }

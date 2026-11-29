@@ -10,7 +10,7 @@ import { runScriptFixture } from "./script-fixture-runner.mjs";
 
 const configPath = process.argv[2];
 if (!configPath) {
-  process.stderr.write("缺少 fixtures 配置文件参数\n");
+  process.stderr.write("Missing fixtures configuration path\n");
   process.exit(2);
 }
 const config = JSON.parse(readFileSync(configPath, "utf8"));
@@ -61,7 +61,7 @@ function withTimeout(promise, ms, message) {
 function extractFailure(text) {
   const lines = String(text ?? "").split("\n");
   const index = lines.findIndex((line) => /^\s*FAIL\b/.test(line));
-  if (index < 0) return "检查失败(页面未给出原因)";
+  if (index < 0) return "Check failed (the page did not provide a reason)";
   return lines.slice(index, index + 5).join("\n").trim();
 }
 
@@ -94,9 +94,9 @@ async function runFixture(window, fixture) {
 
   let failure = null;
   try {
-    await withTimeout(window.loadURL(fixture.url), loadTimeoutMs, `页面加载超时(${loadTimeoutMs}ms)`);
+    await withTimeout(window.loadURL(fixture.url), loadTimeoutMs, `Page load timed out after ${loadTimeoutMs}ms`);
   } catch (error) {
-    failure = `页面加载失败: ${String(error?.message ?? error)}`;
+    failure = `Page load failed: ${String(error?.message ?? error)}`;
   }
 
   const deadline = Date.now() + fixture.timeoutMs;
@@ -111,7 +111,7 @@ async function runFixture(window, fixture) {
         })()`,
       );
     } catch (error) {
-      failure = `读取结果失败: ${String(error?.message ?? error)}`;
+      failure = `Failed to read result: ${String(error?.message ?? error)}`;
       break;
     }
     if (inferFixtureStatus(sample) !== "pending") break;
@@ -119,7 +119,7 @@ async function runFixture(window, fixture) {
   }
 
   const inferred = failure ? "failed" : inferFixtureStatus(sample);
-  if (!failure && inferred === "pending") failure = `等待结果超时(${fixture.timeoutMs}ms)`;
+  if (!failure && inferred === "pending") failure = `Timed out waiting for a result after ${fixture.timeoutMs}ms`;
   const status = failure || inferred === "failed" ? "failed" : "passed";
 
   const consoleText = (consoleChunks.get(fixture.id) ?? []).join("");
@@ -168,7 +168,7 @@ app
       collectConsole(currentId, `[crash] ${details?.reason ?? "renderer gone"}\n`);
     });
     window.webContents.on("unresponsive", () => {
-      collectConsole(currentId, "[hang] 页面无响应\n");
+      collectConsole(currentId, "[hang] Page unresponsive\n");
     });
 
     for (const fixture of fixtures) {
