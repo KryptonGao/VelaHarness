@@ -1,139 +1,139 @@
 {
-  "version": "1.3.4",
+  "version": "1.3.5",
   "locales": {
     "en": {
-      "summary": "Search every conversation's messages and tool output, see Mermaid code blocks as diagrams, and let Browser Use drive the mouse. New conversations also start on your last used model.",
+      "summary": "New conversations lock their base prompt at the first message, HTML exports are richer and can include visible thinking, and background shell output opens in the workbench.",
       "highlights": [
         {
-          "title": "Full-text chat search",
-          "body": "Search message bodies, tool calls and tool output, including archived chats, with project and date filters. Results stream in newest first."
+          "title": "Locked base prompt",
+          "body": "New conversations lock their base prompt at the first message. Mode, tool and memory changes are sent as runtime updates, so earlier requests stay unchanged."
         },
         {
-          "title": "Mermaid diagrams",
-          "body": "Mermaid code blocks render as diagrams in chat and in the Markdown preview."
+          "title": "Richer HTML exports",
+          "body": "Exported HTML shows labeled messages, highlighted code and timestamps, with collapsible tool output. You can also export with visible thinking."
         },
         {
-          "title": "Browser Use mouse input",
-          "body": "Browser Use can click, double-click, hover, scroll and drag with the mouse, and check page state before acting."
+          "title": "Background output",
+          "body": "Background shell output opens in the workbench with its command, shell ID and exit code."
         },
         {
-          "title": "Remembers your model",
-          "body": "New conversations default to the model you used last, and reopening a conversation keeps its thinking level."
+          "title": "Smoother side chat",
+          "body": "Side chat uses the same capsule composer, edge fades and motion as the main chat."
         }
       ],
       "improvements": [
-        "Dialogs share one consistent look, and question cards, file deletions and tool icons are refined.",
-        "Agents waiting on a follow-up no longer block other agents, stopping a conversation cancels its queued questions, and the Agent Inbox loads every page.",
-        "New worktrees start from the checkout they were created from, and adding a provider no longer hangs behind a pending sign-in.",
-        "The interface saves and reads its settings faster."
+        "Overflowing sidebar chat titles scroll on hover, and subagent call labels are clearer.",
+        "Tool chevrons and diff counts stay active between summary segments, and edits from an interrupted turn appear in the next change summary.",
+        "Toggling memory no longer blocks the app, and Trace no longer masks public OAuth words.",
+        "Hiding and restoring the floating chat works correctly, and closing the last fullscreen workbench tab no longer moves the info cards."
       ]
     },
     "zh-CN": {
-      "summary": "可搜索所有对话的消息和工具输出，Mermaid 代码块会渲染为图表，浏览器操作可使用鼠标，新对话还会默认使用你上次用过的模型。",
+      "summary": "新对话会在第一条消息时锁定基础提示词，HTML 导出更丰富并可包含可见思考，后台 Shell 输出可在工作台中查看。",
       "highlights": [
         {
-          "title": "全文对话搜索",
-          "body": "可搜索消息正文、工具调用和工具输出（包括已归档的对话），并支持按项目和日期筛选，结果按时间从新到旧实时呈现。"
+          "title": "锁定基础提示词",
+          "body": "新对话在第一条消息时锁定基础提示词，模式、工具和记忆的变化以运行时更新发送，之前的请求内容保持不变。"
         },
         {
-          "title": "Mermaid 图表",
-          "body": "Mermaid 代码块会在对话和 Markdown 预览中渲染为图表。"
+          "title": "更丰富的 HTML 导出",
+          "body": "导出的 HTML 带有消息标签、代码高亮和时间戳，工具输出可折叠，还可选择包含可见思考一起导出。"
         },
         {
-          "title": "浏览器操作鼠标输入",
-          "body": "浏览器操作可使用鼠标点击、双击、悬停、滚动和拖拽，并会在操作前检查页面状态。"
+          "title": "后台输出",
+          "body": "后台 Shell 的输出可在工作台中打开，并显示命令、Shell 标识和退出码。"
         },
         {
-          "title": "记住上次的模型",
-          "body": "新对话默认使用你上次用过的模型，重新打开对话时会保留其思考等级。"
+          "title": "更顺手的侧边聊天",
+          "body": "侧边聊天使用与主对话一致的胶囊输入框、边缘渐隐和动效。"
         }
       ],
       "improvements": [
-        "各类对话框外观统一，并优化了提问卡片、文件删除显示和工具图标。",
-        "等待后续任务的代理不再阻塞其他代理，停止对话会取消排队中的提问，代理收件箱会加载全部分页。",
-        "新建工作树会基于其来源检出创建，添加提供方不再被未完成的登录卡住。",
-        "界面设置的保存和读取更快。"
+        "侧边栏中过长的对话标题在悬停时会滚动显示，子代理调用的标签更清楚。",
+        "摘要分段之间的工具展开箭头和 diff 计数保持可用，被中断轮次的修改会计入下一次改动摘要。",
+        "切换记忆开关不再卡住应用，轨迹中也不再遮盖公开的 OAuth 字词。",
+        "浮动对话的隐藏与恢复恢复正常，关闭最后一个全屏工作台标签时信息卡片不再移动。"
       ]
     },
     "zh-TW": {
-      "summary": "可搜尋所有對話的訊息與工具輸出，Mermaid 程式碼區塊會轉譯為圖表，瀏覽器操作可使用滑鼠，新對話也會預設使用你上次用過的模型。",
+      "summary": "新對話會在第一則訊息時鎖定基礎提示詞，HTML 匯出更豐富並可包含可見思考，背景 Shell 輸出可在工作台中檢視。",
       "highlights": [
         {
-          "title": "全文對話搜尋",
-          "body": "可搜尋訊息內文、工具呼叫與工具輸出（包含已封存的對話），並支援依專案與日期篩選，結果由新到舊即時呈現。"
+          "title": "鎖定基礎提示詞",
+          "body": "新對話在第一則訊息時鎖定基礎提示詞，模式、工具與記憶的變更以執行階段更新傳送，先前的請求內容維持不變。"
         },
         {
-          "title": "Mermaid 圖表",
-          "body": "Mermaid 程式碼區塊會在對話與 Markdown 預覽中轉譯為圖表。"
+          "title": "更豐富的 HTML 匯出",
+          "body": "匯出的 HTML 帶有訊息標籤、程式碼醒目提示與時間戳記，工具輸出可摺疊，也可選擇連同可見思考一起匯出。"
         },
         {
-          "title": "瀏覽器操作滑鼠輸入",
-          "body": "瀏覽器操作可使用滑鼠點擊、雙擊、懸停、捲動與拖曳，並會在操作前檢查頁面狀態。"
+          "title": "背景輸出",
+          "body": "背景 Shell 的輸出可在工作台中開啟，並顯示指令、Shell 識別碼與結束碼。"
         },
         {
-          "title": "記住上次的模型",
-          "body": "新對話預設使用你上次用過的模型，重新開啟對話時會保留其思考等級。"
+          "title": "更順手的側邊聊天",
+          "body": "側邊聊天使用與主對話一致的膠囊輸入框、邊緣漸隱與動態效果。"
         }
       ],
       "improvements": [
-        "各類對話框外觀一致，並調整了提問卡片、檔案刪除顯示與工具圖示。",
-        "等待後續任務的代理不再阻塞其他代理，停止對話會取消排隊中的提問，代理收件匣會載入全部分頁。",
-        "新建工作樹會以其來源檢出為基礎，新增提供者不再被未完成的登入卡住。",
-        "介面設定的儲存與讀取更快。"
+        "側邊欄中過長的對話標題在懸停時會捲動顯示，子代理呼叫的標籤更清楚。",
+        "摘要分段之間的工具展開箭頭與 diff 計數保持可用，被中斷輪次的修改會計入下一次變更摘要。",
+        "切換記憶開關不再卡住應用程式，軌跡中也不再遮蓋公開的 OAuth 字詞。",
+        "浮動對話的隱藏與還原恢復正常，關閉最後一個全螢幕工作台分頁時資訊卡片不再移動。"
       ]
     },
     "ja": {
-      "summary": "すべての会話のメッセージとツール出力を検索でき、Mermaid コードブロックを図として表示し、Browser Use でマウス操作ができます。新しい会話は前回使ったモデルで始まります。",
+      "summary": "新しい会話は最初のメッセージでベースプロンプトを固定し、HTML エクスポートは表示中の思考も含められるようになり、バックグラウンドのシェル出力をワークベンチで確認できます。",
       "highlights": [
         {
-          "title": "全文チャット検索",
-          "body": "メッセージ本文、ツール呼び出し、ツール出力（アーカイブ済みのチャットを含む）を検索でき、プロジェクトと日付で絞り込めます。結果は新しい順に表示されます。"
+          "title": "ベースプロンプトの固定",
+          "body": "新しい会話は最初のメッセージでベースプロンプトを固定します。モード、ツール、メモリの変更はランタイム更新として送られ、以前のリクエスト内容は変わりません。"
         },
         {
-          "title": "Mermaid 図",
-          "body": "Mermaid コードブロックがチャットと Markdown プレビューで図として表示されます。"
+          "title": "充実した HTML エクスポート",
+          "body": "エクスポートした HTML にはメッセージのラベル、コードのハイライト、タイムスタンプが付き、ツール出力は折りたためます。表示中の思考を含めてエクスポートすることもできます。"
         },
         {
-          "title": "Browser Use のマウス入力",
-          "body": "Browser Use でクリック、ダブルクリック、ホバー、スクロール、ドラッグができ、操作の前にページの状態を確認できます。"
+          "title": "バックグラウンド出力",
+          "body": "バックグラウンドのシェル出力をワークベンチで開き、コマンド、シェル ID、終了コードを確認できます。"
         },
         {
-          "title": "前回のモデルを記憶",
-          "body": "新しい会話は前回使ったモデルで始まり、会話を開き直しても思考レベルが保持されます。"
+          "title": "使いやすくなったサイドチャット",
+          "body": "サイドチャットはメインチャットと同じカプセル型の入力欄、端のフェード、モーションを使います。"
         }
       ],
       "improvements": [
-        "ダイアログの見た目を統一し、質問カード、ファイル削除の表示、ツールアイコンを調整しました。",
-        "フォローアップを待つエージェントが他のエージェントを妨げなくなり、会話を停止すると待機中の質問がキャンセルされ、エージェント受信トレイはすべてのページを読み込みます。",
-        "新しいワークツリーは作成元のチェックアウトを基点にし、プロバイダー追加が未完了のサインインで止まらなくなりました。",
-        "インターフェースの設定の保存と読み込みが高速になりました。"
+        "サイドバーで長すぎるチャットタイトルはホバー時にスクロール表示され、サブエージェント呼び出しのラベルが分かりやすくなりました。",
+        "要約セグメント間でもツールの展開矢印と差分数が使えるままになり、中断されたターンの編集は次の変更要約に含まれます。",
+        "メモリの切り替えでアプリが固まらなくなり、トレースで公開されている OAuth の語句が伏せられなくなりました。",
+        "フローティングチャットの非表示と復元が正しく動作し、最後の全画面ワークベンチタブを閉じても情報カードが動かなくなりました。"
       ]
     },
     "ko": {
-      "summary": "모든 대화의 메시지와 도구 출력을 검색하고, Mermaid 코드 블록을 다이어그램으로 보고, Browser Use로 마우스를 조작할 수 있습니다. 새 대화는 마지막으로 사용한 모델로 시작됩니다.",
+      "summary": "새 대화는 첫 메시지에서 기본 프롬프트를 고정하고, HTML 내보내기는 더 풍부해져 표시된 생각을 포함할 수 있으며, 백그라운드 셸 출력을 워크벤치에서 볼 수 있습니다.",
       "highlights": [
         {
-          "title": "전체 텍스트 채팅 검색",
-          "body": "메시지 본문, 도구 호출, 도구 출력(보관된 채팅 포함)을 검색하고 프로젝트와 날짜로 필터링할 수 있습니다. 결과는 최신순으로 표시됩니다."
+          "title": "기본 프롬프트 고정",
+          "body": "새 대화는 첫 메시지에서 기본 프롬프트를 고정합니다. 모드, 도구, 메모리 변경은 런타임 업데이트로 전송되어 이전 요청 내용은 바뀌지 않습니다."
         },
         {
-          "title": "Mermaid 다이어그램",
-          "body": "Mermaid 코드 블록이 채팅과 Markdown 미리 보기에서 다이어그램으로 표시됩니다."
+          "title": "더 풍부한 HTML 내보내기",
+          "body": "내보낸 HTML에 메시지 레이블, 코드 강조, 타임스탬프가 표시되고 도구 출력은 접을 수 있습니다. 표시된 생각을 포함해 내보낼 수도 있습니다."
         },
         {
-          "title": "Browser Use 마우스 입력",
-          "body": "Browser Use가 클릭, 더블 클릭, 호버, 스크롤, 드래그를 할 수 있고 동작 전에 페이지 상태를 확인합니다."
+          "title": "백그라운드 출력",
+          "body": "백그라운드 셸 출력을 워크벤치에서 열고 명령, 셸 ID, 종료 코드를 확인할 수 있습니다."
         },
         {
-          "title": "마지막 모델 기억",
-          "body": "새 대화는 마지막으로 사용한 모델로 시작하고, 대화를 다시 열어도 생각 수준이 유지됩니다."
+          "title": "더 매끄러운 사이드 채팅",
+          "body": "사이드 채팅이 메인 채팅과 같은 캡슐형 입력창, 가장자리 페이드, 모션을 사용합니다."
         }
       ],
       "improvements": [
-        "대화 상자의 모양을 통일하고 질문 카드, 파일 삭제 표시, 도구 아이콘을 다듬었습니다.",
-        "후속 작업을 기다리는 에이전트가 다른 에이전트를 막지 않고, 대화를 중지하면 대기 중인 질문이 취소되며, 에이전트 받은편지함이 모든 페이지를 불러옵니다.",
-        "새 워크트리는 생성한 체크아웃을 기준으로 시작하고, 제공자 추가가 끝나지 않은 로그인 때문에 멈추지 않습니다.",
-        "인터페이스 설정을 더 빠르게 저장하고 읽습니다."
+        "사이드바에서 넘치는 채팅 제목이 호버 시 스크롤되고, 하위 에이전트 호출 레이블이 더 명확해졌습니다.",
+        "요약 구간 사이에서도 도구 펼침 화살표와 diff 개수가 계속 동작하고, 중단된 턴의 편집은 다음 변경 요약에 포함됩니다.",
+        "메모리를 전환해도 앱이 멈추지 않으며, 트레이스에서 공개 OAuth 단어를 가리지 않습니다.",
+        "떠 있는 채팅의 숨기기와 복원이 올바르게 동작하고, 마지막 전체 화면 워크벤치 탭을 닫아도 정보 카드가 움직이지 않습니다."
       ]
     }
   }

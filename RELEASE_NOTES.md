@@ -1,31 +1,29 @@
-# Vela 1.3.4
+# Vela 1.3.5
 
-Search every conversation's messages and tool output, see Mermaid code blocks as diagrams, and let Browser Use drive the mouse. New conversations now start on your last used model. This release also unifies dialog styling and fixes several agent, worktree and Inbox issues.
+New conversations lock their base prompt at the first message and send later mode, tool and memory changes as runtime records. HTML exports are richer and can include visible thinking, and background shell output opens in the workbench. This release also refines side chat, tool cards and the sidebar, and fixes several workbench, memory and Trace issues.
 
 ## New
 
-- **Full-text chat search.** Search reads message bodies, tool calls and tool output, including archived chats, with project and date filters. Hits stream in newest first, and opening one scrolls to the message and highlights the match.
-- **Mermaid diagrams.** Mermaid code blocks render as diagrams in chat and in the Markdown preview.
-- **Browser Use mouse input.** Click, double-click, hover, wheel and drag by element or viewport coordinates, with button, click count, modifiers and timeout options. Invalid options are rejected before any input, and a pressed button is always released.
-- **Browser Use page state.** Page snapshots describe roles and control states more accurately, and Browser Use can check page state, wait for conditions or URLs, and verify check and uncheck.
-- **Last used model.** New conversations default to the model you used last, and reopening a conversation from history keeps its thinking level.
-- **Deleted files in bash.** `rm` and `unlink` of named files show as deleted files, and bash output has its own icon.
+- **Locked base prompt.** New conversations compile their base prompt once at the first send and replay the exact same bytes on later requests, retries, restarts and compaction. Mode, folders, web tools, subagent models, image capability and memory are sent as runtime context records only when they change. Existing conversations keep the prompt they started with. Choose it under Settings → Agent Defaults → Prompt assembly, or with `VELA_PROMPT_ASSEMBLY`.
+- **Codex prompt by default.** When `VELA_SYSTEM_PROMPT` is unset, Auto now uses the Codex instructions adapted for Vela.
+- **Richer HTML exports.** Exported HTML renders labeled messages with Markdown, highlighted code and UTC timestamps, keeps tool output and diffs in native disclosures, and stays script-free. A new **Export as HTML with visible thinking…** option includes the assistant thinking shown in the client.
+- **Background output in the workbench.** Background shell output opens as its own workbench view with the command, shell ID and exit code, and terminal output has a copy button.
 
 ## Improved
 
-- Dialogs share one consistent look, and question cards are refined.
-- The interface caches its stored settings in memory and batches writes instead of making a synchronous call for each one.
-- Skill calls use the generic tool icon, and `less`, `more` and `nl` options are no longer counted as files.
+- Side chat uses the same capsule composer, edge fades and motion as the main chat.
+- Overflowing sidebar chat titles scroll at a constant speed on hover.
+- Subagent call labels are clearer, and the main agent's avatar is reserved for the main agent.
+- Tool chevrons and diff counts stay active between summary segments.
+- Edits from an interrupted turn are carried into the next completed turn's change summary.
+- Test console output is in English.
 
 ## Fixed
 
-- Agents waiting on a follow-up release their concurrency slot, so waiting parents no longer starve their workers, and cyclic waits are rejected.
-- Stopping a conversation cancels its queued questions.
-- The Agent Inbox loads every page, and open conversations reload after external skills are migrated.
-- New worktrees start from the checkout they were created from instead of the main checkout.
-- Adding a provider no longer hangs behind a pending sign-in.
-- Plan mode's read-only guard rejects `git branch -v <name>`, and pure renames are no longer treated as no change in races.
-- Returning to the fullscreen chat no longer slides the info card.
+- Toggling memory no longer blocks the app; the switch updates immediately and rolls back if saving fails.
+- Trace and tool activity no longer mask public OAuth metadata words such as `code`, `query` or `default`. Only real OAuth credentials are redacted.
+- Hiding and restoring the floating chat behaves correctly.
+- Closing the last fullscreen workbench tab no longer moves the info cards.
 
 ## Upgrade
 
@@ -37,17 +35,17 @@ The macOS build uses an ad-hoc signature and is distributed without notarization
 
 | File | Purpose |
 | --- | --- |
-| `Vela-1.3.4-arm64.dmg` | macOS Apple Silicon installer |
-| `Vela-1.3.4-arm64.zip` | macOS Apple Silicon application bundle used by the in-app updater |
+| `Vela-1.3.5-arm64.dmg` | macOS Apple Silicon installer |
+| `Vela-1.3.5-arm64.zip` | macOS Apple Silicon application bundle used by the in-app updater |
 | `SHA256SUMS.txt` | SHA-256 checksums for both downloads |
 | `SHA256SUMS.txt.sig` | Ed25519 signature the updater uses to verify the checksums |
 
-Both packages contain Vela 1.3.4.
+Both packages contain Vela 1.3.5.
 
 ## Validation
 
-- The production build completed for macOS Apple Silicon. All five package and bundle version fields match 1.3.4, and the in-app release notes carry version 1.3.4 in all five languages.
-- The app was ad-hoc re-signed and both packages were rebuilt from it. The app extracted from the ZIP and the app inside the mounted DMG passed strict code-signature verification. Both bundles report version 1.3.4 and the identifier `com.vela.desktop`.
+- The production build completed for macOS Apple Silicon. All five package and bundle version fields match 1.3.5, and the in-app release notes carry version 1.3.5 in all five languages.
+- The app was ad-hoc re-signed and both packages were rebuilt from it. The app extracted from the ZIP and the app inside the mounted DMG passed strict code-signature verification. Both bundles report version 1.3.5 and the identifier `com.vela.desktop`.
 - The ZIP contains a single top-level `Vela.app` with an arm64 executable.
 - Both package checksums match the signed manifest. The updater's signature verifier accepted the manifest using the bundled public key.
 - The automated test suites, smoke tests, and update tests were not run for this release.
