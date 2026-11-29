@@ -313,7 +313,7 @@ export function App() {
     void session.switchTo(id);
   }, [session.switchTo, conversationKey, storedView, setWorkbenchView]);
   const [visibleWorkbenchTabIds, setVisibleWorkbenchTabIds] = useState<string[]>([]);
-  const [workbenchExiting, setWorkbenchExiting] = useState(false);
+  const [workbenchExit, setWorkbenchExit] = useState<"fullscreen-panel" | "split" | null>(null);
   const { tabs: microAppTabs, actions: microAppWorkbench } = useMicroAppTabs(focusWorkbenchTab);
   /**
    * 侧边聊天按项目（工作区目录）保存：每个项目一个标签，里面是这个项目的聊天列表；
@@ -821,7 +821,9 @@ export function App() {
   const fullscreen = workbenchView !== "split" && workbenchVisible && !pageOpen && overviewWorkspace === null;
   const splitControls = borderlessInterface && !fullscreen && (workbenchVisible || contextSidebarOpen);
   const chatsVisible = onboardingComplete && !pageOpen && overviewWorkspace === null;
-  const floatingChat = fullscreen && workbenchView === "panel";
+  // Restore the normal chat before paint; the retained fullscreen panel uncovers it.
+  const revealingCards = infoCards && workbenchExit === "fullscreen-panel";
+  const floatingChat = fullscreen && workbenchView === "panel" && !revealingCards;
   // Hide an empty/folded panel without writing a synthetic exit-fullscreen action.
   useEffect(() => {
     if (!workbenchReady || !workbenchOpen) return;
@@ -1147,7 +1149,7 @@ export function App() {
             </div>
           </ScreenPresence>
           <ScreenPresence present={onboardingComplete} className="app-screen-main">
-            <div className={`vela-window platform-${platform}${railMode ? " nav-rail-layout" : ""}${fullscreen ? " workbench-fullscreen" : ""}${railAway ? " rail-away" : ""}${leftCollapsed ? " left-collapsed" : ""}${!contextSidebarOpen ? " right-collapsed" : ""}${floatingInfo ? " layout-floating" : ""}${borderlessInterface ? " borderless-interface" : ""}`}>
+            <div className={`vela-window platform-${platform}${railMode ? " nav-rail-layout" : ""}${fullscreen || revealingCards ? " workbench-fullscreen" : ""}${railAway ? " rail-away" : ""}${leftCollapsed ? " left-collapsed" : ""}${!contextSidebarOpen ? " right-collapsed" : ""}${floatingInfo ? " layout-floating" : ""}${borderlessInterface ? " borderless-interface" : ""}`}>
               {railMode ? <NavRail active={navCategory} modelProvider={session.state?.session.modelProvider} platform={platform} agentInboxBadge={agentInbox.badge} onSelect={selectNavCategory} /> : null}
               <Sidebar
                 prInboxOpen={prInboxOpen}
@@ -1191,7 +1193,7 @@ export function App() {
                   onCloseFileTab={onCloseFileTab}
                   onCloseAllFileTabs={onCloseAllFileTabs}
                 >
-                  <Presence present={!settingsOpen && !scheduledTasksOpen && !recipesOpen && !prInboxOpen && !agentInboxOpen && overviewWorkspace === null} keepMounted={scheduledTasksOpen || recipesOpen || prInboxOpen || agentInboxOpen || overviewWorkspace !== null} className={`main-stage-pane${fullscreen && workbenchView === "chat" ? " showing-pinned-chat" : ""}`}>
+                  <Presence present={!settingsOpen && !scheduledTasksOpen && !recipesOpen && !prInboxOpen && !agentInboxOpen && overviewWorkspace === null} keepMounted={scheduledTasksOpen || recipesOpen || prInboxOpen || agentInboxOpen || overviewWorkspace !== null} className={`main-stage-pane${fullscreen && workbenchView === "chat" ? " showing-pinned-chat" : ""}${revealingCards ? " revealing-fullscreen-cards" : ""}`}>
                     <MicroAppWorkbenchContext.Provider value={microAppWorkbench}>
                     <PlanDocumentProvider
                       plans={session.state?.session.planRevisions ?? []}
@@ -1213,7 +1215,7 @@ export function App() {
                           messageStore={session.messageStore}
                           openingChat={openingChat}
                           state={mainChatState}
-                          showHeaderTitle={!fullscreen}
+                          showHeaderTitle={!fullscreen || revealingCards}
                           actionsHost={fullscreen && workbenchView === "chat" ? chatActionsHost : null}
                           sendError={openingChat === null ? session.sendError : null}
                           platform={platform}
@@ -1226,7 +1228,7 @@ export function App() {
                           onToggleRight={toggleInfo}
                           floatingInfo={floatingInfo && !floatingChat}
                           infoCards={infoCards}
-                          workbenchPhase={workbenchExiting ? "closing" : workbenchVisible && !fullscreen ? "open" : undefined}
+                          workbenchPhase={workbenchExit && !revealingCards ? "closing" : workbenchVisible && !fullscreen ? "open" : undefined}
                           onResumeGoal={resumeGoal}
                           environmentCollapsed={environmentCollapsed}
                           changesActive={activeWorkbenchTab?.kind === "changes"}
@@ -1285,7 +1287,7 @@ export function App() {
                         onToggleFullscreen={() => withViewTransition("workbench-layout", () => setWorkbenchView(fullscreen ? "split" : "panel"))}
                         splitEnabled={preferences.workbenchSplit}
                         onVisibleTabsChange={setVisibleWorkbenchTabIds}
-                        onExitChange={setWorkbenchExiting}
+                        onExitChange={setWorkbenchExit}
                         browserOperating={browser.state.operating.includes(conversationKey)}
                         tabs={workbenchTabs}
                         onTabOrderChange={setTabOrder}

@@ -73,7 +73,7 @@ interface WorkbenchPanelProps {
   /** Controls splitting and cross-pane moves, not sorting inside a strip. */
   splitEnabled?: boolean;
   onVisibleTabsChange?: (ids: string[]) => void;
-  onExitChange?: (exiting: boolean) => void;
+  onExitChange?: (exit: "fullscreen-panel" | "split" | null) => void;
   collapsed?: boolean;
   fullscreen?: boolean;
   showingChat?: boolean;
@@ -162,7 +162,9 @@ export function WorkbenchPanel(props: WorkbenchPanelProps) {
     pendingClose.complete(); setPendingClose(null);
   }, [pendingClose, presence.mounted, props.tabs]);
   if (!presence.mounted) return null;
-  return <div className="workbench-clip"><WorkbenchPanelContent {...(presence.closing ? frozen.current : props)} closing={presence.closing} finishExit={presence.finishExit}
+  return <div className="workbench-clip" onTransitionEnd={event => {
+    if (event.target === event.currentTarget && event.propertyName === "translate") presence.finishExit();
+  }}><WorkbenchPanelContent {...(presence.closing ? frozen.current : props)} closing={presence.closing} finishExit={presence.finishExit}
     onLastTabClose={(tab, complete) => setPendingClose({ tabId: tab.id, complete })} /></div>;
 }
 const initialLayout = emptyWorkbenchLayout();
@@ -259,9 +261,9 @@ function WorkbenchPanelContent(props: WorkbenchPanelProps & { closing: boolean; 
   useLayoutEffect(() => {
     if (!exiting || !panelRef.current) return;
     panelRef.current.style.setProperty("--workbench-exit-width", `${panelRef.current.getBoundingClientRect().width}px`);
-    props.onExitChange?.(true);
-    return () => props.onExitChange?.(false);
-  }, [exiting, props.onExitChange]);
+    props.onExitChange?.(closing && fullscreen && !showingChat ? "fullscreen-panel" : "split");
+    return () => props.onExitChange?.(null);
+  }, [exiting, closing, fullscreen, showingChat, props.onExitChange]);
   const visibleIds = layout.panes.filter(p => !layout.maximized || p.id === layout.maximized).map(p => p.selected);
   const visibleKey = !showingChat && !collapsed && !closing ? visibleIds.join("\0") : "";
   useLayoutEffect(() => { onVisibleTabsChange?.(visibleKey ? visibleKey.split("\0") : []); }, [visibleKey, onVisibleTabsChange]);

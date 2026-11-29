@@ -274,6 +274,18 @@
   transition: none;
   --paper-left-radius: var(--glass-fillet);
 }
+/* On last-tab close, slide the retained panel over the already measured chat. */
+.revealing-fullscreen-cards { overflow: clip; }
+.revealing-fullscreen-cards > .workbench-clip {
+  position: absolute;
+  inset: 0;
+  z-index: 28;
+  translate: 100% 0;
+  transition: translate 160ms var(--motion-ease-exit);
+}
+.revealing-fullscreen-cards > .main-chat-view > .chat-conversation-pane:has(> .info-card-stack) {
+  --info-drawer-duration: 0s;
+}
 .showing-pinned-chat > .main-chat-view { min-height: 0; }
 .showing-pinned-chat > .main-chat-view::after { top: 0; }
 .nav-rail-layout.workbench-fullscreen .showing-pinned-chat > .main-chat-view { mask-position: 0 0, 0 bottom, 0 0; }

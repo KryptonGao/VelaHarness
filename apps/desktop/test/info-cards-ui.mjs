@@ -463,6 +463,27 @@ if (!process.versions.electron) {
     await until(`!document.querySelector('.workbench-fullscreen')`);
     console.log('PASS Fullscreen tab returns respect the current width and manual collapse without a drawer transition');
 
+    await evaluate(`document.querySelector('.main-chat-header button[aria-label="展开信息卡片"]').click()`);
+    await settled(false);
+    const closeSample = `(() => {
+      const panel = document.querySelector('.workbench-panel');
+      const stack = document.querySelector('.info-card-stack');
+      const card = stack?.querySelector('.info-card').getBoundingClientRect();
+      return { closing: !!panel?.classList.contains('is-closing'), edge: panel?.getBoundingClientRect().left,
+        left: card?.left, right: card?.right, top: card?.top, opacity: stack && Number(getComputedStyle(stack).opacity) };
+    })()`;
+    const resting = await evaluate(closeSample);
+    await evaluate(`document.querySelector('${panelToggle}').click()`);
+    await until(`!!document.querySelector('[data-floating-chat]') && !document.querySelector('.info-card-stack')`);
+    const reveal = await capture(() => evaluate(`document.querySelector('.workbench-tab-close').click()`), closeSample);
+    assert.ok(reveal.some(f => f.closing && f.edge < resting.left), 'Lay out the cards before the fullscreen panel uncovers them');
+    assert.ok(reveal.some(f => f.closing && f.edge > resting.left && f.edge < resting.right), 'Only the fullscreen panel moves across the cards');
+    for (const f of reveal.slice(reveal.findIndex(f => f.closing))) {
+      assert.ok(f.opacity === 1 && f.left === resting.left && f.right === resting.right && f.top === resting.top,
+        `Fullscreen close must not move or fade the cards: ${JSON.stringify({ f, resting })}`);
+    }
+    console.log('PASS Closing the last fullscreen tab reveals stationary, fully opaque cards');
+
     // Match the reported layout: 52px navigation rail, 6px inset and 264px sidebar.
     await evaluate(`localStorage.setItem('vela.navLayout', JSON.stringify('rail'));
       localStorage.setItem('vela.sidebar.widths', JSON.stringify({ left: 264 })); true`);
