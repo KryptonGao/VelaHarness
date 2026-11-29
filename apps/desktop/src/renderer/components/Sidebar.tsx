@@ -481,19 +481,37 @@ function WorkspaceGroupRow({ cwd, name, folders, chatCount, collapsed, listId, p
   );
 }
 
+const TITLE_SCROLL_PX_PER_SECOND = 40;
+const TITLE_SCROLL_HOLD_MS = 150;
+
 function ConversationRow({ conversation, active, activity, reason, priority, locale, today, onSelect, onTogglePriority, onRename, onArchive }: {
   conversation: ConversationSummary; active: boolean; activity: boolean; reason: ActivityReason;
   priority: boolean; locale: string; today: number; onSelect: (id: string) => void;
   onTogglePriority: (id: string) => void; onRename?: (id: string) => void; onArchive: (id: string) => void;
 }) {
   const title = displayConversationTitle(conversation.title);
+  const titleRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const text = titleRef.current;
+    const viewport = text?.parentElement;
+    if (!active || !text || !viewport) return;
+    const observer = new ResizeObserver(() => {
+      const distance = Math.max(0, text.getBoundingClientRect().width - viewport.getBoundingClientRect().width);
+      const duration = distance * 1000 / TITLE_SCROLL_PX_PER_SECOND + 2 * TITLE_SCROLL_HOLD_MS;
+      text.style.setProperty("--title-scroll-duration", `${duration}ms`);
+      text.style.setProperty("--title-scroll-hold", `${100 * TITLE_SCROLL_HOLD_MS / duration}%`);
+    });
+    observer.observe(text);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [active, activity]);
   const draftLocation = useSyncExternalStore(composerDrafts.subscribePresence,
     () => composerDrafts.conversationDraftLocation(conversation.id), () => null);
   const draftHint = draftLocation === "workbench"
     ? tr("工作面板中有未发送的内容", "Unsent content in the workbench")
     : tr("有未发送的内容", "Unsent content");
   const titleLabel = <>
-    <span className="subchat-title"><span>{title}</span></span>
+    <span className="subchat-title"><span ref={titleRef}>{title}</span></span>
     {draftLocation && <span className="subchat-draft" title={draftHint} aria-hidden="true"><Icon name="document" size={14} /></span>}
   </>;
   const conflictState = useContext(ConflictContext).state;

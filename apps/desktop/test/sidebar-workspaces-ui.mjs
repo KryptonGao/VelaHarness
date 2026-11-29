@@ -94,7 +94,53 @@ if (!process.versions.electron) {
     await until(`${title}.scrollWidth > ${title}.clientWidth && ${mask}.includes('linear-gradient')`);
     assert.equal(await evaluate(`getComputedStyle(${title}).textOverflow`), 'clip');
     assert.equal(await evaluate(`${titleRow}.querySelector('.subchat-item').title`), '统一界面设计');
+    // The action buttons narrow this otherwise fitting title on hover.
+    await evaluate(`${titleRow}.style.width = '120px'`);
+    const pointOnTitle = await evaluate(`(() => { const r = ${title}.getBoundingClientRect(); return { x: r.left + 4, y: r.top + r.height / 2 }; })()`);
+    const movePointer = point => win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+    const text = `${title}.firstElementChild`;
+    const scrolling = `getComputedStyle(${text}).animationName === 'subchat-title-scroll'`;
+    await movePointer(pointOnTitle);
+    await until(`${title}.matches(':hover') && ${title}.scrollWidth > ${title}.clientWidth`);
+    assert.equal(await evaluate(scrolling), false, 'Unselected title stays still');
+    await evaluate(`${titleRow}.querySelector('.subchat-item').click()`);
+    await until(scrolling);
+    await until(`${text}.getBoundingClientRect().left < ${title}.getBoundingClientRect().left - 1`);
+    const viewportMask = `getComputedStyle(${title}).maskImage`;
+    assert.match(await evaluate(viewportMask), /to right, rgba\(0, 0, 0, 0\).+rgba\(0, 0, 0, 0\)\)$/, 'Both viewport edges fade while the text moves');
+    await until(`Math.abs(${text}.getBoundingClientRect().right - ${title}.getBoundingClientRect().right) < 1`);
+    const renameTitle = value => evaluate(`window.setChats(items => items.map(item => item.id === 'a2' ? { ...item, title: ${JSON.stringify(value)} } : item))`);
+    for (const value of ['统一界面设计', '统一界面设计'.repeat(6)]) {
+      await renameTitle(value);
+      await until(`${text}.textContent === ${JSON.stringify(value)}`);
+      const displacement = await evaluate(`(async () => {
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const label = ${text}, animation = label.getAnimations()[0];
+        animation.pause();
+        const timing = animation.effect.getTiming();
+        animation.currentTime = timing.delay + timing.duration / 2 - 50;
+        const start = label.getBoundingClientRect().left;
+        animation.currentTime += 100;
+        const delta = start - label.getBoundingClientRect().left;
+        animation.play();
+        return delta;
+      })()`);
+      assert.ok(Math.abs(displacement - 4) < 0.1, `Expected 4px in 100ms for ${value}, got ${displacement}`);
+    }
+    await renameTitle('统一界面设计');
+    await reducedMotion('reduce');
+    await until(`!(${scrolling}) && ${mask}.includes('linear-gradient')`);
+    await reducedMotion('no-preference');
+    await until(scrolling);
+    await movePointer({ x: 700, y: 20 });
+    await until(`getComputedStyle(${text}).transform === 'none' && !(${scrolling})`);
     await evaluate(`${titleRow}.style.removeProperty('width')`);
+    await movePointer(pointOnTitle);
+    await until(`${title}.matches(':hover') && ${title}.scrollWidth === ${title}.clientWidth`);
+    assert.equal(await evaluate(scrolling), false, 'Fitting title stays still');
+    assert.equal(await evaluate(viewportMask), 'none', 'Fitting title has no edge fades');
+    await movePointer({ x: 700, y: 20 });
+    await evaluate("window.selectChat('a0')");
     await until(`${title}.scrollWidth === ${title}.clientWidth && ${mask} === 'none'`);
     assert.equal(await evaluate(`document.getElementById(${more}.getAttribute('aria-controls')).contains(${rows}[0])`), true);
     await evaluate(`${more}.focus()`);

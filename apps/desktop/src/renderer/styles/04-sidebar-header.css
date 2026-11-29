@@ -309,7 +309,7 @@
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
-  container: subchat-title / scroll-state;
+  container: subchat-title / inline-size scroll-state;
 }
 .subchat-title > span { display: block; }
 .subchat-draft {
@@ -321,6 +321,26 @@
   .subchat-title > span {
     mask-image: var(--overflow-fade-right);
   }
+  @media (prefers-reduced-motion: no-preference) {
+    .subchat-item.active:hover .subchat-title > span {
+      width: max-content;
+      mask-image: none;
+      animation: subchat-title-scroll var(--title-scroll-duration) 100ms infinite alternate;
+      animation-timing-function: linear(0 0% var(--title-scroll-hold), 1 calc(100% - var(--title-scroll-hold)) 100%);
+    }
+  }
+}
+/* Keep the fades on the stationary viewport, not on the moving text. */
+@media (prefers-reduced-motion: no-preference) {
+  .subchat-item.active:hover .subchat-title {
+    --overflow-fade-mask: linear-gradient(to right, transparent, #000 min(10px, 15%), #000 calc(100% - min(10px, 15%)), transparent);
+    animation: vela-overflow-fade auto linear both;
+    animation-timeline: scroll(self inline);
+  }
+}
+@keyframes subchat-title-scroll {
+  from { transform: translateX(0); }
+  to { transform: translateX(calc(100cqw - 100%)); }
 }
 
 .subchat-worktree {
