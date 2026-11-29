@@ -846,9 +846,10 @@
   position: absolute;
   right: 12px;
   bottom: 12px;
-  z-index: 28;
-  width: 40px;
-  height: 40px;
+  z-index: 29;
+  width: 44px;
+  height: 44px;
+  -webkit-app-region: no-drag;
   display: grid;
   place-items: center;
   border: 1px solid var(--border-subtle);
@@ -859,6 +860,7 @@
   cursor: pointer;
 }
 .floating-chat-restore:hover { background: var(--bg-hover); }
+.floating-chat-restore:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
 .main-chat-view[data-floating-chat]::before,
 .main-chat-view[data-floating-chat]::after { content: none; }
 .floating-chat-resize {
@@ -953,6 +955,14 @@
 .floating-composer-settings > :first-child { padding-top: 6px; }
 
 @media (prefers-reduced-motion: no-preference) {
+  .main-chat-view[data-floating-chat] {
+    transition: opacity 160ms ease, translate 160ms var(--motion-ease-enter), display 160ms allow-discrete;
+  }
+  /* Keep the outgoing surface painted until it fades, but inert from the click onward. */
+  .main-chat-view[data-floating-chat][hidden] { opacity: 0; translate: 0 8px; }
+  @starting-style {
+    .main-chat-view[data-floating-chat]:not([hidden]) { opacity: 0; translate: 0 8px; }
+  }
   [data-floating-chat] .chat-scroll-area {
     transition: height 200ms var(--motion-ease-enter), opacity 150ms ease;
   }

@@ -502,9 +502,29 @@ if (!process.versions.electron) {
       dragPointer(start, { x: start.x - 64, y: start.y - 96 });
       await until(`Math.abs(${floatRect}.x - ${origin.x - 64}) < 1 && Math.abs(${floatRect}.bottom - ${origin.bottom - 96}) < 1`);
       await input(collapsedFloat + " .rich-input", "浮窗草稿");
-      await click(".floating-chat-hide");
+      const toggleFloat = async selector => {
+        const result = await evaluate(`(async () => {
+          const chat = document.querySelector('[data-floating-chat]');
+          document.querySelector(${JSON.stringify(selector)}).click();
+          await Promise.resolve();
+          const animations = chat.getAnimations();
+          const fade = animations.find(a => a.transitionProperty === 'opacity');
+          if (fade) fade.currentTime = fade.effect.getTiming().duration / 2;
+          const opacity = Number(getComputedStyle(chat).opacity);
+          await Promise.all(animations.map(a => a.finished));
+          return { opacity, animated: !!fade, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches };
+        })()`);
+        assert.equal(result.animated, !result.reduced, JSON.stringify(result));
+        if (result.animated) assert.ok(result.opacity > 0 && result.opacity < 1, JSON.stringify(result));
+      };
+      await toggleFloat('.floating-chat-hide');
       await until(`${floatRect}.width === 0 && document.activeElement.matches('.floating-chat-restore')`);
-      await click(".floating-chat-restore");
+      assert.ok(await evaluate(`(() => {
+        const button = document.activeElement, rect = button.getBoundingClientRect(), stage = button.offsetParent.getBoundingClientRect();
+        return stage.right - rect.right === 12 && stage.bottom - rect.bottom === 12;
+      })()`), 'Restore stays in the workspace corner even after dragging the chat');
+      await capture('fullscreen-floating-hidden');
+      await toggleFloat('.floating-chat-restore');
       await checkCollapsed();
       assert.equal(await evaluate("document.activeElement.textContent"), "浮窗草稿");
       assert.ok(await evaluate(`Math.abs(${floatRect}.x - ${origin.x - 64}) < 1 && Math.abs(${floatRect}.bottom - ${origin.bottom - 96}) < 1`));

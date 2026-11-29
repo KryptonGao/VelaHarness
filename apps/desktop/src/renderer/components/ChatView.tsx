@@ -1110,7 +1110,7 @@ export function ChatView({
     <ThinkingSummaryContext.Provider value={thinkingSummaries ?? null}>
     {floatingChat && floatHidden && <button ref={restoreFloatRef} type="button" className="floating-chat-restore"
       aria-label={floatShowLabel} title={floatShowLabel} onClick={toggleFloatHidden}><Icon name="chat" size={20} /></button>}
-    <main ref={chatRef} hidden={floatingChat && floatHidden} className={`main-chat-view${embedded ? " panel-chat-view" : ""}`} data-actions-hosted={!floatingChat && actionsHost ? "" : undefined} data-floating-chat={floatingChat ? (floatExpanded ? "expanded" : "collapsed") : undefined} data-tool-display={toolDisplay} tabIndex={-1}>
+    <main ref={chatRef} hidden={floatingChat && floatHidden} inert={floatingChat && floatHidden} className={`main-chat-view${embedded ? " panel-chat-view" : ""}`} data-actions-hosted={!floatingChat && actionsHost ? "" : undefined} data-floating-chat={floatingChat ? (floatExpanded ? "expanded" : "collapsed") : undefined} data-tool-display={toolDisplay} tabIndex={-1}>
       {!floatingChat && !actionsHost && view === "chat" && !emptyConversation ?
         <div className="chat-transcript-title-fade pane-info-header" aria-hidden="true" /> : null}
       {floatingChat && <div className="floating-chat-resize" role="separator" aria-orientation="horizontal" tabIndex={0}
