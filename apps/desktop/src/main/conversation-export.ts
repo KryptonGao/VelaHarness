@@ -15,6 +15,8 @@ import {
   toolCallsFromMessages,
 } from "@vela/shared";
 import { homedir } from "node:os";
+import { renderExportHtml } from "./conversation-export-html";
+import { escapeHtml } from "./conversation-export-prose";
 import { exportAssistantText, UiExportNumbering, type UiExportContext, type UiStateReader } from "./intelligent-ui-export";
 
 export interface ConversationExportInput {
@@ -49,14 +51,16 @@ export function parseExportOptions(raw: unknown): ConversationExportOptions {
 /** What the exporter reads: the options plus nothing else, so the renderer cannot widen the output. */
 export type ConversationExportSettings = ConversationExportOptions;
 
-type Block =
-  | { t: "heading"; level: 1 | 2 | 3 | 4; text: string }
+export type ExportBlock =
+  | { t: "heading"; level: 1 | 2 | 3 | 4; text: string; id?: string }
   | { t: "text"; text: string }
-  | { t: "quote"; text: string }
+  | { t: "message"; role: "user" | "assistant"; label: string; stamp: string; model?: string; body: string; thinking?: Block; extras: Block[] }
   | { t: "code"; lang: string; text: string }
   | { t: "list"; items: string[] }
-  | { t: "table"; head: string[]; rows: string[][] }
+  | { t: "table"; head: string[]; rows: string[][]; layout?: "metadata" | "overview" }
   | { t: "details"; summary: string; blocks: Block[] };
+
+type Block = ExportBlock;
 
 const bodyLimit = 4000;
 const compactBodyLimit = 1200;
@@ -146,12 +150,12 @@ function buildBlocks(input: ConversationExportInput, settings: ConversationExpor
   const fileList = [...files.values()];
   const added = fileList.reduce((sum, file) => sum + file.added, 0);
   const removed = fileList.reduce((sum, file) => sum + file.removed, 0);
-  const trace = input.trace;
+  const trace = settings.includeTrace ? input.trace : null;
   const failedNodes = trace?.nodes.filter(node => node.status === "Failed" || node.status === "Interrupted") ?? [];
 
   blocks.push({ t: "heading", level: 1, text: input.conversation.title.trim() || t("未命名对话", "Untitled chat") });
   blocks.push({
-    t: "table",
+    t: "table", layout: "metadata",
     head: [t("项目", "Item"), t("内容", "Value")],
     rows: [
       [t("导出时间", "Exported"), exportTimestamp((input.exportedAt ?? new Date()).getTime())],
@@ -177,7 +181,7 @@ function buildBlocks(input: ConversationExportInput, settings: ConversationExpor
     overview.push([t("总 token", "Total tokens"), tokens.toLocaleString("en-US")]);
   }
   blocks.push({ t: "heading", level: 2, text: t("概览", "Overview") });
-  blocks.push({ t: "table", head: [t("项目", "Item"), t("内容", "Value")], rows: overview });
+  blocks.push({ t: "table", layout: "overview", head: [t("项目", "Item"), t("内容", "Value")], rows: overview });
 
   if (failedTools.length > 0 || failedNodes.length > 0) {
     blocks.push({ t: "heading", level: 2, text: t("失败与中断", "Failures") });
@@ -209,7 +213,7 @@ function buildBlocks(input: ConversationExportInput, settings: ConversationExpor
     });
   }
 
-  blocks.push({ t: "heading", level: 2, text: t("对话记录", "Conversation") });
+  blocks.push({ t: "heading", level: 2, id: "conversation", text: t("对话记录", "Conversation") });
   const uiNumbering = new UiExportNumbering();
   const uiContext: UiExportContext = {
     conversationId: input.conversation.id,
@@ -222,27 +226,23 @@ function buildBlocks(input: ConversationExportInput, settings: ConversationExpor
   // 界面数据源只能取自会话里真实的工具调用：按消息顺序累积，和渲染层一致。
   const uiToolCalls: UiToolCall[] = [];
   for (const turn of turns) {
-    blocks.push({ t: "heading", level: 3, text: t("第 {0} 轮", "Turn {0}", turn.index + 1) });
+    blocks.push({ t: "heading", level: 3, id: `turn-${turn.index + 1}`, text: t("第 {0} 轮", "Turn {0}", turn.index + 1) });
     if (turn.user) {
-      const stamp = turn.user.timestamp === null ? "" : ` · ${exportTimestamp(turn.user.timestamp)}`;
-      blocks.push({ t: "text", text: `**${t("用户", "User")}**${stamp}` });
-      if (turn.user.text.trim()) blocks.push({ t: "quote", text: turn.user.text });
       const images = turn.user.images?.length ?? 0;
-      if (images > 0) blocks.push({ t: "text", text: t("[{0} 张图片已省略]", "[{0} image(s) omitted]", images) });
+      blocks.push({ t: "message", role: "user", label: t("用户", "User"), stamp: turn.user.timestamp === null ? "" : exportTimestamp(turn.user.timestamp), body: turn.user.text,
+        extras: images ? [{ t: "text", text: t("[{0} 张图片已省略]", "[{0} image(s) omitted]", images) }] : [] });
     }
     for (const message of turn.assistants) {
-      const stamp = message.timestamp === null ? "" : ` · ${exportTimestamp(message.timestamp)}`;
       const uiMessageId = uiNumbering.next(message.text);
       uiToolCalls.push(...toolCallsFromMessages([message], 0));
       uiContext.toolCalls = uiToolCalls;
-      if (settings.includeThinking && message.thinking.trim()) {
-        blocks.push({ t: "details", summary: t("思考过程", "Thinking"), blocks: [{ t: "text", text: message.thinking }] });
-      }
-      if (message.text.trim()) {
-        blocks.push({ t: "text", text: `**${t("助手", "Assistant")}**${stamp}` });
-        blocks.push({ t: "text", text: exportAssistantText(message.text, uiMessageId, uiContext) });
-      }
-      for (const tool of message.tools) blocks.push(...toolBlocks(tool, input.conversation.cwd, settings, clipLabel, t));
+      // Use only the transcript field displayed by the client, never raw provider/trace reasoning.
+      const thinking: Block | undefined = settings.includeThinking && message.thinking.trim()
+        ? { t: "details", summary: t("思考过程", "Thinking"), blocks: [{ t: "text", text: message.thinking }] } : undefined;
+      const body = message.text.trim() ? exportAssistantText(message.text, uiMessageId, uiContext) : "";
+      const extras = message.tools.flatMap(tool => toolBlocks(tool, input.conversation.cwd, settings, clipLabel, t));
+      if (thinking || body || extras.length) blocks.push({ t: "message", role: "assistant", label: t("助手", "Assistant"),
+        stamp: message.timestamp === null ? "" : exportTimestamp(message.timestamp), model: message.model, body, thinking, extras });
     }
     const checkpoint = checkpointTurns[turn.index];
     if (checkpoint?.changedFiles && checkpoint.changedFiles.length > 0) {
@@ -327,7 +327,13 @@ function markdownBlock(block: Block): string {
   switch (block.t) {
     case "heading": return `${"#".repeat(block.level)} ${block.text.replace(/\s+/g, " ")}`;
     case "text": return block.text;
-    case "quote": return block.text.split("\n").map(line => `> ${line}`.trimEnd()).join("\n");
+    case "message": {
+      const stamp = block.stamp ? ` · ${block.stamp}` : "";
+      const parts = block.thinking ? [markdownBlock(block.thinking)] : [];
+      if (block.role === "user" || block.body) parts.push(`**${block.label}**${stamp}`);
+      if (block.body.trim()) parts.push(block.role === "user" ? block.body.split("\n").map(line => `> ${line}`.trimEnd()).join("\n") : block.body);
+      return [...parts, ...block.extras.map(markdownBlock)].join("\n\n");
+    }
     case "code": { const f = fence(block.text); return `${f}${block.lang}\n${block.text}\n${f}`; }
     case "list": return block.items.map(item => `- ${item.replace(/\n/g, " ")}`).join("\n");
     case "table":
@@ -336,70 +342,6 @@ function markdownBlock(block: Block): string {
       return `<details>\n<summary>${escapeHtml(block.summary)}</summary>\n\n${block.blocks.map(markdownBlock).join("\n\n")}\n\n</details>`;
   }
 }
-
-// ── HTML ────────────────────────────────────────────────────────────────────
-
-function escapeHtml(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-
-function inlineHtml(text: string): string {
-  return escapeHtml(text).replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>").replace(/`([^`\n]+)`/g, "<code>$1</code>");
-}
-
-/** Assistant and thinking text is Markdown; fenced code is kept as code, the rest keeps its line breaks. */
-function proseHtml(text: string): string {
-  const parts = text.split(/^(```[^\n]*\n[\s\S]*?\n```)[ \t]*$/m);
-  return parts.map(part => {
-    const code = /^```([^\n]*)\n([\s\S]*?)\n```$/.exec(part);
-    if (code) return `<pre><code>${escapeHtml(code[2] ?? "")}</code></pre>`;
-    return part.trim() ? `<div class="prose">${inlineHtml(part.trim())}</div>` : "";
-  }).join("");
-}
-
-function diffHtml(text: string): string {
-  const lines = text.split("\n").map(line => {
-    const kind = line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "ctx";
-    return `<span class="${kind}">${escapeHtml(line)}</span>`;
-  });
-  // Each span is display:block; a newline between them would render as an extra blank line inside <pre>.
-  return `<pre class="diff"><code>${lines.join("")}</code></pre>`;
-}
-
-function htmlBlock(block: Block): string {
-  switch (block.t) {
-    case "heading": return `<h${block.level}>${escapeHtml(block.text.replace(/\s+/g, " "))}</h${block.level}>`;
-    case "text": return proseHtml(block.text);
-    case "quote": return `<blockquote>${escapeHtml(block.text)}</blockquote>`;
-    case "code": return block.lang === "diff" ? diffHtml(block.text) : `<pre><code>${escapeHtml(block.text)}</code></pre>`;
-    case "list": return `<ul>${block.items.map(item => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`;
-    case "table":
-      return `<div class="table"><table><thead><tr>${block.head.map(h => `<th>${escapeHtml(h)}</th>`).join("")}</tr></thead><tbody>${block.rows.map(row => `<tr>${row.map(c => `<td>${escapeHtml(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
-    case "details":
-      return `<details><summary>${escapeHtml(block.summary)}</summary>${block.blocks.map(htmlBlock).join("")}</details>`;
-  }
-}
-
-const htmlStyle = `
-:root{--bg:#fff;--fg:#1d1d1f;--muted:#6e6e73;--line:#e3e3e8;--panel:#f5f5f7;--add:#e6f6ea;--add-fg:#1a7f37;--del:#fdecec;--del-fg:#c62828}
-@media(prefers-color-scheme:dark){:root{--bg:#1c1c1e;--fg:#f2f2f7;--muted:#98989f;--line:#38383a;--panel:#2c2c2e;--add:#12301d;--add-fg:#6fd68c;--del:#3a1b1b;--del-fg:#ff8a80}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-main{max-width:960px;margin:0 auto;padding:32px 20px 64px}
-h1{font-size:26px;margin:0 0 16px}h2{font-size:20px;margin:36px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--line)}
-h3{font-size:16px;margin:24px 0 8px}h4{font-size:14px;margin:16px 0 6px}
-.table{overflow-x:auto;margin:8px 0}table{border-collapse:collapse;width:100%;font-size:13px}
-th,td{text-align:left;padding:5px 10px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-weight:600}
-code,pre{font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
-code{background:var(--panel);padding:1px 5px;border-radius:4px}
-pre{background:var(--panel);padding:10px 12px;border-radius:8px;overflow-x:auto;margin:8px 0}pre code{background:none;padding:0}
-.diff .add{display:block;background:var(--add);color:var(--add-fg)}.diff .del{display:block;background:var(--del);color:var(--del-fg)}.diff .ctx{display:block}
-blockquote{margin:8px 0;padding:8px 14px;border-left:3px solid var(--line);background:var(--panel);border-radius:0 8px 8px 0;white-space:pre-wrap}
-.prose{white-space:pre-wrap;margin:6px 0}details{margin:6px 0;border:1px solid var(--line);border-radius:8px;padding:6px 12px}
-summary{cursor:pointer;font:13px ui-monospace,SFMono-Regular,Menlo,monospace}ul{margin:6px 0;padding-left:22px}li{margin:2px 0}
-footer{margin-top:48px;color:var(--muted);font-size:12px}
-@media print{details{border:none}details>*{display:block}}
-`;
 
 /**
  * redactSensitive covers JSON keys, bearer headers and URL parameters. Exports also carry shell output and pasted
@@ -424,12 +366,8 @@ export function buildConversationExport(input: ConversationExportInput, settings
   if (settings.format === "markdown") {
     return rewrite(`${blocks.map(markdownBlock).join("\n\n")}\n\n---\n\n*${footer}*\n`, input);
   }
-  const title = blocks[0]?.t === "heading" ? blocks[0].text : "Vela";
-  const lang = input.locale === "zh-CN" ? "zh-CN" : input.locale;
-  return rewrite(
-    `<!doctype html>\n<html lang="${lang}">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${escapeHtml(title)}</title>\n<style>${htmlStyle}</style>\n</head>\n<body>\n<main>\n${blocks.map(htmlBlock).join("\n")}\n<footer>${escapeHtml(footer)}</footer>\n</main>\n</body>\n</html>\n`,
-    input,
-  );
+  // Scrub each source field before Markdown tokenization or HTML escaping can split a credential.
+  return renderExportHtml(blocks, input.locale, footer, value => rewrite(value, input));
 }
 
 /** `<title>-<UTC date>.md|html`, with characters that are unsafe in file names replaced. */

@@ -150,8 +150,40 @@ describe("conversation export (html)", () => {
   it("colours diff lines and keeps fenced code as code", () => {
     assert.match(html, /<span class="del">-  1 const retries = 1;<\/span>/);
     assert.match(html, /<span class="add">\+  1 const retries = 3;<\/span>/);
-    assert.doesNotMatch(html, /<\/span>\s+<span class="(add|del|ctx)"/); // block spans, no blank lines between them
-    assert.match(html, /<pre><code>const x = 1;<\/code><\/pre>/);
+    const patch = html.match(/<pre class="diff"><code>(.*?)<\/code>/s)?.[1];
+    assert.equal(patch?.replace(/<\/?span\b[^>]*>/g, ""), diff); // raw newlines survive text extraction
+    const code = html.match(/<pre class="highlight"><code>(.*?)<\/code>/s)?.[1];
+    assert.match(code ?? "", /class="syntax-keyword"/);
+    assert.equal(code?.replace(/<\/?span\b[^>]*>/g, ""), "const x = 1;");
+  });
+
+  it("keeps roles, timestamps and metadata readable without CSS or JS", () => {
+    assert.deepEqual([...html.matchAll(/<article class="message" data-role="(.*?)">/g)].map(m => m[1]), ["user", "assistant", "user", "assistant"]);
+    assert.match(html, /<time datetime="2026-10-09T08:00:00Z">/);
+    assert.match(html, /<dt>Total tokens<\/dt><dd>1,540<\/dd>/);
+    assert.match(html, /<td>claude-sonnet-5-5<\/td>/);
+    assert.doesNotMatch(html, /private reasoning/);
+    const withThinking = buildConversationExport(base, { ...all, format: "html", includeThinking: true });
+    assert.match(withThinking, /<details><summary>Thinking<\/summary>.*?private reasoning.*?<\/details>/s);
+  });
+
+  it("renders Markdown structurally, without loading or executing message content", () => {
+    const body = "## Result\n\n- **ready**\n- `local`\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n![alt](https://example.invalid/pixel)\n\n```unknown\n<img src=x>\n```";
+    const message = { ...messages[0]!, text: body };
+    const out = buildConversationExport({ ...base, messages: [message] }, { ...all, format: "html" });
+    assert.match(out, /<h2>Result<\/h2>/);
+    assert.match(out, /<li><strong>ready<\/strong><\/li>/);
+    assert.match(out, /<td>1<\/td>/);
+    assert.match(out, /<pre><code>&lt;img src=x&gt;<\/code><\/pre>/);
+    assert.doesNotMatch(out, /<img\b|example\.invalid/);
+  });
+
+  it("scrubs source before HTML escaping and highlighting split credentials", () => {
+    const message = { ...messages[1]!, text: '```json\n{"password":"a b <c>","note":"/Users/someone"}\n```', model: 'test-model', tools: [] };
+    const out = buildConversationExport({ ...base, messages: [message] }, { ...all, format: "html", includeTrace: false });
+    assert.doesNotMatch(out, /a b|someone|Total tokens|full failure text/);
+    assert.match(out, /••••••••/);
+    assert.match(out, /class="model">test-model<\/span>/);
   });
 
   it("collapses tool output and trace details and still redacts", () => {

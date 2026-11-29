@@ -4,7 +4,6 @@ import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { UiStateReader } from "./intelligent-ui-export";
-import { buildConversationExport, conversationExportFileName, parseExportOptions } from "./conversation-export";
 
 const log = createLogger("conversation-export");
 /** Failure text is fetched node by node; a runaway loop of failing calls must not turn an export into hundreds of reads. */
@@ -18,8 +17,10 @@ export class ConversationExportHost {
   ) {}
 
   register(): void {
-    ipcMain.handle(IpcChannel.sessionExport, (event, rawId: unknown, rawOptions: unknown) => {
+    ipcMain.handle(IpcChannel.sessionExport, async (event, rawId: unknown, rawOptions: unknown) => {
       if (typeof rawId !== "string" || !/^[0-9a-f-]{8,64}$/i.test(rawId)) throw new Error("对话不正确");
+      // Keep the archive parser and syntax grammars off the application startup path.
+      const { parseExportOptions } = await import("./conversation-export");
       return this.export(BrowserWindow.fromWebContents(event.sender), rawId, parseExportOptions(rawOptions));
     });
   }
@@ -32,6 +33,7 @@ export class ConversationExportHost {
   async export(win: BrowserWindow | null, id: string, options: ConversationExportOptions): Promise<ConversationExportResult | null> {
     const conversation = this.runtime.listConversations().find(item => item.id === id);
     if (!conversation) throw new Error("对话不存在或已结束");
+    const { buildConversationExport, conversationExportFileName } = await import("./conversation-export");
     const dialogOptions = {
       defaultPath: join(app.getPath("documents"), conversationExportFileName(conversation.title, options.format)),
       filters: options.format === "markdown" ? [{ name: "Markdown", extensions: ["md"] }] : [{ name: "HTML", extensions: ["html"] }],

@@ -33,14 +33,14 @@ export function ChatActionsMenu({ messages, streaming }: { messages: UiMessage[]
   const canExport = Boolean(actions?.conversationId) && messages.length > 0;
 
   /** Exports with the postmortem defaults: trace and file diffs on, thinking off. The save dialog cancels to null. */
-  async function exportChat(format: "markdown" | "html") {
+  async function exportChat(format: "markdown" | "html", includeThinking = false) {
     const conversationId = actions?.conversationId;
     if (!canExport || !conversationId || exportingRef.current || !window.vela) return;
     exportingRef.current = true;
     setExporting(true);
     setExportError(null);
     try {
-      await window.vela.exportConversation(conversationId, { format, includeTrace: true, includeDiffs: true, includeThinking: false });
+      await window.vela.exportConversation(conversationId, { format, includeTrace: true, includeDiffs: true, includeThinking });
       setOpen(false);
       trigger.current?.focus();
     } catch (reason) {
@@ -115,6 +115,12 @@ export function ChatActionsMenu({ messages, streaming }: { messages: UiMessage[]
             {exporting ? tr("导出中…", "Exporting…") : format === "markdown" ? tr("导出为 Markdown…", "Export as Markdown…") : tr("导出为 HTML…", "Export as HTML…")}
           </button>
         ))}
+        {messages.some(message => message.role === "assistant" && message.thinking?.trim()) && (
+          <button type="button" role="menuitem" aria-disabled={!canExport || exporting} tabIndex={-1}
+            onClick={() => { if (canExport && !exporting) void exportChat("html", true); }}>
+            {tr("导出为 HTML（含可见思考）…", "Export as HTML with visible thinking…")}
+          </button>
+        )}
         {exportError ? <p className="chat-actions-error" role="alert">{exportError}</p> : null}
       </div>
     </PopoverPresence>

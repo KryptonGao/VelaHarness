@@ -4,14 +4,15 @@
 
 ## 使用
 
-对话标题栏右侧的「更多对话操作」菜单里有两项：
+The **More chat actions** menu in the conversation header offers:
 
 - **导出为 Markdown…**：适合贴进 issue、PR 或文档。
-- **导出为 HTML…**：单个自包含文件，不含脚本和外链，跟随系统亮暗色，工具输出与 diff 默认折叠，可直接用浏览器打开或打印。
+- **Export as HTML…**: a single, script-free file with embedded CSS. User and assistant messages render as labeled articles with Markdown, highlighted code and UTC timestamps. Tool output and diffs use native disclosures; the text remains in the document for offline analysis. Links are rendered as text and images are not fetched. The file follows the system color scheme and can be printed.
+- **Export as HTML with visible thinking…**: available when the transcript includes assistant thinking shown in the client. Includes that text in collapsed disclosures; it does not retrieve private provider data.
 
 点击后选择保存位置（默认在「文档」目录），保存完成会在 Finder 中定位文件。对话还没有消息时两项不可用；导出失败的原因显示在菜单里。
 
-菜单使用固定选项：附上轨迹、附上文件 diff、**不**导出思考过程。底层接口支持改动这三项，见下文。
+All menu exports include the trace and file diffs. Thinking is omitted unless the explicit HTML variant is selected. A closed disclosure is not a redaction: review its contents before sharing.
 
 ## 内容
 
@@ -32,7 +33,7 @@
 
 ## 脱敏
 
-导出前对整份文档统一处理：
+Both formats use the same redaction rules. HTML text is scrubbed before Markdown parsing, syntax highlighting or escaping so markup cannot split credentials:
 
 - `redactSensitive`（`packages/shared/src/redaction.ts`）：JSON 里的密钥字段、`Bearer` 头、URL 里的敏感参数和 `user:pass@` 凭据。
 - 导出专用的补充规则：`NAME=value` / `NAME: value` 形式的赋值（名称以 `token`、`secret`、`password`、`api_key`、`access_key`、`private_key` 结尾），以及 `sk-`、`ghp_`、`github_pat_`、`xox*-`、`AKIA`、`AIza` 开头的常见令牌。名称必须以敏感词结尾，所以 `max_tokens: 4096` 不会被误伤。

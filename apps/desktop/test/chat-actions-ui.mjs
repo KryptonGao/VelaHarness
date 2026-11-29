@@ -178,6 +178,10 @@ if (!process.versions.electron) {
     assert.equal(await evaluate("fixture.exports.length"), 2);
     await evaluate("window.renderChat('closing')"); await closed();
 
+    await evaluate("fixture.exportFails = false; window.renderChat('thinking-export', fixture.messages.map(m => m.id === 'reply' ? {...m, thinking:'Visible summary'} : m))"); await open();
+    await evaluate("Array.from(document.querySelectorAll('[role=menuitem]')).find(item => item.textContent === '导出为 HTML（含可见思考）…').click()"); await closed();
+    assert.deepEqual(await evaluate("fixture.exports.at(-1).options"), { format: "html", includeTrace: true, includeDiffs: true, includeThinking: true });
+
     await evaluate("window.renderChat('capture')"); await open();
     await evaluate("new Promise(done => setTimeout(done, 200))");
     assert.equal(await evaluate("(() => {const r = document.querySelector('.chat-actions-menu').getBoundingClientRect(); const h = document.querySelector('.chat-actions-anchor > button').getBoundingClientRect(); return r.top >= h.bottom && r.right <= innerWidth && r.left >= 0;})()"), true);
