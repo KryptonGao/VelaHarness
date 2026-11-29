@@ -516,6 +516,14 @@ if (!process.versions.electron) {
             await hover(selector);
             assert.deepEqual(await colors(first), [added, removed], `${display}/${fold}: counts respond to ${selector}`);
           }
+          const gap = await evaluate(`(() => {
+            const row = document.querySelector(${JSON.stringify(first)});
+            const add = row.querySelector('.tool-stat-add').getBoundingClientRect();
+            const del = row.querySelector('.tool-stat-del').getBoundingClientRect();
+            return {x: (add.right + del.left) / 2, y: add.top + add.height / 2};
+          })()`);
+          await protocol('Input.dispatchMouseEvent', {type: 'mouseMoved', ...gap});
+          assert.deepEqual(await colors(first), [added, removed], `${display}/${fold}: counts stay colored between + and −`);
           // Neither the icon nor the empty part of a stretched card text column is summary text.
           await hover(display === 'compact' ? '.tool-compact-icon' : '.tool-card-icon');
           assert.deepEqual(await colors(first), [neutral, neutral], `${display}/${fold}: icon cannot activate counts`);
@@ -523,16 +531,18 @@ if (!process.versions.electron) {
             await hover(fold === 'none' ? '.tool-card-dir' : '.tool-run-subject', true);
             assert.deepEqual(await colors(first), [neutral, neutral], `${display}/${fold}: unused flex space stays neutral`);
           } else {
-            const {gap, tail} = await evaluate(`(() => {
+            const {beforeCounts, tail} = await evaluate(`(() => {
               const row = document.querySelector(${JSON.stringify(first)});
               const {right, top, height} = row.getBoundingClientRect();
-              const gap = (row.querySelector('.tool-stat-add').getBoundingClientRect().right + row.querySelector('.tool-stat-del').getBoundingClientRect().left) / 2;
-              return {gap: {x: gap, y: top + height / 2}, tail: {x: right - 5, y: top + height / 2}};
+              const stats = row.querySelector('.tool-compact-stat');
+              const slot = stats.closest('button.tool-compact-detail-toggle') ?? stats;
+              const y = top + height / 2;
+              return {beforeCounts: {x: slot.getBoundingClientRect().left - 2, y}, tail: {x: right - 5, y}};
             })()`);
-            for (const point of [gap, tail]) {
-              await protocol('Input.dispatchMouseEvent', {type: 'mouseMoved', ...point});
-              assert.deepEqual(await colors(first), [neutral, neutral], `${display}/${fold}: gaps and trailing space stay neutral`);
-            }
+            await protocol('Input.dispatchMouseEvent', {type: 'mouseMoved', ...beforeCounts});
+            assert.deepEqual(await colors(first), [added, removed], `${display}/${fold}: counts stay colored in the gap after the file summary`);
+            await protocol('Input.dispatchMouseEvent', {type: 'mouseMoved', ...tail});
+            assert.deepEqual(await colors(first), [neutral, neutral], `${display}/${fold}: trailing whitespace stays neutral`);
           }
           await hover(selectors[0]);
           if (fold === 'none') {
@@ -549,7 +559,7 @@ if (!process.versions.electron) {
         }
       }
       win.webContents.debugger.detach();
-      console.log("Compact diff UI: diff anchoring, scrolling, streaming syntax highlighting, edit/write numbering (compact/card, growth, interruption, execution, completion) diff palette (all themes, light/dark) and filename hover (compact, light/dark) and text-only stat hover (compact/card, grouped/ungrouped) passed");
+      console.log("Compact diff UI: diff anchoring, scrolling, streaming syntax highlighting, edit/write numbering (compact/card, growth, interruption, execution, completion) diff palette (all themes, light/dark) and filename hover (compact, light/dark) and diff count hover boundaries (compact/card, grouped/ungrouped) passed");
       app.exit(0);
     } catch (error) {
       console.error(error);

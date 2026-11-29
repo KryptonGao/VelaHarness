@@ -881,13 +881,15 @@
 }
 .tool-stat-add { color: var(--diff-stat-add-fg); }
 .tool-stat-del { color: var(--diff-stat-del-fg); }
-/* Only summary text activates the counts, not the surrounding flex space or trailing controls. */
+/* Count gaps between summary segments and between +/−, but not row whitespace or controls. */
 :is(.tool-stat, .tool-compact-stat) > .tool-stat-add { color: var(--summary-stat-add, var(--text-muted)); }
 :is(.tool-stat, .tool-compact-stat) > .tool-stat-del { color: var(--summary-stat-del, var(--text-muted)); }
 :is(.tool-card-head, .tool-run-head, .tool-compact-summary, .tool-compact-line):has(:is(
   .tool-summary-text, .tool-compact-label, .tool-compact-sample, .tool-compact-action,
   .tool-compact-name, .tool-compact-dir, .tool-stat-add, .tool-stat-del
 ):hover),
+.tool-summary-segments:hover:not(:has(> :hover)),
+:is(.tool-stat, .tool-compact-stat):hover,
 :is(.tool-card-head, .tool-run-head, .tool-compact-summary, .tool-compact-detail-toggle):focus-visible {
   --summary-stat-add: var(--diff-stat-add-fg);
   --summary-stat-del: var(--diff-stat-del-fg);
@@ -1001,7 +1003,15 @@
 .tool-card-list.is-compact { gap: 1px; }
 .tool-card-list.is-compact .tool-card-main,
 .tool-card-list.is-compact .tool-card-name.grow { flex: 0 1 auto; }
-/* 箭头保留占位;展开时常显,收起时只在对应文字悬停或键盘聚焦时显示,避免文字跳动。 */
+/* Keep the hover area content-sized: it includes gaps between segments but
+   not the spare width of the row. Individual segments still own text emphasis. */
+.tool-summary-segments {
+  display: inline-flex;
+  align-items: center;
+  gap: inherit;
+  min-width: 0;
+}
+.tool-card-list:not(.is-compact) .tool-card-head > .tool-summary-segments { display: contents; }
 .tool-compact-chevron,
 .tool-card-list.is-compact .tool-chevron,
 .main-chat-view[data-tool-display="compact"] .thinking-block .time-spent-trigger-arrow,
@@ -1015,14 +1025,14 @@
 .tool-card-list.is-compact .tool-card.open > .tool-card-top .tool-chevron,
 .main-chat-view[data-tool-display="compact"] .thinking-block.expanded > .thinking-header .time-spent-trigger-arrow,
 .main-chat-view[data-tool-display="compact"] .thinking-prose-toggle.expanded svg,
-.tool-compact-summary:has(:is(.tool-compact-label, .tool-compact-sample):hover) > .tool-compact-chevron,
+.tool-summary-segments:hover + .tool-compact-chevron,
+.tool-summary-segments:hover .tool-compact-chevron,
 .tool-compact-summary:focus-visible > .tool-compact-chevron,
-.tool-compact-line:has(:is(.tool-compact-action, .tool-compact-name, .tool-compact-dir, .tool-compact-cmd, .agent-compact-name):hover) .tool-compact-chevron,
 button.tool-compact-line:focus-visible > .tool-compact-chevron,
-.tool-compact-line:has(> button:focus-visible) .tool-compact-chevron,
+.tool-compact-line:has(button:focus-visible) .tool-compact-chevron,
 .tool-compact-chevron:hover,
 .tool-compact-detail-toggle:is(:hover, :focus-visible) .tool-compact-chevron,
-.tool-card-list.is-compact .tool-card-head:has(:is(.tool-kind-label, .tool-card-main, .tool-mcp-source):hover) .tool-chevron,
+.tool-card-list.is-compact .tool-summary-segments:hover + .tool-chevron,
 .tool-card-list.is-compact .tool-card-head:focus-visible .tool-chevron,
 .tool-card-list.is-compact .tool-chevron:hover,
 .main-chat-view[data-tool-display="compact"] .thinking-header:has(:is(.time-spent-trigger > span, .thinking-summary-preview):hover) .time-spent-trigger-arrow,

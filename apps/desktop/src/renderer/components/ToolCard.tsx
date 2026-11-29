@@ -264,30 +264,32 @@ function AgentToolCard({ tool, compact = false }: { tool: ToolTrace; compact?: b
               <AgentHeadlineIcon mainAgent={mainAgent} avatarId={avatarId} name={tool.name} />
             </span>
           </button>
-          <button
-            className="agent-compact-name"
-            type="button"
-            disabled={!targetId}
-            title={canOpen ? trf("在右侧查看 {0}", "Open {0} in pane", live?.name ?? activity.agentPath ?? activity.agentId ?? title) : titleText}
-            onClick={openInPane}
-          >
-            <span className="overflow-fade-text">{title}</span>
-          </button>
-          <button
-            className="agent-compact-toggle is-tail"
-            type="button"
-            aria-expanded={open}
-            title={summaryLabel}
-            aria-label={summaryLabel}
-          >
-            {!isMessage && <AgentTypeLabel className="tool-compact-action" kind={live?.kind ?? activity.agent} profile={profile} />}
-            <Icon name="chevron-right" size={12} className="tool-compact-chevron" />
-            {live ? (
-              <AgentStatusMark status={live.status} />
-            ) : (
-              <CompactStatus running={tool.status === "running"} />
-            )}
-          </button>
+          <span className="tool-summary-segments">
+            <button
+              className="agent-compact-name"
+              type="button"
+              disabled={!targetId}
+              title={canOpen ? trf("在右侧查看 {0}", "Open {0} in pane", live?.name ?? activity.agentPath ?? activity.agentId ?? title) : titleText}
+              onClick={openInPane}
+            >
+              <span className="overflow-fade-text">{title}</span>
+            </button>
+            <button
+              className="agent-compact-toggle is-tail"
+              type="button"
+              aria-expanded={open}
+              title={summaryLabel}
+              aria-label={summaryLabel}
+            >
+              {!isMessage && <AgentTypeLabel className="tool-compact-action" kind={live?.kind ?? activity.agent} profile={profile} />}
+              <Icon name="chevron-right" size={12} className="tool-compact-chevron" />
+              {live ? (
+                <AgentStatusMark status={live.status} />
+              ) : (
+                <CompactStatus running={tool.status === "running"} />
+              )}
+            </button>
+          </span>
           {/* 耗时排在箭头之后靠右,箭头才不会被耗时的 auto 外边距推到右边。 */}
           <ToolDurationLabel tool={tool} />
         </div>
@@ -392,25 +394,27 @@ function GenericToolCard({ tool, compact = false }: ToolCardProps) {
           <span className="tool-card-icon" aria-hidden="true">
             {mcp || discovery ? <Icon name="mcp" size={14} /> : <GroupIcon name={tool.name} fallback={<KindIcon kind={kind} command={activity.command} skill={skillRead} />} />}
           </span>
-          <span className="tool-kind-label"><span className="tool-summary-text">{mcp || discovery ? "MCP" : skillRead ? tr("技能", "Skill") : bashIntent?.label ?? toolLabel(tool.name, kind)}</span></span>
-          <span className="tool-card-main">
-            <span className={`tool-card-name${subject.dir ? "" : " grow"}${subjectIsCode(kind, activity) ? " is-code" : ""}${planFirst ? " has-plan-icon" : ""}`}>
-              {planFirst ? <PlanStatusIcon status={planFirst.status} ended={planEnded} className="plan-status-inline" /> : null}
-              <span className={planFirst ? "tool-summary-text tool-card-name-text" : "tool-summary-text"}>{subject.name}</span>
+          <span className="tool-summary-segments">
+            <span className="tool-kind-label"><span className="tool-summary-text">{mcp || discovery ? "MCP" : skillRead ? tr("技能", "Skill") : bashIntent?.label ?? toolLabel(tool.name, kind)}</span></span>
+            <span className="tool-card-main">
+              <span className={`tool-card-name${subject.dir ? "" : " grow"}${subjectIsCode(kind, activity) ? " is-code" : ""}${planFirst ? " has-plan-icon" : ""}`}>
+                {planFirst ? <PlanStatusIcon status={planFirst.status} ended={planEnded} className="plan-status-inline" /> : null}
+                <span className={planFirst ? "tool-summary-text tool-card-name-text" : "tool-summary-text"}>{subject.name}</span>
+              </span>
+              {subject.dir ? <span className={`tool-card-dir${kind === "read" || kind === "edit" || kind === "write" || bashIntent?.kind === "delete" ? " is-file-path" : ""}`}><span className="tool-summary-text">{subject.dir}</span></span> : null}
             </span>
-            {subject.dir ? <span className={`tool-card-dir${kind === "read" || kind === "edit" || kind === "write" || bashIntent?.kind === "delete" ? " is-file-path" : ""}`}><span className="tool-summary-text">{subject.dir}</span></span> : null}
+            {mcp || discoveryServer ? <span className="tool-mcp-source" aria-label={trf("MCP 服务器：{0}", "MCP server: {0}", (mcp?.server ?? discoveryServer)!)}><span className="overflow-fade-text">{mcp?.server ?? discoveryServer}</span></span> : null}
+            {stat ? (
+              <span className="tool-stat">
+                {stat.added > 0 ? <span className="tool-stat-add">+{stat.added}</span> : null}
+                {stat.removed > 0 ? <span className="tool-stat-del">−{stat.removed}</span> : null}
+              </span>
+            ) : lines !== null ? (
+              <span className="tool-lines">{trf("{0} 行", "{0} lines", lines)}</span>
+            ) : null}
+            {kind === "write" && tool.status === "done" ? <span className="tool-file-created-dot" aria-hidden="true" /> : null}
+            {bashIntent?.kind === "delete" && tool.status === "done" ? <span className="tool-file-created-dot is-deleted" aria-hidden="true" /> : null}
           </span>
-          {mcp || discoveryServer ? <span className="tool-mcp-source" aria-label={trf("MCP 服务器：{0}", "MCP server: {0}", (mcp?.server ?? discoveryServer)!)}><span className="overflow-fade-text">{mcp?.server ?? discoveryServer}</span></span> : null}
-          {stat ? (
-            <span className="tool-stat">
-              {stat.added > 0 ? <span className="tool-stat-add">+{stat.added}</span> : null}
-              {stat.removed > 0 ? <span className="tool-stat-del">−{stat.removed}</span> : null}
-            </span>
-          ) : lines !== null ? (
-            <span className="tool-lines">{trf("{0} 行", "{0} lines", lines)}</span>
-          ) : null}
-          {kind === "write" && tool.status === "done" ? <span className="tool-file-created-dot" aria-hidden="true" /> : null}
-          {bashIntent?.kind === "delete" && tool.status === "done" ? <span className="tool-file-created-dot is-deleted" aria-hidden="true" /> : null}
           {compact ? null : <StatusMark status={tool.status} />}
           <Icon name="chevron-right" size={12} className="tool-chevron" />
           {compact ? <ToolDurationLabel tool={tool} /> : null}
@@ -513,13 +517,15 @@ function BrowserReplCard({ tool, compact = false }: { tool: ToolTrace; compact?:
         <span className="browser-call-badge" aria-hidden="true">
           <Icon name="globe" size={14} />
         </span>
-        <BrowserHeadlineSteps steps={steps} />
-        {screenshots.length > 0 ? (
-          <span className="browser-call-shots" aria-label={trf("{0} 张截图", "{0} screenshots", screenshots.length)}>
-            <Icon name="eye" size={12} />
-            {screenshots.length}
-          </span>
-        ) : null}
+        <span className="tool-summary-segments">
+          <BrowserHeadlineSteps steps={steps} />
+          {screenshots.length > 0 ? (
+            <span className="browser-call-shots" aria-label={trf("{0} 张截图", "{0} screenshots", screenshots.length)}>
+              <Icon name="eye" size={12} />
+              {screenshots.length}
+            </span>
+          ) : null}
+        </span>
         <Icon name="chevron-right" size={12} className="tool-compact-chevron browser-call-chevron" />
         <ToolDurationLabel tool={tool} />
         {compact ? <CompactStatus running={running} /> : <StatusMark status={tool.status} />}
@@ -690,15 +696,17 @@ export const CompactToolGroup = memo(function CompactToolGroup({ tools, sequence
         <span className="tool-compact-icon" aria-hidden="true">
           {uniform ? <KindIcon kind={uniform} command={uniform === "bash" ? tools[0]?.activity?.command : undefined} skill={allSkills} /> : <Icon name="stack" size={14} />}
         </span>
-        <span className="tool-compact-label">{label}</span>
-        {sampleLabel && !(open && fileDiffGroup) ? <span className={`tool-compact-sample${firstBash && subjectIsCode("bash", tools[0]?.activity ?? {}) ? " is-code" : ""}`}>{sampleLabel}</span> : null}
-        {failed > 0 ? <span className="tool-compact-failed">{trf("{0} 失败", "{0} failed", failed)}</span> : null}
-        {stat && !(open && fileDiffGroup) ? (
-          <span className="tool-compact-stat">
-            {stat.added > 0 ? <span className="tool-stat-add">+{stat.added}</span> : null}
-            {stat.removed > 0 ? <span className="tool-stat-del">−{stat.removed}</span> : null}
-          </span>
-        ) : null}
+        <span className="tool-summary-segments">
+          <span className="tool-compact-label">{label}</span>
+          {sampleLabel && !(open && fileDiffGroup) ? <span className={`tool-compact-sample${firstBash && subjectIsCode("bash", tools[0]?.activity ?? {}) ? " is-code" : ""}`}>{sampleLabel}</span> : null}
+          {failed > 0 ? <span className="tool-compact-failed">{trf("{0} 失败", "{0} failed", failed)}</span> : null}
+          {stat && !(open && fileDiffGroup) ? (
+            <span className="tool-compact-stat">
+              {stat.added > 0 ? <span className="tool-stat-add">+{stat.added}</span> : null}
+              {stat.removed > 0 ? <span className="tool-stat-del">−{stat.removed}</span> : null}
+            </span>
+          ) : null}
+        </span>
         <Icon name="chevron-right" size={12} className="tool-compact-chevron" />
         {details ? (
           <span className="tool-compact-steps">
@@ -794,15 +802,17 @@ export const CompactToolLine = memo(function CompactToolLine({
               <KindIcon kind={kind} command={activity.command} />
             </span>
           ) : null}
-          {!hideAction ? <span className="tool-compact-action">{backgroundStart ? tr("已在后台运行", "Ran in background") : elapsedSeconds !== null ? trf("命令已运行 {0} 秒", "Command running for {0}s", elapsedSeconds) : bashIntent?.action ?? ranAction(toolDuration)}</span> : null}
-          {bashIntent?.kind === "delete" ? (
-            <>
-              {bashIntent.path ? <FileTypeIcon path={bashIntent.path} /> : null}
-              <span className="tool-compact-name is-static overflow-fade-text">{bashIntent.name}</span>
-              {bashIntent.dir ? <span className="tool-compact-dir is-file-path">{bashIntent.dir}</span> : null}
-            </>
-          ) : <BashSubject activity={activity} />}
-          {bashIntent?.kind === "delete" && tool.status === "done" ? <span className="tool-file-created-dot is-deleted" aria-hidden="true" /> : null}
+          <span className="tool-summary-segments">
+            {!hideAction ? <span className="tool-compact-action">{backgroundStart ? tr("已在后台运行", "Ran in background") : elapsedSeconds !== null ? trf("命令已运行 {0} 秒", "Command running for {0}s", elapsedSeconds) : bashIntent?.action ?? ranAction(toolDuration)}</span> : null}
+            {bashIntent?.kind === "delete" ? (
+              <>
+                {bashIntent.path ? <FileTypeIcon path={bashIntent.path} /> : null}
+                <span className="tool-compact-name is-static overflow-fade-text">{bashIntent.name}</span>
+                {bashIntent.dir ? <span className="tool-compact-dir is-file-path">{bashIntent.dir}</span> : null}
+              </>
+            ) : <BashSubject activity={activity} />}
+            {bashIntent?.kind === "delete" && tool.status === "done" ? <span className="tool-file-created-dot is-deleted" aria-hidden="true" /> : null}
+          </span>
           <Icon name="chevron-right" size={12} className="tool-compact-chevron" />
           <ToolDurationLabel tool={tool} />
           <CompactStatus running={running} />
@@ -842,61 +852,63 @@ export const CompactToolLine = memo(function CompactToolLine({
             <KindIcon kind={kind} skill={skillRead} />
           </span>
         ) : null}
-        {!hideAction ? (
-          hasFileDetails ? (
-            <button
-              className="tool-compact-text-toggle tool-compact-action-toggle"
-              type="button"
-              aria-expanded={detailOpen}
-              onClick={toggleDetail}
-            >
+        <span className="tool-summary-segments">
+          {!hideAction ? (
+            hasFileDetails ? (
+              <button
+                className="tool-compact-text-toggle tool-compact-action-toggle"
+                type="button"
+                aria-expanded={detailOpen}
+                onClick={toggleDetail}
+              >
+                <span className="tool-compact-action">{compactAction(kind, running && Boolean(activity.streaming), skillRead, skillName)}</span>
+              </button>
+            ) : (
               <span className="tool-compact-action">{compactAction(kind, running && Boolean(activity.streaming), skillRead, skillName)}</span>
+            )
+          ) : null}
+          {fileIconPath ? <FileTypeIcon path={fileIconPath} /> : null}
+          {canPreview ? (
+            <button
+              className="tool-compact-name"
+              type="button"
+              title={`${tr("预览", "Preview")} ${previewPath ?? ""}`}
+              onClick={() => preview?.openFile(previewPath ?? "")}
+            >
+              <span className="overflow-fade-text">{skillName || subject.name}</span>
             </button>
           ) : (
-            <span className="tool-compact-action">{compactAction(kind, running && Boolean(activity.streaming), skillRead, skillName)}</span>
-          )
-        ) : null}
-        {fileIconPath ? <FileTypeIcon path={fileIconPath} /> : null}
-        {canPreview ? (
-          <button
-            className="tool-compact-name"
-            type="button"
-            title={`${tr("预览", "Preview")} ${previewPath ?? ""}`}
-            onClick={() => preview?.openFile(previewPath ?? "")}
-          >
-            <span className="overflow-fade-text">{skillName || subject.name}</span>
-          </button>
-        ) : (
-          <span className="tool-compact-name is-static overflow-fade-text">{skillName || subject.name}</span>
-        )}
-        {skillName ? <span className="tool-compact-action">{skillActionParts().after}</span> : null}
-        {skillName ? null : hasFileDetails && subject.dir ? (
-          <button
-            className="tool-compact-text-toggle tool-compact-path-toggle is-file-path"
-            type="button"
-            aria-expanded={detailOpen}
-            title={subject.dir}
-            onClick={toggleDetail}
-          >
-            <span className="tool-compact-dir">{subject.dir}</span>
-          </button>
-        ) : !hasFileDetails ? (
-          <span className={`tool-compact-dir${kind === "read" ? " is-file-path" : ""}`}>{subject.dir}</span>
-        ) : null}
-        {hasFileDetails ? (
-          <button
-            className="tool-compact-detail-toggle"
-            type="button"
-            aria-expanded={detailOpen}
-            aria-label={statText ? `${detailLabel} (${statText})` : detailLabel}
-            title={detailOpen ? tr("收起差异", "Hide diff") : tr("查看差异", "View diff")}
-            onClick={toggleDetail}
-          >
-            {statBadge}
-            {kind === "write" && tool.status === "done" ? <span className="tool-file-created-dot" aria-hidden="true" /> : null}
-            <Icon name="chevron-right" size={12} className="tool-compact-chevron" />
-          </button>
-        ) : statBadge}
+            <span className="tool-compact-name is-static overflow-fade-text">{skillName || subject.name}</span>
+          )}
+          {skillName ? <span className="tool-compact-action">{skillActionParts().after}</span> : null}
+          {skillName ? null : hasFileDetails && subject.dir ? (
+            <button
+              className="tool-compact-text-toggle tool-compact-path-toggle is-file-path"
+              type="button"
+              aria-expanded={detailOpen}
+              title={subject.dir}
+              onClick={toggleDetail}
+            >
+              <span className="tool-compact-dir">{subject.dir}</span>
+            </button>
+          ) : !hasFileDetails ? (
+            <span className={`tool-compact-dir${kind === "read" ? " is-file-path" : ""}`}>{subject.dir}</span>
+          ) : null}
+          {hasFileDetails ? (
+            <button
+              className="tool-compact-detail-toggle"
+              type="button"
+              aria-expanded={detailOpen}
+              aria-label={statText ? `${detailLabel} (${statText})` : detailLabel}
+              title={detailOpen ? tr("收起差异", "Hide diff") : tr("查看差异", "View diff")}
+              onClick={toggleDetail}
+            >
+              {statBadge}
+              {kind === "write" && tool.status === "done" ? <span className="tool-file-created-dot" aria-hidden="true" /> : null}
+              <Icon name="chevron-right" size={12} className="tool-compact-chevron" />
+            </button>
+          ) : statBadge}
+        </span>
         <ToolDurationLabel tool={tool} />
         <CompactStatus running={running} />
       </div>

@@ -327,16 +327,16 @@ if (!process.versions.electron) {
           ['group', '.tool-compact-label', '.tool-compact-sample'],
           ['diff', '.tool-compact-action', '.tool-compact-dir'],
           ['browser', '.browser-call-step.is-snapshot', '.browser-call-step.is-screenshot'],
-          ['agent', '.tool-compact-action', '.agent-compact-name'],
+          ['agent', '.agent-compact-name', '.tool-compact-action'],
           ['web', '.web-call-label', '.web-call-subject'],
           ['generic', '.tool-kind-label span', '.tool-card-name span'],
         ]) {
           currentCase = `${scheme}/${name}/segments`;
           await evaluate(`window.renderCase(${JSON.stringify(name)}, ${JSON.stringify(scheme)})`);
-          const move = async selector => {
+          const move = async (selector, intoGap = false) => {
             const point = selector ? await evaluate(`(() => {
               const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
-              return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+              return {x: r.left + (${intoGap} ? -2 : r.width / 2), y: r.top + r.height / 2};
             })()`) : {x: 799, y: 699};
             await protocol('Input.dispatchMouseEvent', {type: 'mouseMoved', ...point});
           };
@@ -349,8 +349,22 @@ if (!process.versions.electron) {
             assert.notEqual(active[index], idle[index], `${currentCase}: hovered ${selector} gains emphasis`);
             assert.equal(active[1-index], idle[1-index], `${currentCase}: neighboring text stays neutral`);
           }
-          await move(name === 'agent' ? '.agent-compact-toggle.is-tail' : null);
-          assert.deepEqual(await colors(), idle, `${currentCase}: no emphasis in empty space`);
+          await move(right, true); // Just before the second segment, inside the row's gap.
+          assert.deepEqual(await colors(), idle, `${currentCase}: neither segment is emphasized in the gap`);
+          const chevron = name === 'web' ? '.web-call-chevron' : arrow;
+          assert.equal(await evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(chevron)})).opacity`), '1', `${currentCase}: arrow stays visible in the gap`);
+          if (name !== 'web') { // Web search uses an always-visible chevron.
+            const blank = await evaluate(`(() => {
+              const icon = document.querySelector(${JSON.stringify(chevron)});
+              const row = icon.closest('.tool-compact-line, .tool-compact-summary, .browser-call-head, .tool-card-head');
+              const r = row.getBoundingClientRect();
+              return {x: (icon.getBoundingClientRect().right + r.right) / 2, y: r.top + r.height / 2};
+            })()`);
+            await protocol('Input.dispatchMouseEvent', {type: 'mouseMoved', ...blank});
+            assert.equal(await opacity(), '0', `${currentCase}: trailing row whitespace keeps the collapsed arrow hidden`);
+            assert.deepEqual(await colors(), idle, `${currentCase}: no text emphasis in trailing whitespace`);
+          }
+          await move(null);
         }
         for (const display of ['compact', 'card']) {
           for (const name of ['diff', 'created', 'createdRoot', 'failedWrite']) {
@@ -399,6 +413,12 @@ if (!process.versions.electron) {
             assert.deepEqual(hovered.dot, before.dot, `${currentCase}: dot color unaffected by hover`);
             await protocol('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
             if (display === 'compact') {
+              const gap = await evaluate(`(() => {
+                const r = document.querySelector('.tool-compact-detail-toggle').getBoundingClientRect();
+                return {x: r.left - 2, y: r.top + r.height / 2};
+              })()`);
+              await protocol('Input.dispatchMouseEvent', {type: 'mouseMoved', ...gap});
+              assert.equal((await measure()).add, hovered.add, `${currentCase}: added count stays green between the file and counts`);
               const count = name === 'diff' ? '.tool-stat-del' : '.tool-stat-add';
               const point = await evaluate(`(() => {
                 const count = document.querySelector('.tool-compact-stat ${count}');
