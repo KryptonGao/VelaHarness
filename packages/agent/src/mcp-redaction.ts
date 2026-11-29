@@ -17,6 +17,34 @@ export function preserveTraceModels<T extends ModelRecords>(redacted: T, origina
   const agentRequests = keep(redacted.agentRequests, original.agentRequests);
   return { ...redacted, ...(requests ? { requests } : {}), ...(summaries ? { summaries } : {}), ...(agentRequests ? { agentRequests } : {}) };
 }
+/**
+ * Credential values from stored MCP OAuth state (Pi's McpOAuthState, keyed per server). Only real secrets
+ * are collected: the same state also holds the authorization server's public discovery metadata, token
+ * type and scopes (for example "code", "query", "default"), which as literal masks would blank those
+ * words throughout Trace and tool activity.
+ */
+export function mcpOAuthSecrets(store: unknown): string[] {
+  const values = new Set<string>();
+  const object = (value: unknown) => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+  const add = (value: unknown) => { if (typeof value === "string" && value) values.add(value); };
+  const visit = (value: unknown, depth: number): void => {
+    const state = object(value);
+    if (!state || depth > 4) return;
+    if (["serverUrl", "tokens", "clientInformation", "codeVerifier"].some(key => key in state)) {
+      const tokens = object(state.tokens);
+      const client = object(state.clientInformation);
+      for (const key of ["access_token", "refresh_token", "id_token"]) add(tokens?.[key]);
+      for (const key of ["client_secret", "registration_access_token"]) add(client?.[key]);
+      add(state.codeVerifier);
+      add(state.oauthState);
+      return;
+    }
+    for (const child of Object.values(state)) visit(child, depth + 1);
+  };
+  visit(store, 0);
+  return [...values];
+}
+
 const sensitive = /(?:authorization|cookie|password|passwd|secret|token|api[_-]?key|access[_-]?key|credential)/i;
 export function mcpConfiguredSecrets(configs: readonly unknown[]): string[] {
   const values = new Set<string>();

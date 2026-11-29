@@ -9,7 +9,7 @@ import type { McpCatalog, McpToolDefinition, SandboxMcpContext } from "@vela/sha
 import { McpConfigService, hashMcpTool } from "./mcp-config";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { mcpConfiguredSecrets, redactMcpDisplay } from "./mcp-redaction";
+import { mcpConfiguredSecrets, mcpOAuthSecrets, redactMcpDisplay } from "./mcp-redaction";
 import type { OAuthMCPManager } from "./mcp/oauth";
 
 const resourceTools = new Set(["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"]);
@@ -155,12 +155,12 @@ export class McpSessionBridge {
   private secrets(): string[] {
     try {
       const secure = this.options.oauth?.credentials.secrets();
-      if (secure) for (const secret of mcpConfiguredSecrets([JSON.parse(secure)])) this.knownSecrets.add(secret);
+      if (secure) for (const secret of mcpOAuthSecrets(JSON.parse(secure))) this.knownSecrets.add(secret);
     } catch { /* A locked OS store must not put storage errors in renderer diagnostics. */ }
     for (const secret of this.options.config.configuredSecrets(this.options.cwd)) this.knownSecrets.add(secret);
     for (const secret of mcpConfiguredSecrets(this.options.config.loadConfigSync(this.options.cwd).servers.map(item => item.config))) this.knownSecrets.add(secret);
     try {
-      for (const secret of mcpConfiguredSecrets([JSON.parse(readFileSync(join(this.options.agentDir, "mcp-auth.json"), "utf8"))])) this.knownSecrets.add(secret);
+      for (const secret of mcpOAuthSecrets(JSON.parse(readFileSync(join(this.options.agentDir, "mcp-auth.json"), "utf8")))) this.knownSecrets.add(secret);
     } catch { /* Credentials may not exist yet. */ }
     return [...this.knownSecrets];
   }
