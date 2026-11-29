@@ -106,6 +106,10 @@ export function resultTimestamp(value: unknown, locale: string): string {
   return date && Number.isFinite(date.getTime()) ? date.toLocaleString(locale) : "—";
 }
 
+export function displayTerminalOutput(output: string): string {
+  return output.replace(/^[ \t]*\r?\n/, "");
+}
+
 export function processFailed(status: string | undefined, exitCode: number | null | undefined): boolean {
   return status === "timed_out" || status === "failed" || (status === "exited" && typeof exitCode === "number" && exitCode !== 0);
 }

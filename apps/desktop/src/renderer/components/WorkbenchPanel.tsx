@@ -1,4 +1,4 @@
-import { isAgentBusy, type AgentControlAction, type AgentInfo, type BackgroundShellItem, type ExecutionPlan, type PlanExecutionContextStrategy, type Race } from "@vela/shared";
+import { isAgentBusy, type AgentControlAction, type AgentInfo, type BackgroundShellItem, type ExecutionPlan, type PlanExecutionContextStrategy, type Race, type ToolTrace } from "@vela/shared";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
 import type { ProjectApi } from "../hooks/useProject";
@@ -18,7 +18,7 @@ import { AgentAvatar } from "./AgentAvatar";
 import { WorkspaceChangesView } from "./WorkspaceChangesView";
 import { AcceptancePanel } from "./AcceptancePanel";
 import { RacePanel } from "./RacePanel";
-import { BackgroundTasksPanel } from "./BackgroundTasksPanel";
+import { BackgroundOutputDetails, BackgroundTasksPanel } from "./BackgroundTasksPanel";
 import type { AcceptanceRequest } from "./acceptance";
 import { TurnReviewView } from "./TurnReviewView";
 import type { TurnReviewRequest } from "./turn-changes";
@@ -55,7 +55,7 @@ export type WorkbenchTab =
   | { id: string; kind: "turn-review"; label: string; title?: string; review: TurnReviewRequest; target?: { path: string; requestKey: number; diffToolId?: string } }
   | { id: string; kind: "acceptance"; label: string; title?: string; acceptance: AcceptanceRequest }
   | { id: string; kind: "race"; label: string; title?: string }
-  | { id: string; kind: "background"; label: string; title?: string }
+  | { id: string; kind: "background"; label: string; title?: string; selection?: { tool: ToolTrace; detailOpen: boolean } }
   | { id: string; kind: "agent-directory"; label: string; title?: string }
   | { id: string; kind: "agent"; label: string; title: string; agent: AgentInfo }
   | { id: string; kind: "start"; label: string; title?: string }
@@ -102,6 +102,7 @@ interface WorkbenchPanelProps {
   onAcceptanceDiff?: (request: AcceptanceRequest, path: string, diffToolId?: string) => void;
   races?: readonly Race[];
   backgroundShells?: readonly BackgroundShellItem[];
+  onBackgroundList: () => void;
   onOpenConversation?: (conversationId: string) => void;
   onOpenAcceptance?: (request: AcceptanceRequest) => void;
   agents: readonly AgentInfo[];
@@ -474,7 +475,9 @@ function WorkbenchPanelContent(props: WorkbenchPanelProps & { closing: boolean; 
       }
       case "acceptance": return <AcceptancePanel key={tab.acceptance.turnId} request={tab.acceptance} onOpenDiff={(path, diffToolId) => props.onAcceptanceDiff?.(tab.acceptance, path, diffToolId)} />;
       case "race": return <RacePanel races={props.races ?? []} onOpenConversation={props.onOpenConversation ?? (() => {})} onOpenAcceptance={props.onOpenAcceptance ?? (() => {})} />;
-      case "background": return <BackgroundTasksPanel conversationId={props.conversationId ?? null} shells={props.backgroundShells ?? []} />;
+      case "background": return tab.selection?.detailOpen
+        ? <BackgroundOutputDetails key={tab.selection.tool.id} tool={tab.selection.tool} onBack={props.onBackgroundList} />
+        : <BackgroundTasksPanel conversationId={props.conversationId ?? null} messageStore={props.messageStore} shells={props.backgroundShells ?? []} lastRead={tab.selection?.tool} />;
       case "files": return <FileBrowserView />;
       case "start": return <StartView gitAvailable={props.gitAvailable} conversationWorkbenchTabs={props.conversationWorkbenchTabs} emptyConversation={props.emptyConversation}
         onAction={action => props.onStartAction(tab, action)} onBrowse={url => props.onStartBrowse(tab, url)} pending={props.pendingStartTabIds?.includes(tab.id)} />;

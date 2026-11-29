@@ -8,9 +8,11 @@ import { ActivityIndicator } from "./ActivityIndicator";
 import { AgentCallDetails } from "./AgentCallDetails";
 import { Markdown } from "./Markdown";
 import { McpToolDetails } from "./McpToolDetails";
-import { ToolResultDetails } from "./ToolResultDetails";
-import { browserResultJsonParts, isMcpDiscoveryTool, needsRawResultFallback, splitMcpQuery } from "./tool-result-model";
+import { OpenBackgroundOutputContext } from "./background-output-context";
+import { RawToolResult, ToolResultDetails } from "./ToolResultDetails";
+import { browserResultJsonParts, displayTerminalOutput, isMcpDiscoveryTool, needsRawResultFallback, processFailed, splitMcpQuery } from "./tool-result-model";
 import { ScrollFade } from "./ScrollFade";
+import { TerminalCopyButton } from "./TerminalCopyButton";
 import {
   AgentStatusMark,
   AgentTypeLabel,
@@ -366,6 +368,9 @@ function GenericToolCard({ tool, compact = false }: ToolCardProps) {
   const preview = useFilePreview();
   const activity = tool.activity ?? {};
   const mcp = activity.mcp;
+  const openBackgroundOutput = useContext(OpenBackgroundOutputContext);
+  const backgroundRead = !mcp && tool.name === "bash_output";
+  const shellRead = backgroundRead && activity.presentation?.kind === "shell" ? activity.presentation : undefined;
   const discovery = !mcp && isMcpDiscoveryTool(tool.name);
   const discoveryServer = discovery ? mcpDiscoveryServer(activity.presentation) : undefined;
   const kind = mcp ? "other" : toolKind(tool.name);
@@ -435,7 +440,13 @@ function GenericToolCard({ tool, compact = false }: ToolCardProps) {
       <ToolCollapse open={open}>
         {() => <>
         <div className="tool-card-body">
-          {mcp ? <McpToolDetails tool={tool} /> : kind === "bash" && !activity.presentation ? <ToolBody kind={kind} activity={activity} status={tool.status} toolName={tool.name} toolId={tool.id} /> : <ScrollFade
+          {backgroundRead ? <BashView
+            onDetails={openBackgroundOutput && tool.status !== "running" ? () => openBackgroundOutput(tool) : undefined}
+            command={shellRead?.shell.command ?? activity.command}
+            output={tool.status === "error" ? activity.body : shellRead ? shellRead.output : tool.status === "running" ? undefined : activity.body}
+            running={tool.status === "running"}
+            failed={tool.status === "error" || processFailed(shellRead?.shell.status, shellRead?.shell.exitCode)}
+          /> : mcp ? <McpToolDetails tool={tool} /> : kind === "bash" && !activity.presentation ? <ToolBody kind={kind} activity={activity} status={tool.status} toolName={tool.name} toolId={tool.id} /> : <ScrollFade
             className="tool-details-scroll"
             ariaLabel={tr("工具详情，可在区域内滚动", "Tool details, scrollable")}
           >
@@ -1095,10 +1106,7 @@ function ToolBody({
 }) {
   const planEnded = usePlanEnded(toolId);
   if (activity.presentation) return <ToolResultDetails activity={activity} status={status} toolName={toolName} />;
-  if (needsRawResultFallback(toolName, status, Boolean(activity.presentation))) return <section className="tool-result-details tool-result-fallback">
-    <p className="tool-result-muted" role="status">{tr("无法完整解析此记录，显示原始响应", "This record could not be fully parsed. Showing the original response.")}</p>
-    {activity.body ? <pre className={`tool-result-raw-text${status === "error" ? " tool-result-error" : ""}`} role={status === "error" ? "alert" : undefined} tabIndex={0}>{activity.body}</pre> : <p className="tool-result-muted">{tr("暂无响应内容", "No response yet")}</p>}
-  </section>;
+  if (needsRawResultFallback(toolName, status, Boolean(activity.presentation))) return <RawToolResult activity={activity} status={status} />;
   if (kind === "browser") {
     const body = activity.body ?? "";
     const pattern = /!\[Browser screenshot\]\((data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+)\)/g;
@@ -1151,7 +1159,9 @@ export function BashView({
   output,
   running,
   failed,
+  onDetails,
 }: {
+  onDetails?: () => void;
   command?: string;
   output?: string;
   running: boolean;
@@ -1173,6 +1183,9 @@ export function BashView({
     return () => observer.disconnect();
   }, [command, expanded]);
   const canToggle = overflowing || expanded;
+  const detailsButton = onDetails ? <button type="button" className="tool-terminal-action tool-terminal-details" title={tr("详细信息", "Details")} aria-label={tr("详细信息", "Details")} onClick={onDetails}>
+    <Icon name="info" size={14} />
+  </button> : null;
   const commandText = (
     <span
       ref={cmdRef}
@@ -1189,7 +1202,7 @@ export function BashView({
     >{command}</span>
   );
   return (
-    <div className={`tool-terminal is-boxed${failed ? " failed" : ""}`}>
+    <div className={`tool-terminal is-boxed${failed ? " failed" : ""}${onDetails ? " has-details" : ""}`}>
       {command ? (
         <div className={`tool-terminal-cmd${canToggle ? " is-toggle" : ""}${expanded ? " is-expanded" : ""}`}>
           <span className="tool-terminal-prompt">$</span>
@@ -1212,37 +1225,15 @@ export function BashView({
             contentClassName="tool-terminal-out-content"
             ariaLabel={tr("命令输出，可在区域内滚动", "Command output, scrollable")}
           >
-            <pre className="tool-terminal-out">{output}</pre>
+            <pre className="tool-terminal-out">{displayTerminalOutput(output)}</pre>
           </ScrollFade>
           <TerminalCopyButton text={output} label={tr("复制输出", "Copy output")} doneLabel={tr("已复制输出", "Output copied")} />
+          {detailsButton}
         </div>
       ) : (
-        <div className="tool-terminal-wait">{running ? tr("运行中", "Running") : tr("无输出", "No output")}</div>
+        <div className="tool-terminal-wait">{running ? tr("运行中", "Running") : tr("无输出", "No output")}{detailsButton}</div>
       )}
     </div>
-  );
-}
-
-function TerminalCopyButton({ text, label, doneLabel }: { text: string; label: string; doneLabel: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      className="tool-terminal-copy"
-      type="button"
-      aria-label={copied ? doneLabel : label}
-      title={copied ? tr("已复制", "Copied") : label}
-      onClick={() => {
-        void navigator.clipboard.writeText(text).then(
-          () => {
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 1400);
-          },
-          () => setCopied(false),
-        );
-      }}
-    >
-      {copied ? <Icon name="check" size={14} /> : <Icon name="copy" size={14} />}
-    </button>
   );
 }
 

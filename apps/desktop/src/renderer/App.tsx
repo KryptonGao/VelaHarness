@@ -1,12 +1,13 @@
 import { PLACEHOLDER_CONVERSATION_TITLE, displayConversationTitle } from "./components/conversation-title";
 import { PrInboxPage } from "./components/PrInboxPage";
+import { OpenBackgroundOutputContext } from "./components/background-output-context";
 import { WorkspaceOverviewPage } from "./components/WorkspaceOverviewPage";
 import { AgentInboxPage } from "./components/AgentInboxPage";
 import { useAgentInbox } from "./hooks/useAgentInbox";
 import { uiStorage } from "./ui-storage";
 import { withViewTransition } from "./view-transition";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ContextType } from "react";
-import { parseSearchQuery, type AgentInboxNavigation, type ConversationSearchHit, type MenuAction, type ReleaseNotes, type TaskRecipe } from "@vela/shared";
+import { parseSearchQuery, type AgentInboxNavigation, type ConversationSearchHit, type MenuAction, type ReleaseNotes, type TaskRecipe, type ToolTrace } from "@vela/shared";
 import { searchJumpStore } from "./components/search-jump";
 import { AgentWorkspaceProvider } from "./components/AgentPanel";
 import { SessionChatView } from "./components/SessionChatView";
@@ -544,10 +545,19 @@ export function App() {
       setComposerSeed({ id: crypto.randomUUID(), conversationId: moved.conversationId, text: moved.seed });
     },
   }), [conflicts.state, dismissedConflictTurns, session.switchTo, openMainConversation]);
-  const openBackgroundTab = useCallback(() => {
+  const [backgroundRead, setBackgroundRead] = useState<{ scope: string; tool: ToolTrace; detailOpen: boolean } | null>(null);
+  const showBackgroundTab = useCallback(() => {
     setBackgroundTabOpen(true);
     focusWorkbenchTab(backgroundTabId);
-  }, [focusWorkbenchTab]);
+  }, [setBackgroundTabOpen, focusWorkbenchTab]);
+  const openBackgroundTab = useCallback(() => {
+    setBackgroundRead(current => current?.detailOpen ? { ...current, detailOpen: false } : current);
+    showBackgroundTab();
+  }, [showBackgroundTab]);
+  const openBackgroundOutput = useCallback((tool: ToolTrace) => {
+    setBackgroundRead({ scope: workbenchScope, tool, detailOpen: true });
+    showBackgroundTab();
+  }, [workbenchScope, showBackgroundTab]);
   const raceActions = useMemo(() => raceEnabled ? { started: openRaceTab, open: openRaceTab, count: workspaceRaces.length } : null,
     [raceEnabled, openRaceTab, workspaceRaces.length]);
   const composerSeedContext = useMemo(() => ({ seed: composerSeed, consume: consumeComposerSeed, offer: offerComposerSeed }),
@@ -654,8 +664,8 @@ export function App() {
     ? { id: filesTabId, kind: "files", label: tr("文件", "Files") }
     : null, [filesTabOpen]);
   const backgroundTab = useMemo<WorkbenchTab | null>(() => backgroundTabOpen
-    ? { id: backgroundTabId, kind: "background", label: tr("后台任务", "Background tasks") }
-    : null, [backgroundTabOpen, preferences.locale]);
+    ? { id: backgroundTabId, kind: "background", label: tr("后台任务", "Background tasks"), selection: backgroundRead?.scope === workbenchScope ? backgroundRead : undefined }
+    : null, [backgroundTabOpen, backgroundRead, workbenchScope, preferences.locale]);
   const raceTab = useMemo<WorkbenchTab | null>(() => raceEnabled && raceTabOpen
     ? { id: raceTabId, kind: "race", label: tr("赛马", "Race") }
     : null, [raceEnabled, raceTabOpen, preferences.locale]);
@@ -789,6 +799,7 @@ export function App() {
     } else if (tab.kind === "race") {
       setRaceTabOpen(false);
     } else if (tab.kind === "background") {
+      setBackgroundRead(null);
       setBackgroundTabOpen(false);
     } else if (tab.kind === "turn-review") {
       dismissTurnReview();
@@ -1110,6 +1121,7 @@ export function App() {
         <ConflictContext.Provider value={conflictContext}>
         <ComposerSeedContext.Provider value={composerSeedContext}>
         <BrowserPanelLinkContext.Provider value={openBrowserTab}>
+        <OpenBackgroundOutputContext.Provider value={openBackgroundOutput}>
         <SideChatLauncherContext.Provider value={openSideChatTab}>
         <div className="app-screens">
           <ButtonTooltip />
@@ -1309,6 +1321,7 @@ export function App() {
                         onAcceptanceDiff={onAcceptanceDiff}
                         races={workspaceRaces}
                         backgroundShells={session.backgroundShells}
+                        onBackgroundList={openBackgroundTab}
                         onOpenConversation={openMainConversation}
                         onOpenAcceptance={onOpenAcceptance}
                         agents={allAgents}
@@ -1511,6 +1524,7 @@ export function App() {
           <WhatsNewCard notes={whatsNew} locale={preferences.locale} onClose={() => { writeWhatsNewSeen(whatsNew.version); setWhatsNew(null); }} />
         ) : null}
         </SideChatLauncherContext.Provider>
+        </OpenBackgroundOutputContext.Provider>
         </BrowserPanelLinkContext.Provider>
         </ComposerSeedContext.Provider>
         </ConflictContext.Provider>

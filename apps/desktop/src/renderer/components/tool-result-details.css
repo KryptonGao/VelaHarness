@@ -23,6 +23,9 @@
 .tool-result-image { display: block; max-width: 100%; max-height: 320px; object-fit: contain; margin: 10px 0; border-radius: var(--radius-md, 6px); }
 .tool-result-details a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 .tool-result-details .tool-terminal { margin: 10px 0; }
+.tool-result-details .tool-result-log { --scroll-fade-background: var(--term-bg); }
+.tool-result-log > .thinking-scroll-viewport { max-height: min(320px, 40vh); }
+.tool-result-log .thinking-text { padding: 0; font: inherit; color: inherit; }
 .tool-result-details .tool-terminal-out { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tool-value-branch { min-width: 0; margin: 0; }
 .tool-value-branch > summary { font-size: calc(12px * var(--ui-scale)); }

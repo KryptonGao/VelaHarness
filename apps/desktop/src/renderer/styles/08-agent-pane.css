@@ -287,7 +287,7 @@
   outline-offset: 2px;
   border-radius: 4px;
 }
-.tool-terminal-copy {
+.tool-terminal-action {
   position: absolute;
   top: 6px;
   right: 6px;
@@ -299,16 +299,16 @@
   padding: 0;
   border: 0;
   border-radius: 6px;
-  background: transparent;
+  background: var(--term-bg);
+  z-index: 5;
   color: var(--text-muted);
   cursor: pointer;
   opacity: 0;
   transition: opacity var(--transition-enter), color var(--transition-enter), background var(--transition-enter);
 }
-.tool-terminal-cmd:hover .tool-terminal-copy,
-.tool-terminal-output:hover .tool-terminal-copy,
-.tool-terminal-copy:focus-visible { opacity: 1; }
-.tool-terminal-copy:hover { color: var(--text-primary); background: var(--bg-hover); }
+:is(.tool-terminal-cmd, .tool-terminal-output, .tool-terminal-wait):hover > .tool-terminal-action,
+.tool-terminal-action:focus-visible { opacity: 1; }
+.tool-terminal-action:hover { color: var(--text-primary); background: color-mix(in srgb, var(--term-bg), var(--text-primary) 10%); }
 /* 输出区:按钮浮在渐隐层之上,用终端底色垫住,避免文字透出。 */
 .tool-terminal-output {
   position: relative;
@@ -316,15 +316,6 @@
   min-height: var(--terminal-out-min, 0);
   display: flex;
   flex-direction: column;
-}
-.tool-terminal-cmd .tool-terminal-copy,
-.tool-terminal-output .tool-terminal-copy {
-  z-index: 5;
-  background: var(--term-bg);
-}
-.tool-terminal-cmd .tool-terminal-copy:hover,
-.tool-terminal-output .tool-terminal-copy:hover {
-  background: color-mix(in srgb, var(--term-bg), var(--text-primary) 10%);
 }
 .thinking-scroll-shell.tool-terminal-scroll { --scroll-fade-background: var(--term-bg); }
 /* 高度上限是整块(命令 + 输出)的总高度:命令行按自身高度排,输出区拿剩下的并在内部滚动。 */
@@ -352,6 +343,9 @@
   color: inherit;
 }
 .tool-terminal.is-boxed .tool-terminal-wait { flex: none; }
+.tool-terminal.has-details .tool-terminal-wait { position: relative; }
+.tool-terminal.has-details :is(.tool-terminal-out, .tool-terminal-wait) { padding-inline-end: 36px; }
+.tool-terminal-details { top: auto; bottom: 4px; }
 .thinking-scroll-shell.tool-terminal-scroll {
   flex: 1 1 auto;
   min-height: var(--terminal-out-min);

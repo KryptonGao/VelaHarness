@@ -26,7 +26,13 @@
 .bg-task { border-radius: var(--radius-md, 10px); background: var(--bg-hover); overflow: hidden; }
 .bg-task-head { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 10px 0 6px; }
 .bg-task-toggle { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; min-height: 34px; text-align: left; color: var(--text-primary); }
-.bg-task-command { flex: 1; min-width: 0; overflow: hidden; animation: vela-overflow-fade auto linear both; animation-timeline: scroll(self inline); white-space: nowrap; }
+.bg-task-record { width: 100%; padding-inline: 10px; }
+.bg-task-record:hover { background: var(--bg-hover); }
+.bg-task-record > svg { flex: none; color: var(--text-muted); }
+.bg-task-label { display: grid; gap: 2px; flex: 1; min-width: 0; padding-block: 5px; }
+.bg-task-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: calc(12px * var(--ui-scale)); color: var(--text-muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.bg-task-meta .is-failed { color: var(--danger); }
+.bg-task-command { min-width: 0; overflow: hidden; animation: vela-overflow-fade auto linear both; animation-timeline: scroll(self inline); white-space: nowrap; }
 .bg-task-time { flex: none; font-size: calc(12px * var(--ui-scale)); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .bg-task-status { flex: none; font-size: calc(12px * var(--ui-scale)); color: var(--text-muted); }
 .bg-task-status.is-failed { color: var(--danger); }

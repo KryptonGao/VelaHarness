@@ -32,7 +32,11 @@ const tasks = [
   nextRunAt: timestamp + 86_400_000, createdAt: timestamp, updatedAt: timestamp,
 }));
 const runs = [{ id: "run-1", taskId: "task-1", trigger: "scheduled", scheduledAt: timestamp, startedAt: timestamp, finishedAt: timestamp + 1000, status: "failed", error: "Deterministic run failed", conversationId: null }];
+const longLogBody = '  indented header\n\n' + Array.from({ length: 160 }, (_, i) => `log line ${i + 1}`).join('\n');
+const longLog = ' \t\r\n' + longLogBody;
 const fixtures = {
+  'plain-bash': [tool('bash', undefined, longLog, 'done', { command: 'pnpm test' })],
+  'long-shell': [tool('bash_output', presentation('shell', { operation: 'read', shell, output: longLog }), longLog)],
   question: [tool("ask_user_question", undefined, "确认推送吗？\n· 确认推送\n· 稍后再说\n用户回答：确认推送")],
   shell: [tool("bash_output", presentation("shell", { operation: "read", shell, output: "" }), rawShell)],
   "shell-output": [tool("bash_output", presentation("shell", { operation: "read", shell, output: "first log line\nsecond log line", truncated: true }), rawShell + "\nfirst log line\nsecond log line")],
@@ -100,7 +104,23 @@ if (!process.versions.electron) {
         import { flushSync } from 'react-dom';
         import { ToolList } from './apps/desktop/src/renderer/components/ToolCard';
         import { AppLocaleProvider, setActiveLocale } from './apps/desktop/src/renderer/locale';
+        import { OpenBackgroundOutputContext } from './apps/desktop/src/renderer/components/background-output-context';
+        import { BackgroundOutputDetails, BackgroundTasksPanel } from './apps/desktop/src/renderer/components/BackgroundTasksPanel';
+        import { createMessageStore, messageScope } from './apps/desktop/src/renderer/hooks/message-store';
         const fixtures = ${JSON.stringify(fixtures)};
+        const store = createMessageStore();
+        const second = fixtures['shell-output'][0];
+        const another = { ...second, id: 'another-call', activity: { ...second.activity, presentation: { ...second.activity.presentation, shell: { id: 'another-shell', command: 'pnpm test' } } } };
+        store.publish(messageScope('history'), [{ tools: [another, { ...fixtures.shell[0], id: 'earlier-read' }, second] }]);
+        store.flush();
+        function ResultFixture({ name, display }) {
+          const [selected, select] = React.useState(undefined);
+          return <OpenBackgroundOutputContext.Provider value={select}>
+            <ToolList tools={fixtures[name]} display={display} fold="none" />
+            {selected ? <BackgroundOutputDetails key={selected.id} tool={selected} onBack={() => select(null)} /> :
+              selected === null ? <BackgroundTasksPanel conversationId="history" messageStore={store} shells={[{...${JSON.stringify(shell)}, id:'live-shell', exitCode:0}]} /> : null}
+          </OpenBackgroundOutputContext.Provider>;
+        }
         const root = createRoot(document.getElementById('root'));
         let revision = 0;
         window.fixtureNames = Object.keys(fixtures);
@@ -126,7 +146,7 @@ if (!process.versions.electron) {
           flushSync(() => root.render(<AppLocaleProvider locale={locale}>
             <div key={++revision} className="thinking-group-rail" data-fixture={name}
               style={{width, maxWidth:'100%', minWidth:0, padding:12, boxSizing:'border-box', '--tool-detail-height':'1000px'}}>
-              <ToolList tools={fixtures[name]} display={display} fold="none" />
+              <ResultFixture name={name} display={display} />
             </div>
           </AppLocaleProvider>));
         };
@@ -184,6 +204,13 @@ if (!process.versions.electron) {
       await until("!!document.querySelector('[data-fixture] .tool-collapse [inert]') === false && !!document.querySelector('[data-fixture] .tool-collapse-inner')", "tool expanded");
       await wait(320);
     };
+    const openBackgroundDetails = async () => {
+      const inCorner = await evaluate("(() => { const button = document.querySelector('.tool-terminal-details'); const box = button?.closest('.tool-terminal')?.getBoundingClientRect(); const rect = button?.getBoundingClientRect(); return box && rect && Math.abs(box.right - rect.right) < 10 && Math.abs(box.bottom - rect.bottom) < 10 && !document.querySelector('.tool-card-top .tool-terminal-details'); })()");
+      assert.ok(inCorner, 'Details is inside the expanded terminal at its bottom-right corner');
+      await evaluate("document.querySelector('.tool-terminal-details').focus()");
+      await keyboard('Enter');
+      await until("!!document.querySelector('.bg-tasks .tool-result-details')", 'background tab shows the selected read');
+    };
     const clickSummary = async (selector, label) => {
       await evaluate(`(() => { const detail = document.querySelector(${JSON.stringify(selector)}); if (!detail) throw new Error('Missing details: ' + ${JSON.stringify(label)}); if (!detail.open) detail.querySelector(':scope > summary').click(); })()`);
       await until(`document.querySelector(${JSON.stringify(selector)})?.open === true`, label);
@@ -231,6 +258,10 @@ if (!process.versions.electron) {
         for (const scheme of ["light", "dark"]) {
           for (const width of [720, 360]) {
             await openCase("shell", display, scheme, width);
+            assert.equal(await evaluate("document.querySelector('.tool-terminal-cmd-text').textContent"), shell.command);
+            assert.match(await visibleText(), /无输出/);
+            assert.equal(await evaluate("!!document.querySelector('.tool-result-details')"), false);
+            await openBackgroundDetails();
             await until("!!document.querySelector('.tool-shell-result.is-process-failed')");
             assert.equal(await evaluate("document.querySelector('.tool-card-icon svg')?.dataset.icon"), "terminal-output");
             const text = await visibleText();
@@ -251,6 +282,7 @@ if (!process.versions.electron) {
         console.log(`PASS ${display}: process failure is independent of successful reading, both schemes and widths fit`);
 
         await openCase("shell", display, "light", 360);
+        await openBackgroundDetails();
         await evaluate("document.querySelector('.tool-result-raw > summary').focus()");
         assert.equal(await evaluate("document.activeElement === document.querySelector('.tool-result-raw > summary')"), true, "Raw response summary receives keyboard focus");
         await keyboard("Enter");
@@ -270,13 +302,46 @@ if (!process.versions.electron) {
         assert.ok((await visibleText()).includes(longPath), "Long cwd remains inspectable");
         await assertFits(`${display}: long path`);
 
+        for (const name of ['plain-bash', 'long-shell']) {
+          await openCase(name, display, 'light', 360);
+          assert.equal(await evaluate("document.querySelector('.tool-terminal-out').textContent"), longLogBody, `${name}: hide only the first blank line`);
+          await evaluate("document.querySelector('.tool-terminal-output .tool-terminal-copy').click()");
+          assert.equal(await evaluate('window.copiedText'), longLog, `${name}: copy the original output`);
+        }
+        await openBackgroundDetails();
+        assert.equal(await evaluate("document.querySelector('.bg-tasks .tool-terminal-out').textContent"), longLogBody, 'Display omits the first blank line but keeps indentation and internal blank lines');
+        const logViewport = "document.querySelector('.bg-tasks .tool-result-log > .thinking-scroll-viewport')";
+        const fadeOpacity = edge => `Number(getComputedStyle(document.querySelector('.bg-tasks .thinking-scroll-fade-${edge}')).opacity)`;
+        await until(`${fadeOpacity('top')} === 0 && ${fadeOpacity('bottom')} === 1`, 'only bottom fades at start');
+        await evaluate(`${logViewport}.scrollTop = 100`);
+        await until(`${fadeOpacity('top')} === 1 && ${fadeOpacity('bottom')} === 1`, 'both edges fade mid-log');
+        assert.ok(await evaluate(`(() => { const log = ${logViewport}; log.scrollTop = log.scrollHeight; return log.clientHeight <= 320 && log.scrollTop > 0 && log.textContent.endsWith('log line 160'); })()`), 'Long output scrolls inside the details pane without losing its tail');
+        await until(`${fadeOpacity('top')} === 1 && ${fadeOpacity('bottom')} === 0`, 'only top fades at end');
+        const logCopy = "document.querySelector('.bg-tasks .tool-terminal-copy')";
+        assert.ok(await evaluate(`(() => { const btn = ${logCopy}; const frame = btn.parentElement.getBoundingClientRect(); const rect = btn.getBoundingClientRect(); return Math.abs(frame.right - rect.right - 6) < 2 && Math.abs(rect.top - frame.top - 6) < 2; })()`), 'Copy stays at the top-right of the scrolled log');
+        await evaluate(`${logCopy}.focus()`);
+        await keyboard('Enter');
+        await until(`${logCopy}.getAttribute('aria-label') === '已复制输出'`);
+        assert.equal(await evaluate('window.copiedText'), longLog, 'Copy preserves the whole output, including offscreen lines');
         await openCase("shell-output", display);
         assert.match(await visibleText(), /first log line\nsecond log line/);
+        assert.equal(await evaluate("document.querySelector('.tool-terminal-out').textContent"), 'first log line\nsecond log line');
+        await openBackgroundDetails();
         assert.match(await visibleText(), /部分内容已省略/);
+        assert.ok(await evaluate(`${fadeOpacity('top')} === 0 && ${fadeOpacity('bottom')} === 0`), 'short output has no fades');
+        await evaluate("document.querySelector('.bg-tasks-bar button').click()");
+        await until("document.querySelectorAll('.bg-task-record').length === 2 && !document.querySelector('.tool-result-details')");
+        assert.equal(await evaluate("document.querySelector('.bg-task-record').title"), shell.command);
+        for (const label of ['bg-ui-1退出码 1', 'another-shell退出码 —', 'live-shell退出码 0']) {
+          assert.ok(await evaluate(`Array.from(document.querySelectorAll('.bg-task-meta')).some(el => el.textContent === ${JSON.stringify(label)})`), label);
+        }
+        await evaluate("document.querySelector('.bg-task-record').click()");
+        await until("document.querySelector('.bg-tasks .tool-terminal-out')?.textContent.includes('second log line')");
         await openCase("shell-kill", display);
         assert.match(await visibleText(), /已停止后台命令/);
         await openCase("shell-error", display);
         assert.match(await visibleText(), /Unknown shell bg-missing/);
+        await openBackgroundDetails();
         assert.match(await visibleText(), /不代表执行成功/);
         assert.ok(!(await visibleText()).includes("读取完成"));
         assert.equal(await evaluate("document.querySelectorAll('.tool-compact-error, .tool-status-mark.error').length"), 0,
@@ -433,6 +498,7 @@ if (!process.versions.electron) {
 
       for (const locale of ["en", "zh-TW", "ja", "ko"]) {
         await openCase("shell", "compact", "dark", 360, locale);
+        await openBackgroundDetails();
         const text = await visibleText();
         assert.ok(!text.includes("暂无新增输出"), `${locale}: new labels do not fall back to Simplified Chinese`);
         assert.match(text, /bg-ui-1/);

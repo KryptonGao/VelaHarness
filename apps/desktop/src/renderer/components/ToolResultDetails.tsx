@@ -2,8 +2,10 @@ import type { JsonValue, ToolActivity, ToolPresentation, ToolTrace } from "@vela
 import { useEffect, useState, type ReactNode } from "react";
 import { activeIntlLocale, localizeError, tr, trf, useAppLocale } from "../locale";
 import { Markdown } from "./Markdown";
+import { ScrollFade } from "./ScrollFade";
+import { TerminalCopyButton } from "./TerminalCopyButton";
 import { StructuredValue } from "./StructuredValue";
-import { humanizeMcpNames, resultHttpUrl, resultPageSize, resultRecord, resultText, resultTimestamp, processFailed } from "./tool-result-model";
+import { displayTerminalOutput, humanizeMcpNames, resultHttpUrl, resultPageSize, resultRecord, resultText, resultTimestamp, processFailed } from "./tool-result-model";
 import { isScheduledStatus, isTaskSchedule, scheduledScheduleText, scheduledStatusText } from "./scheduled-task-format";
 import "./tool-result-details.css";
 
@@ -68,7 +70,12 @@ function ShellResult({ value, status }: { value: Presentation<"shell">; status: 
       [tr("退出码", "Exit code"), shell.exitCode === null || shell.exitCode === undefined ? undefined : <span className={failed ? "tool-result-error" : undefined}>{shell.exitCode}</span>],
     ]} />
     {value.operation === "kill" && value.killed !== undefined ? <p>{value.killed ? tr("已停止后台命令", "Background command stopped") : tr("后台命令此前已退出", "The background command had already exited")}</p> : null}
-    {value.output ? <div className={`tool-terminal${failed ? " failed" : ""}`}><pre className="tool-terminal-out">{value.output}</pre></div>
+    {value.output ? <div className={`tool-terminal tool-terminal-output${failed ? " failed" : ""}`}>
+      <ScrollFade className="tool-result-log" ariaLabel={tr("命令输出，可在区域内滚动", "Command output, scrollable")}>
+        <pre className="tool-terminal-out">{displayTerminalOutput(value.output)}</pre>
+      </ScrollFade>
+      <TerminalCopyButton text={value.output} label={tr("复制输出", "Copy output")} doneLabel={tr("已复制输出", "Output copied")} />
+    </div>
       : value.operation === "read" && !requested && status !== "running" && status !== "error" ? <p className="tool-result-muted">{tr("暂无新增输出", "No new output")}</p> : null}
     <details className="tool-result-aux"><summary>{tr("进程信息", "Process details")}</summary><Fields fields={[
       [tr("工作目录", "Working directory"), shell.cwd],
@@ -207,6 +214,13 @@ function GoalResult({ value }: { value: Presentation<"goal"> }) {
     {value.requested !== undefined ? <details className="tool-result-aux"><summary>{tr("提交内容", "Submitted data")}</summary><StructuredValue value={value.requested} /></details> : null}
     {goal ? <details className="tool-result-aux"><summary>{tr("目标详情", "Goal details")}</summary><StructuredValue value={value.goal!} /></details> : null}
   </>;
+}
+
+export function RawToolResult({ activity, status }: { activity: ToolActivity; status: ToolTrace["status"] }) {
+  return <section className="tool-result-details tool-result-fallback">
+    <p className="tool-result-muted" role="status">{tr("无法完整解析此记录，显示原始响应", "This record could not be fully parsed. Showing the original response.")}</p>
+    {activity.body ? <pre className={`tool-result-raw-text${status === "error" ? " tool-result-error" : ""}`} role={status === "error" ? "alert" : undefined} tabIndex={0}>{activity.body}</pre> : <p className="tool-result-muted">{tr("暂无响应内容", "No response yet")}</p>}
+  </section>;
 }
 
 export function ToolResultDetails({ activity, status, toolName }: { activity: ToolActivity; status: ToolTrace["status"]; toolName?: string }) {
