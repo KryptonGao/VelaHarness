@@ -72,7 +72,8 @@ if (!process.versions.electron) {
       await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', {code:'KeyT', key:'t', metaKey:true, bubbles:true}))");
       await until("document.querySelector('.workbench-tabpanel:not(.is-inactive) .start-view')");
     };
-    const sideOption = ".workbench-tabpanel:not(.is-inactive) .start-option:nth-child(2)";
+    const memoryStatus = () => evaluate(`document.querySelector(${JSON.stringify(view + " .side-chat-title")}).title.split('\\n')[2]`);
+    const sideOption = ".workbench-tabpanel:not(.is-inactive) .start-options:not(.start-conversation-options) .start-option:nth-child(2)";
     try {
       await win.loadFile(join(temporary, "index.html"));
       await until("document.querySelector('.chat-active-title')?.textContent === '主聊天'");
@@ -87,7 +88,7 @@ if (!process.versions.electron) {
       await click(home + " .side-chat-new");
       await until(`document.querySelector(${JSON.stringify(view)})`);
       assert.ok((await text(view + " .side-chat-empty")).includes("不会读写文件或运行命令"));
-      assert.equal(await text(view + " .side-chat-meta .side-chat-chip:nth-child(2)"), "带入长期记忆");
+      assert.equal(await memoryStatus(), "带入长期记忆");
       await until(`document.activeElement === document.querySelector(${JSON.stringify(input)})`);
       // 默认沿用主对话的模型与推理强度。
       await until(`document.querySelector(${JSON.stringify(view + " .model-pill")})?.textContent.includes('Model One')`);
@@ -104,12 +105,12 @@ if (!process.versions.electron) {
       assert.equal(first.thinkingLevel, "medium");
       assert.deepEqual(first.messages, [{ role: "user", text: "TypeScript 的 satisfies 是做什么的？" }]);
       assert.equal(await evaluate(`document.querySelector(${JSON.stringify(input)}).value`), "");
-      await until(`document.querySelector(${JSON.stringify(view + " .stop")})`);
+      await until(`document.querySelector(${JSON.stringify(view + " .is-streaming .stop")})`);
       await evaluate("sideChatFixture.memory(true); sideChatFixture.delta('它检查表达式**满足**某个类型，')");
       await until(`document.querySelector(${JSON.stringify(view + " .side-chat-assistant strong")})?.textContent === '满足'`);
-      assert.equal(await text(view + " .side-chat-meta .side-chat-chip:nth-child(2)"), "已带入全局与项目记忆");
+      assert.equal(await memoryStatus(), "已带入全局与项目记忆");
       await evaluate("sideChatFixture.delta('同时保留推断出的更窄类型。'); sideChatFixture.finish()");
-      await until(`document.querySelector(${JSON.stringify(view + " .send")})`);
+      await until(`document.querySelector(${JSON.stringify(view + " .composer-action-slot:not(.is-streaming) .send")})`);
       // 流式 Markdown 会批量刷新；发送按钮恢复不代表最后一段文本已提交到 DOM。
       await until(`document.querySelector(${JSON.stringify(view + " .side-chat-assistant")})?.textContent.includes('同时保留推断出的更窄类型。')`);
       assert.ok((await text(view + " .side-chat-assistant")).includes("同时保留推断出的更窄类型。"));
@@ -155,8 +156,8 @@ if (!process.versions.electron) {
       assert.deepEqual(await evaluate("sideChatFixture.requests[3].messages"), await evaluate("sideChatFixture.requests[2].messages"));
       assert.equal(await evaluate(`document.querySelector(${JSON.stringify(view + " .side-chat-error")})`), null);
       await evaluate("sideChatFixture.memory(false); sideChatFixture.delta('好的。'); sideChatFixture.finish()");
-      await until(`document.querySelector(${JSON.stringify(view + " .send")})`);
-      assert.equal(await text(view + " .side-chat-meta .side-chat-chip:nth-child(2)"), "记忆已关闭");
+      await until(`document.querySelector(${JSON.stringify(view + " .composer-action-slot:not(.is-streaming) .send")})`);
+      assert.equal(await memoryStatus(), "记忆已关闭");
 
       // 切换主对话后保留侧边聊天，下次发送跟随新的主对话。
       await evaluate("chatFixture.changeMain()");
@@ -166,7 +167,7 @@ if (!process.versions.electron) {
       await until("sideChatFixture.requests.length === 5");
       assert.equal(await evaluate("sideChatFixture.requests[4].conversationId"), "other-main");
       await evaluate("sideChatFixture.delta('在。'); sideChatFixture.finish()");
-      await until(`document.querySelector(${JSON.stringify(view + " .send")})`);
+      await until(`document.querySelector(${JSON.stringify(view + " .composer-action-slot:not(.is-streaming) .send")})`);
 
       await evaluate("document.documentElement.dataset.scheme = 'dark'; document.documentElement.dataset.theme = 'midnight'");
       await capture("side-chat-dark");

@@ -7,6 +7,8 @@ import { usePacedText } from "../hooks/usePacedText";
 import { ModelControls } from "./ModelControls";
 import { composeQuotes, type SideChatInboxItem } from "./selection-actions";
 import { ConfirmDeleteButton } from "./ConfirmDeleteButton";
+import { ComposerActions } from "./Composer";
+import { useAutoHideScrollbar } from "../hooks/useAutoHideScrollbar";
 import {
   forgetSideChatEntries,
   isSideChatDeleted,
@@ -102,6 +104,9 @@ export function SideChatView({ workspace, threadId, number, initialEntries, onBa
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const pinned = useRef(true);
+  useAutoHideScrollbar(listRef);
+  /** 打开时已有的消息不播放进入动画，只有之后新增的才有。 */
+  const initialIds = useRef(new Set(entries.map((entry) => entry.id)));
   const streaming = requestId !== null;
   useEffect(() => { onBusyChange(streaming); }, [streaming, onBusyChange]);
 
@@ -210,6 +215,9 @@ export function SideChatView({ workspace, threadId, number, initialEntries, onBa
   const retryHistory = sideChatRetryHistory(entries);
   const memoryLabel = sideChatMemoryLabel(context);
   const title = sideChatTitle(sideChatStoredEntries(entries));
+  // 仅聊天、记忆状态不占版面，悬停标题时才显示（含记忆来源路径）。
+  const heading = [title, tr("仅聊天 · 不使用工具", "Chat only · no tools"), memoryLabel,
+    ...(context?.memory.flatMap(item => item.path ? [item.path] : []) ?? [])].join("\n");
 
   return (
     <div className="side-chat">
@@ -219,17 +227,11 @@ export function SideChatView({ workspace, threadId, number, initialEntries, onBa
           <Icon name="arrow-left" size={14} />
         </button>
         <div className="side-chat-heading">
-          <span className="side-chat-title" title={title}>{title}</span>
-          <span className="side-chat-meta">
-            <span className="side-chat-chip">{tr("仅聊天 · 不使用工具", "Chat only · no tools")}</span>
-            <span className="side-chat-chip" title={context?.memory.filter(item => item.path).map(item => item.path).join("\n") || undefined}>
-              {memoryLabel}
-            </span>
-          </span>
+          <span className="side-chat-title" title={heading}>{title}</span>
         </div>
         <ConfirmDeleteButton className="side-chat-icon-button" label={tr("删除聊天", "Delete chat")} onConfirm={remove} />
       </header>
-      <div className="side-chat-list" ref={listRef} onScroll={(event) => {
+      <div className="side-chat-list autohide-scrollbar" ref={listRef} onScroll={(event) => {
         const list = event.currentTarget;
         pinned.current = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
       }} aria-live="polite">
@@ -240,14 +242,14 @@ export function SideChatView({ workspace, threadId, number, initialEntries, onBa
               "It can't read or edit files, run commands, or see the main chat. Your global memory and the current project's memory are included.")}</p>
           </div>
         ) : entries.map((entry) => entry.role === "user" ? (
-          <div className="side-chat-user" key={entry.id}>
+          <div className={`side-chat-user${initialIds.current.has(entry.id) ? "" : " message-enter"}`} key={entry.id}>
             <div className="user-bubble side-chat-bubble">
               {entry.quotes?.length ? <div className="side-chat-bubble-quotes"><Markdown text={composeQuotes(entry.quotes, "")} /></div> : null}
               {entry.text}
             </div>
           </div>
         ) : (
-          <div className="side-chat-assistant" key={entry.id}>
+          <div className={`side-chat-assistant${initialIds.current.has(entry.id) ? "" : " message-enter"}`} key={entry.id}>
             {entry.text ? <PacedReply text={entry.text} pending={entry.pending} />
               : <span className="side-chat-thinking">{tr("正在回复…", "Replying…")}</span>}
             {entry.stopped ? <span className="side-chat-stopped">{tr("已停止", "Stopped")}</span> : null}
@@ -315,17 +317,8 @@ export function SideChatView({ workspace, threadId, number, initialEntries, onBa
             onCancelLogin={models.cancelLogin}
             onDismissLogin={models.dismissLogin}
           />
-          {streaming ? (
-            <button type="button" className="send-action-blue-btn stop" onClick={stop}
-              aria-label={tr("停止回复", "Stop reply")} title={tr("停止回复", "Stop reply")}>
-              <span className="stop-square" />
-            </button>
-          ) : (
-            <button type="submit" className="send-action-blue-btn send" disabled={!draft.trim()}
-              aria-label={tr("发送", "Send")} title={trf("发送 ({0})", "Send ({0})", "Enter")}>
-              <Icon name="arrow-up" size={16} />
-            </button>
-          )}
+          <ComposerActions streaming={streaming} sendHint={trf("发送 ({0})", "Send ({0})", "Enter")}
+            canQueue={false} disabled={!draft.trim() && !streaming} onAbort={async () => stop()} />
         </div>
       </form>
     </div>

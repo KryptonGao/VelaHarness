@@ -2,6 +2,10 @@
 import type { SideChatEvent, SideChatRequest, SideChatResult, SideChatThread } from "@vela/shared";
 import "./workbench-chat-preview";
 import "../src/renderer/side-chat.css";
+import { setCombinedModelPicker } from "../src/renderer/hooks/useCombinedModelPicker";
+
+// 这些检查针对分开的思考强度与模型按钮；合并选择器是默认值，这里显式切回。
+setCombinedModelPicker(false);
 
 const listeners = new Set<(event: SideChatEvent) => void>();
 const requests: SideChatRequest[] = [];
