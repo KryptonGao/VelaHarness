@@ -81,7 +81,7 @@ import {
 } from "./chat-scroll";
 import { outcomeByFinalMessage, type AcceptanceRequest } from "./acceptance";
 import { ChangeSummaryPill } from "./composer/ChangeSummaryPill";
-import { createLiveChangesSelector, summarizeTurnChanges, type TurnChanges, type TurnReviewRequest } from "./turn-changes";
+import { createLiveChangesSelector, createTurnCardSelector, type TurnChanges, type TurnReviewRequest } from "./turn-changes";
 import { chatLaneDefaultMaxWidth, planChatLane, planInfoCardLane } from "../chat-lane";
 import { ConversationViewTabs, conversationPanelId, conversationTabId } from "./ConversationViewTabs";
 import { isConversationDetail, isEmptyConversationView, type ConversationViewKey } from "./conversation-detail";
@@ -963,34 +963,18 @@ export function ChatView({
     surfaceRef: messageSurfaceRef,
     release: releaseForSearchJump,
   });
-  const changesCache = useRef(new Map<MessageTurn, { root: string | null; changes: TurnChanges | null }>());
-  const turnChanges = useMemo(() => {
-    const root = project.workspace?.current ?? null;
-    const cache = new Map<MessageTurn, { root: string | null; changes: TurnChanges | null }>();
-    const cards = new Map<string, TurnChanges>();
-    turns.forEach((turn, index) => {
-      if (streaming && index === turns.length - 1) return;
-      const old = changesCache.current.get(turn);
-      const entry = old?.root === root ? old : {
-        root, changes: summarizeTurnChanges(turn.assistants.flatMap(message => message.tools), root),
-      };
-      cache.set(turn, entry);
-      const last = turn.assistants.at(-1);
-      if (last && entry.changes) cards.set(last.id, entry.changes);
-    });
-    changesCache.current = cache;
-    return cards;
-  }, [turns, streaming, project.workspace?.current]);
+  const selectTurnCards = useMemo(() => createTurnCardSelector(project.workspace?.current ?? null), [project.workspace?.current]);
+  const { cards: turnChanges, finalByTurn, pending } = useMemo(() => selectTurnCards(turns, streaming), [selectTurnCards, turns, streaming]);
   const currentTurn = streaming ? turns.at(-1) : undefined;
   const selectLiveChanges = useMemo(createLiveChangesSelector, []);
   const liveChanges = currentTurn && onReviewTurn
-    ? selectLiveChanges(currentTurn.assistants, project.workspace?.current ?? null) : null;
-  const currentTurnId = currentTurn?.id;
+    ? selectLiveChanges(pending.flatMap(turn => turn.assistants), project.workspace?.current ?? null) : null;
+  const currentTurnId = currentTurn && (pending[0]?.id ?? currentTurn.id);
   const liveReview = useMemo<TurnReviewRequest | null>(() => currentTurnId && liveChanges
     ? { turnId: currentTurnId, changes: liveChanges, live: true } : null, [currentTurnId, liveChanges]);
 
-  const finalReviewId = liveReviewId && liveReviewId !== currentTurnId
-    ? turns.find(turn => turn.id === liveReviewId)?.assistants.at(-1)?.id : undefined;
+  const reviewTurn = liveReviewId && liveReviewId !== currentTurnId ? turns.find(turn => turn.id === liveReviewId) : undefined;
+  const finalReviewId = reviewTurn && finalByTurn.get(reviewTurn);
   const finalReviewChanges = finalReviewId && turnChanges.get(finalReviewId);
   useEffect(() => {
     if (!liveReviewId || !onRefreshReview) return;

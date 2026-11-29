@@ -1285,7 +1285,7 @@ export type AgentStreamEvent =
   | { type: "background_shells"; conversationId: string; shells: BackgroundShellItem[] }
   /** 某个子代理自己的运行流；带 agentId，供右侧 Agent Pane 实时渲染。 */
   | { type: "agent_event"; conversationId: string; agentId: string; event: AgentRuntimeStreamEvent }
-  | { type: "user_message"; conversationId: string; text: string }
+  | { type: "user_message"; conversationId: string; text: string; interruptsTurn?: boolean }
   /** Plan 模式输出的 <proposed_plan> 块，流式解析成独立事件。 */
   | { type: "proposed_plan_start"; conversationId: string; planId: string; revision: number }
   | { type: "proposed_plan_delta"; conversationId: string; planId: string; delta: string }

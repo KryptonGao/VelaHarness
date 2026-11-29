@@ -208,6 +208,7 @@ describe("runtime instructions", () => {
     assert.deepEqual(pendingTexts(entry), []);
     assert.equal(runtime.getSnapshot().pendingInstructions.length, 0);
     const users = events.filter(event => event.type === "user_message");
+    assert.equal(users[0]?.interruptsTurn, true);
     assert.deepEqual(users.map(event => (event as { text: string }).text), ["只修登录问题，先不要重构路由"]);
     assert.equal(runtime.listConversations().find(item => item.id === id)?.messageCount, 1);
   });
@@ -224,6 +225,7 @@ describe("runtime instructions", () => {
     session.deliver("queue");
     assert.deepEqual(pendingTexts(entry), []);
     const users = events.filter(event => event.type === "user_message");
+    assert.equal(users[0]?.interruptsTurn, undefined);
     assert.deepEqual(users.map(event => (event as { text: string }).text), ["完成后补充使用说明"]);
   });
 

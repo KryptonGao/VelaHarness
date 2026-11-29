@@ -90,30 +90,43 @@ export function createLiveChangesSelector() {
   };
 }
 
-/** 一轮可能有多条 assistant 消息；卡片只挂在该轮最后一条回复之后。 */
-export function changesByFinalMessage(
-  messages: UiMessage[],
-  streaming: boolean,
-  workspaceRoot: string | null,
-): Map<string, TurnChanges> {
-  const cards = new Map<string, TurnChanges>();
-  let tools: ToolTrace[] = [];
-  let lastAssistant: UiMessage | null = null;
-  const finishTurn = () => {
-    if (lastAssistant) {
-      const changes = summarizeTurnChanges(tools, workspaceRoot);
-      if (changes) cards.set(lastAssistant.id, changes);
+interface ChangeTurn { assistants: UiMessage[] }
+
+/** Keep stopped segments pending until the next uninterrupted reply, even if that reply made no edits. */
+export function createTurnCardSelector(root: string | null) {
+  const cache = new WeakMap<ChangeTurn, { segments: ChangeTurn[]; changes: TurnChanges | null }>();
+  return <T extends ChangeTurn>(turns: T[], streaming: boolean) => {
+    const cards = new Map<string, TurnChanges>();
+    let segments: T[] = [];
+    const finalByTurn = new Map<ChangeTurn, string>();
+    for (const turn of turns) {
+      const last = turn.assistants.at(-1);
+      if (!last) continue;
+      segments.push(turn);
+      if (last.turnStopped || (streaming && turn === turns.at(-1))) continue;
+      const old = cache.get(turn);
+      let latest: TurnChanges | null;
+      if (old && old.segments.length === segments.length && segments.every((part, i) => old.segments[i] === part)) {
+        latest = old.changes;
+      } else {
+        latest = summarizeTurnChanges(segments.flatMap(part => part.assistants.flatMap(message => message.tools)), root);
+        cache.set(turn, { segments, changes: latest });
+      }
+      if (latest) {
+        cards.set(last.id, latest);
+        finalByTurn.set(segments[0]!, last.id);
+      }
+      segments = [];
     }
-    tools = [];
-    lastAssistant = null;
+    return { cards, finalByTurn, pending: segments };
   };
+}
+
+export function changesByFinalMessage(messages: UiMessage[], streaming: boolean, root: string | null) {
+  const turns: ChangeTurn[] = [];
   for (const message of messages) {
-    if (message.role === "user") finishTurn();
-    else {
-      lastAssistant = message;
-      tools.push(...message.tools);
-    }
+    if (message.role === "user" || !turns.length) turns.push({ assistants: [] });
+    if (message.role === "assistant") turns.at(-1)!.assistants.push(message);
   }
-  if (!streaming) finishTurn();
-  return cards;
+  return createTurnCardSelector(root)(turns, streaming).cards;
 }

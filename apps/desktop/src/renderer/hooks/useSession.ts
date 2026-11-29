@@ -860,7 +860,7 @@ export function applyStreamEvent(buckets: MessageBuckets, event: StreamUpdate, s
 function applyToMessages(messages: UiMessage[], event: StreamUpdate, startedAt?: number): UiMessage[] {
   if (event.type === "user_message") {
     return [
-      ...messages,
+      ...(event.interruptsTurn === true && messages.at(-1)?.role === "assistant" ? stampLastAssistant(messages, { stopped: true, completedAt: Date.now() }) : messages),
       { id: crypto.randomUUID(), role: "user", text: event.text, thinking: "", tools: [], timestamp: Date.now() },
       { id: crypto.randomUUID(), role: "assistant", text: "", thinking: "", tools: [], turnStartedAt: startedAt },
     ];

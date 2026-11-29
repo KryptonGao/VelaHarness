@@ -27,6 +27,26 @@ describe("turn change summary", () => {
     });
   });
 
+  it("carries consecutive interruptions into exactly one completed card", () => {
+    const stopped = (id: string, edits: ToolTrace[]) => ({ ...message(id, "assistant", edits), turnStopped: true });
+    const interrupted = [
+      message("u1", "user"), stopped("a1", [tool("1", "/repo/a", "-1 old")]),
+      message("u2", "user"), stopped("a2", [tool("2", "a", "+1 new"), tool("3", "b", "+1 other")]),
+    ];
+    assert.equal(changesByFinalMessage(interrupted, false, "/repo").size, 0);
+    const resumed = [...interrupted, message("u3", "user"), message("a3", "assistant")];
+    assert.equal(changesByFinalMessage(resumed, true, "/repo").size, 0);
+    const cards = changesByFinalMessage([...resumed, message("u4", "user"), message("a4", "assistant", [tool("4", "c", "+1 later")])], false, "/repo");
+    assert.deepEqual([...cards.keys()], ["a3", "a4"]);
+    assert.deepEqual(cards.get("a3"), {
+      files: [{ path: "a", added: 1, removed: 1, diffs: ["-1 old", "+1 new"] }, { path: "b", added: 1, removed: 0, diffs: ["+1 other"] }],
+      added: 2, removed: 1,
+    });
+    assert.deepEqual(cards.get("a4")?.files.map(file => file.path), ["c"]);
+    const withEdits = changesByFinalMessage([...resumed, message("final", "assistant", [tool("5", "a", "+2 resumed")])], false, "/repo");
+    assert.deepEqual(withEdits.get("final")?.files[0]?.diffs, ["-1 old", "+1 new", "+2 resumed"]);
+  });
+
   it("places one card after the final assistant message of each completed turn", () => {
     const messages = [
       message("user-1", "user"),

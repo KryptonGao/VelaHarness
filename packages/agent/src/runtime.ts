@@ -243,7 +243,7 @@ export type RuntimeEvent =
   | { type: "agents"; conversationId: string; agents: AgentInfo[] }
   | { type: "background_shells"; conversationId: string; shells: BackgroundShellItem[] }
   | { type: "agent_event"; conversationId: string; agentId: string; event: AgentRuntimeStreamEvent }
-  | { type: "user_message"; conversationId: string; text: string }
+  | { type: "user_message"; conversationId: string; text: string; interruptsTurn?: boolean }
   | { type: "proposed_plan_start"; conversationId: string; planId: string; revision: number }
   | { type: "proposed_plan_delta"; conversationId: string; planId: string; delta: string }
   | { type: "proposed_plan_end"; conversationId: string; plan: ProposedPlanItem }
@@ -1759,7 +1759,9 @@ export class AgentRuntime {
     entry.pendingInstructions = entry.pendingInstructions.filter((item) => !deliveredIds.has(item.id));
     for (const instruction of delivered) {
       this.addUsage(entry.id, 1, 0);
-      this.emit({ type: "user_message", conversationId: entry.id, text: instruction.text });
+      const interrupted = instruction.mode === "steer";
+      if (interrupted) this.recordTurnTiming(entry, Date.now(), true);
+      this.emit({ type: "user_message", conversationId: entry.id, text: instruction.text, ...(interrupted ? { interruptsTurn: true } : {}) });
     }
     this.syncPendingInstructions(entry);
   }
@@ -4004,6 +4006,18 @@ export class AgentRuntime {
     this.patchEntry(entry, { status: "ready", error: null });
   }
 
+  private recordTurnTiming(entry: Conversation, completedAt: number, stopped: boolean): void {
+    const manager = entry.sessionManager;
+    if (!entry.activeTurn || !manager) return;
+    const { startedAt, leafId } = entry.activeTurn;
+    const branch = manager.getBranch();
+    const start = leafId ? branch.findIndex(item => item.id === leafId) + 1 : 0;
+    const last = branch.slice(start).findLast(item => item.type === "message" && isVisibleTranscriptMessage(item.message as AgentMessage));
+    if (last?.type === "message" && last.message.role === "assistant") {
+      manager.appendCustomEntry(turnTimingEntryType, { assistantEntryId: last.id, startedAt, completedAt, ...(stopped ? { stopped: true } : {}) });
+    }
+  }
+
   private patchEntry(entry: Conversation, patch: Partial<SessionSnapshot> & { updatedAt?: number }): void {
     if (patch.status === "streaming" && entry.snapshot.status !== "streaming") {
       const startedAt = Date.now();
@@ -4011,13 +4025,7 @@ export class AgentRuntime {
       patch = { ...patch, turnStartedAt: startedAt, turnCompletedAt: undefined };
     } else if (patch.status && patch.status !== "streaming" && entry.activeTurn) {
       const completedAt = Date.now();
-      const { startedAt, leafId } = entry.activeTurn;
-      const manager = entry.sessionManager;
-      const branch = manager?.getBranch() ?? [];
-      const start = leafId ? branch.findIndex(item => item.id === leafId) + 1 : 0;
-      const assistant = branch.slice(start).findLast(item => item.type === "message" &&
-        item.message.role === "assistant" && isVisibleTranscriptMessage(item.message as AgentMessage));
-      if (assistant) manager?.appendCustomEntry(turnTimingEntryType, { assistantEntryId: assistant.id, startedAt, completedAt, ...(entry.stopRequested ? { stopped: true } : {}) });
+      this.recordTurnTiming(entry, completedAt, Boolean(entry.stopRequested));
       entry.activeTurn = undefined;
       patch = { ...patch, turnCompletedAt: completedAt };
     }
