@@ -35,5 +35,5 @@
 
 ## 已知限制
 
-- 后台命令只活在应用进程内，应用重启后不会恢复；界面上没有后台命令列表，只能在 `bash_output` / `bash_kill` 的工具卡片里看到。
+- The **Background tasks** tab lists running and finished commands. Expand a row to preview its output, or select its info button to inspect the process and log. After a restart, saved outputs appear under **Finished** with the same preview and details controls. Clearing finished tasks removes them from this list, not from the conversation.
 - 命令用默认环境运行，不带前台 `bash` 注入的 `PI_*` 会话变量。

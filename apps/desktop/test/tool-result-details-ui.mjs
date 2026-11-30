@@ -35,6 +35,7 @@ const runs = [{ id: "run-1", taskId: "task-1", trigger: "scheduled", scheduledAt
 const longLogBody = '  indented header\n\n' + Array.from({ length: 160 }, (_, i) => `log line ${i + 1}`).join('\n');
 const longLog = ' \t\r\n' + longLogBody;
 const fixtures = {
+  'background-list': [],
   'plain-bash': [tool('bash', undefined, longLog, 'done', { command: 'pnpm test' })],
   'long-shell': [tool('bash_output', presentation('shell', { operation: 'read', shell, output: longLog }), longLog)],
   question: [tool("ask_user_question", undefined, "确认推送吗？\n· 确认推送\n· 稍后再说\n用户回答：确认推送")],
@@ -105,20 +106,28 @@ if (!process.versions.electron) {
         import { ToolList } from './apps/desktop/src/renderer/components/ToolCard';
         import { AppLocaleProvider, setActiveLocale } from './apps/desktop/src/renderer/locale';
         import { OpenBackgroundOutputContext } from './apps/desktop/src/renderer/components/background-output-context';
-        import { BackgroundOutputDetails, BackgroundTasksPanel } from './apps/desktop/src/renderer/components/BackgroundTasksPanel';
+        import { BackgroundTasksPanel } from './apps/desktop/src/renderer/components/BackgroundTasksPanel';
         import { createMessageStore, messageScope } from './apps/desktop/src/renderer/hooks/message-store';
         const fixtures = ${JSON.stringify(fixtures)};
         const store = createMessageStore();
         const second = fixtures['shell-output'][0];
         const another = { ...second, id: 'another-call', activity: { ...second.activity, presentation: { ...second.activity.presentation, shell: { id: 'another-shell', command: 'pnpm test' } } } };
-        store.publish(messageScope('history'), [{ tools: [another, { ...fixtures.shell[0], id: 'earlier-read' }, second] }]);
+        const duplicate = { ...second, id:'live-read', activity: { ...second.activity, body:'  exact response for live-shell  ', presentation: { ...second.activity.presentation, shell: {...second.activity.presentation.shell, id:'live-shell'} } } };
+        const history = [{ tools: [another, { ...fixtures.shell[0], id: 'earlier-read' }, second, duplicate] }];
+        for (const scope of ['history', 'background-list']) store.publish(messageScope(scope), history);
         store.flush();
+        window.publishRunningRead = () => {
+          const tool = { ...duplicate, id:'running-read', activity:{...duplicate.activity, body:'  running-shell read response  ', presentation:{...duplicate.activity.presentation, shell:{...duplicate.activity.presentation.shell, id:'running-shell', status:'running', exitCode:null, endedAt:null}}} };
+          store.publish(messageScope('background-list'), [...history, {tools:[tool]}]); store.flush();
+        };
         function ResultFixture({ name, display }) {
-          const [selected, select] = React.useState(undefined);
-          return <OpenBackgroundOutputContext.Provider value={select}>
+          const [selected, select] = React.useState(name === 'background-list' ? { view: 'list' } : undefined);
+          const finished = {...${JSON.stringify(shell)}, id:'live-shell', exitCode:0};
+          const [shells, setShells] = React.useState(() => name === 'background-list' ? [finished, {...finished, id:'running-shell', status:'running', endedAt:null, exitCode:null}] : [finished]);
+          if (name === 'background-list') window.vela.clearFinishedBackgroundShells = async () => setShells(current => current.filter(shell => shell.status === 'running'));
+          return <OpenBackgroundOutputContext.Provider value={tool => select({ view: 'record', lastRead: tool })}>
             <ToolList tools={fixtures[name]} display={display} fold="none" />
-            {selected ? <BackgroundOutputDetails key={selected.id} tool={selected} onBack={() => select(null)} /> :
-              selected === null ? <BackgroundTasksPanel conversationId="history" messageStore={store} shells={[{...${JSON.stringify(shell)}, id:'live-shell', exitCode:0}]} /> : null}
+            {selected && <BackgroundTasksPanel conversationId={name === 'background-list' ? name : 'history'} messageStore={store} shells={shells} selection={selected} onSelect={select} />}
           </OpenBackgroundOutputContext.Provider>;
         }
         const root = createRoot(document.getElementById('root'));
@@ -204,6 +213,10 @@ if (!process.versions.electron) {
       await until("!!document.querySelector('[data-fixture] .tool-collapse [inert]') === false && !!document.querySelector('[data-fixture] .tool-collapse-inner')", "tool expanded");
       await wait(320);
     };
+    const clickAtCenter = async selector => {
+      const point = await evaluate(`(() => { const element = document.querySelector(${JSON.stringify(selector)}); element.scrollIntoView({block:'center', behavior:'instant'}); const rect = element.getBoundingClientRect(); return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }; })()`);
+      for (const type of ['mousePressed', 'mouseReleased']) await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+    };
     const openBackgroundDetails = async () => {
       const inCorner = await evaluate("(() => { const button = document.querySelector('.tool-terminal-details'); const box = button?.closest('.tool-terminal')?.getBoundingClientRect(); const rect = button?.getBoundingClientRect(); return box && rect && Math.abs(box.right - rect.right) < 10 && Math.abs(box.bottom - rect.bottom) < 10 && !document.querySelector('.tool-card-top .tool-terminal-details'); })()");
       assert.ok(inCorner, 'Details is inside the expanded terminal at its bottom-right corner');
@@ -230,6 +243,55 @@ if (!process.versions.electron) {
       win.webContents.debugger.attach("1.3");
       await win.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
       assert.equal(await evaluate("[...document.styleSheets].some(sheet => sheet.href?.endsWith('/ui.css'))"), true, "Load the emitted component CSS, not only the base stylesheet");
+
+      await evaluate(`window.liveOutput = ${JSON.stringify(longLogBody)}; window.vela = { getBackgroundShellOutput: async (scope, id) => {
+        if (scope !== 'background-list') throw new Error('Unexpected conversation');
+        return { output: id === 'running-shell' ? window.liveOutput : 'finished log', truncated: id === 'running-shell' };
+      } }; window.renderCase('background-list', 'card', 'light', 360)`);
+      const runningRow = "document.querySelector('.bg-task[data-status=running]')";
+      const finishedRow = `document.querySelector('.bg-task:has(.bg-task-details[aria-label$="· live-shell"])')`;
+      assert.deepEqual(await evaluate("[...document.querySelectorAll('.bg-section-head')].map(el => el.textContent)"), ['运行中1', '已结束3'], 'combine live and saved tasks without duplicate shells');
+      const preview = `${runningRow}.querySelector('.thinking-scroll-viewport')`;
+      const edgeOpacity = (row, edge) => `Number(getComputedStyle(${row}.querySelector('.thinking-scroll-fade-${edge}')).opacity)`;
+      await until(`${edgeOpacity(runningRow, 'top')} === 1 && ${edgeOpacity(runningRow, 'bottom')} === 0`, 'expanded running preview follows the tail');
+      await evaluate(`${preview}.scrollTop = 0`);
+      await until(`${edgeOpacity(runningRow, 'top')} === 0 && ${edgeOpacity(runningRow, 'bottom')} === 1`, 'only bottom fades at preview start');
+      await evaluate(`${preview}.scrollTop = 120`);
+      await until(`${edgeOpacity(runningRow, 'top')} === 1 && ${edgeOpacity(runningRow, 'bottom')} === 1`, 'both preview edges fade mid-log');
+      await evaluate("window.liveOutput += '\\nappended preview line'");
+      await until(`${preview}.textContent.endsWith('appended preview line') && ${preview}.scrollTop === 120`, 'new output does not interrupt reading');
+      if (process.env.VELA_TOOL_RESULTS_CAPTURE) writeFileSync(join(process.env.VELA_TOOL_RESULTS_CAPTURE, 'background-preview.png'), (await win.webContents.capturePage()).toPNG());
+      await evaluate(`${runningRow}.querySelector('.bg-task-details').focus()`);
+      await keyboard('Enter');
+      const detailLog = "document.querySelector('.bg-tasks .tool-terminal-out')";
+      await until(`${detailLog}?.textContent.endsWith('appended preview line') && document.querySelector('.tool-result-fields').textContent.includes('running-shell')`);
+      await clickSummary('.bg-tasks .tool-result-call', 'running call info without a trace');
+      await clickSummary('.bg-tasks .tool-result-raw', 'missing original response');
+      assert.match(await evaluate("document.querySelector('.bg-tasks .tool-result-raw').innerText"), /未包含原始文本响应/);
+      assert.ok(!await evaluate("document.querySelector('.bg-tasks .tool-result-raw-text')"));
+      await evaluate('window.publishRunningRead()');
+      await until("document.querySelector('.bg-tasks .tool-result-raw-text')?.textContent === '  running-shell read response  '", 'record arrives while the process detail is open');
+      assert.match(await evaluate("document.querySelector('.bg-tasks .tool-result-call').textContent"), /bash_output/);
+      await evaluate("window.liveOutput += '\\nappended detail line'");
+      await until(`${detailLog}.textContent.endsWith('appended detail line')`, 'running detail continues polling');
+      assert.equal(await evaluate("document.querySelector('.bg-tasks .tool-result-raw-text').textContent"), '  running-shell read response  ', 'polling does not overwrite the recorded response');
+      await evaluate("document.querySelector('.bg-tasks-bar button').click()");
+      await until(`${finishedRow}?.querySelector('.bg-task-toggle').getAttribute('aria-expanded') === 'false'`);
+      await evaluate(`${finishedRow}.querySelector('.bg-task-toggle').click()`);
+      await until(`${finishedRow}.querySelector('pre')?.textContent.endsWith('finished log') && ${edgeOpacity(finishedRow, 'top')} === 0 && ${edgeOpacity(finishedRow, 'bottom')} === 0`, 'short expanded output stays clear');
+      await evaluate(`${finishedRow}.querySelector('.bg-task-toggle').click(); ${finishedRow}.querySelector('.bg-task-details').click()`);
+      await until(`${detailLog}?.textContent === 'finished log' && document.querySelector('.tool-result-fields').textContent.includes('live-shell')`, 'collapsed finished task opens its own detail');
+      await clickSummary('.bg-tasks .tool-result-raw', 'finished task retains recorded response');
+      await clickAtCenter('.bg-tasks .tool-result-raw .tool-result-more');
+      await until("window.copiedText === '  exact response for live-shell  '", 'copy uses exact call response, not process output');
+      await evaluate("document.querySelector('.bg-tasks-bar button').click()");
+      await until("document.querySelectorAll('.bg-task-details').length === 4");
+      await clickAtCenter('.bg-tasks-clear');
+      await until("document.querySelectorAll('.bg-task').length === 1 && document.querySelector('.bg-task-stop') && document.querySelector('.bg-tasks-clear').disabled", 'clear removes finished tasks of both origins but leaves running tasks alone');
+      await evaluate("window.renderCase('background-list')");
+      await until("document.querySelectorAll('.bg-task').length === 1 && document.querySelector('.bg-task-stop')", 'cleared snapshots stay hidden on reopening');
+      await evaluate('delete window.vela');
+      console.log('PASS background previews fade by scroll position; running and finished details open and return');
 
       for (const display of ["card", "compact"]) {
         await evaluate(`window.renderCase('question', ${JSON.stringify(display)})`);
@@ -330,13 +392,27 @@ if (!process.versions.electron) {
         assert.match(await visibleText(), /部分内容已省略/);
         assert.ok(await evaluate(`${fadeOpacity('top')} === 0 && ${fadeOpacity('bottom')} === 0`), 'short output has no fades');
         await evaluate("document.querySelector('.bg-tasks-bar button').click()");
-        await until("document.querySelectorAll('.bg-task-record').length === 2 && !document.querySelector('.tool-result-details')");
-        assert.equal(await evaluate("document.querySelector('.bg-task-record').title"), shell.command);
+        await until("document.querySelectorAll('.bg-task[data-status=finished]').length === 3 && !document.querySelector('.tool-result-details')");
+        assert.deepEqual(await evaluate("[...document.querySelectorAll('.bg-section-head')].map(el => el.textContent)"), ['已结束3']);
+        const savedRow = '.bg-task:has(.bg-task-details[aria-label$="· bg-ui-1"])';
+        const saved = `document.querySelector('${savedRow}')`;
+        assert.equal(await evaluate(`${saved}.querySelector('.bg-task-toggle').title`), shell.command);
+        assert.ok(await evaluate(`${saved}.querySelector('.bg-task-status.is-failed') && ${saved}.querySelector('.bg-task-time').textContent === '1s'`));
         for (const label of ['bg-ui-1退出码 1', 'another-shell退出码 —', 'live-shell退出码 0']) {
           assert.ok(await evaluate(`Array.from(document.querySelectorAll('.bg-task-meta')).some(el => el.textContent === ${JSON.stringify(label)})`), label);
         }
-        await evaluate("document.querySelector('.bg-task-record').click()");
-        await until("document.querySelector('.bg-tasks .tool-terminal-out')?.textContent.includes('second log line')");
+        await clickAtCenter(`${savedRow} .bg-task-chevron`);
+        await until(`${saved}.querySelector('.bg-task-output')?.textContent.includes('second log line') && !document.querySelector('.bg-tasks .tool-result-details')`, 'arrow opens saved output without navigating');
+        await clickAtCenter(`${savedRow} .bg-task-output`);
+        await until(`${saved}.querySelector('.bg-task-toggle').getAttribute('aria-expanded') === 'true'`, 'clicking output stays in preview');
+        await clickAtCenter(`${savedRow} .bg-task-command`);
+        await until(`${saved}.querySelector('.bg-task-toggle').getAttribute('aria-expanded') === 'false' && !${saved}.querySelector('.bg-task-output')`, 'command collapses preview');
+        await clickAtCenter(`${savedRow} .bg-task-details`);
+        await until("document.querySelector('.bg-tasks .tool-terminal-out')?.textContent.includes('second log line')", 'info button opens recorded details');
+        await clickSummary('.bg-tasks .tool-result-call', 'saved task call info');
+        await clickSummary('.bg-tasks .tool-result-raw', 'saved task raw response');
+        assert.match(await evaluate("document.querySelector('.bg-tasks .tool-result-call').textContent"), /bash_output/);
+        assert.equal(await evaluate("document.querySelector('.bg-tasks .tool-result-raw-text').textContent"), fixtures['shell-output'][0].activity.body);
         await openCase("shell-kill", display);
         assert.match(await visibleText(), /已停止后台命令/);
         await openCase("shell-error", display);

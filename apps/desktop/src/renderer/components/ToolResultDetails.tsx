@@ -25,7 +25,7 @@ function PagedList<T>({ items, render, empty }: { items: readonly T[]; render: (
     </button> : null}</>;
 }
 
-function RawResponse({ body, fallback }: { body?: string; fallback: ToolPresentation }) {
+function RawResponse({ body, fallback }: { body?: string; fallback?: ToolPresentation }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const text = body ?? JSON.stringify(fallback, null, 2);
   useEffect(() => { setCopyState("idle"); }, [text]);
@@ -34,6 +34,9 @@ function RawResponse({ body, fallback }: { body?: string; fallback: ToolPresenta
     const timeout = window.setTimeout(() => setCopyState("idle"), 1800);
     return () => window.clearTimeout(timeout);
   }, [copyState]);
+  if (body === undefined && !fallback) return <details className="tool-result-aux tool-result-raw"><summary>{tr("原始响应", "Raw response")}</summary>
+    <p className="tool-result-muted">{tr("此记录未包含原始文本响应。", "This record does not include the original text response.")}</p>
+  </details>;
   async function copy() {
     try { await navigator.clipboard.writeText(text); setCopyState("copied"); }
     catch { setCopyState("failed"); }
@@ -58,25 +61,32 @@ function Status({ value }: { value: string | undefined }) {
 }
 
 function ShellResult({ value, status }: { value: Presentation<"shell">; status: ToolTrace["status"] }) {
-  const { shell } = value;
-  const failed = processFailed(shell.status, shell.exitCode);
   const requested = value.source === "request";
+  return <ShellProcessDetails shell={value.shell} output={value.output} requested={requested}
+    heading={status === "running" ? tr("正在执行", "Running…") : status === "error" ? tr("调用失败", "Call failed") : value.operation === "read" ? tr("读取完成", "Read completed") : tr("工具调用完成", "Tool call completed")}
+    notice={value.operation === "kill" && value.killed !== undefined ? (value.killed ? tr("已停止后台命令", "Background command stopped") : tr("后台命令此前已退出", "The background command had already exited")) : undefined}
+    emptyOutput={value.operation === "read" && !requested && status === "done" ? tr("暂无新增输出", "No new output") : undefined} />;
+}
+
+export function ShellProcessDetails({ shell, output, requested, heading, notice, emptyOutput, followEnd }: {
+  shell: Presentation<"shell">["shell"]; output?: string; requested?: boolean; heading?: string; notice?: string; emptyOutput?: string; followEnd?: boolean;
+}) {
+  const failed = processFailed(shell.status, shell.exitCode);
   return <div className={`tool-shell-result${failed ? " is-process-failed" : ""}`}>
-    <div className="tool-result-heading">{status === "running" ? tr("正在执行", "Running…") : status === "error" ? tr("调用失败", "Call failed") : value.operation === "read" ? tr("读取完成", "Read completed") : tr("工具调用完成", "Tool call completed")}</div>
+    {heading && <div className="tool-result-heading">{heading}</div>}
     <Fields fields={[
       [tr("后台命令", "Background command"), shell.command ? <code>{shell.command}</code> : undefined],
       [tr("Shell 标识", "Shell ID"), shell.id],
       [tr("进程状态", "Process status"), requested ? tr("等待执行结果", "Waiting for execution result") : <span className={failed ? "tool-result-error" : undefined}><Status value={shell.status} /></span>],
       [tr("退出码", "Exit code"), shell.exitCode === null || shell.exitCode === undefined ? undefined : <span className={failed ? "tool-result-error" : undefined}>{shell.exitCode}</span>],
     ]} />
-    {value.operation === "kill" && value.killed !== undefined ? <p>{value.killed ? tr("已停止后台命令", "Background command stopped") : tr("后台命令此前已退出", "The background command had already exited")}</p> : null}
-    {value.output ? <div className={`tool-terminal tool-terminal-output${failed ? " failed" : ""}`}>
-      <ScrollFade className="tool-result-log" ariaLabel={tr("命令输出，可在区域内滚动", "Command output, scrollable")}>
-        <pre className="tool-terminal-out">{displayTerminalOutput(value.output)}</pre>
+    {notice && <p>{notice}</p>}
+    {output ? <div className={`tool-terminal tool-terminal-output${failed ? " failed" : ""}`}>
+      <ScrollFade className="tool-result-log" followEnd={followEnd} ariaLabel={tr("命令输出，可在区域内滚动", "Command output, scrollable")}>
+        <pre className="tool-terminal-out">{displayTerminalOutput(output)}</pre>
       </ScrollFade>
-      <TerminalCopyButton text={value.output} label={tr("复制输出", "Copy output")} doneLabel={tr("已复制输出", "Output copied")} />
-    </div>
-      : value.operation === "read" && !requested && status !== "running" && status !== "error" ? <p className="tool-result-muted">{tr("暂无新增输出", "No new output")}</p> : null}
+      <TerminalCopyButton text={output} label={tr("复制输出", "Copy output")} doneLabel={tr("已复制输出", "Output copied")} />
+    </div> : emptyOutput && <p className="tool-result-muted">{emptyOutput}</p>}
     <details className="tool-result-aux"><summary>{tr("进程信息", "Process details")}</summary><Fields fields={[
       [tr("工作目录", "Working directory"), shell.cwd],
       [tr("开始时间", "Started"), shell.startedAt === undefined ? undefined : resultTimestamp(shell.startedAt, activeIntlLocale())],
@@ -244,10 +254,16 @@ export function ToolResultDetails({ activity, status, toolName }: { activity: To
     {value.source === "legacy" ? <p className="tool-result-muted">{tr("根据旧格式记录整理", "Formatted from a legacy record")}</p> : null}
     {content}
     {value.truncated ? <p className="tool-result-muted" role="status">{tr("结果过长，部分内容已省略。", "The result is too large; some content was omitted.")}</p> : null}
+    <ToolCallDetails activity={activity} status={status} toolName={toolName} />
+  </section>;
+}
+
+export function ToolCallDetails({ activity, status, toolName }: { activity: ToolActivity; status?: ToolTrace["status"]; toolName?: string }) {
+  return <>
     <details className="tool-result-aux tool-result-call"><summary>{tr("调用信息", "Call info")}</summary><Fields fields={[
-      [tr("工具", "Tool"), toolName], [tr("状态", "Status"), status === "running" ? tr("正在执行", "Running…") : status === "error" ? tr("调用失败", "Call failed") : tr("工具调用完成", "Tool call completed")],
+      [tr("工具", "Tool"), toolName], [tr("状态", "Status"), !status ? tr("未记录", "Not recorded") : status === "running" ? tr("正在执行", "Running…") : status === "error" ? tr("调用失败", "Call failed") : tr("工具调用完成", "Tool call completed")],
       [tr("命令", "Command"), activity.command], [tr("路径", "Path"), activity.path],
     ]} /></details>
-    <RawResponse body={activity.body} fallback={value} />
-  </section>;
+    <RawResponse body={activity.body} fallback={activity.presentation} />
+  </>;
 }

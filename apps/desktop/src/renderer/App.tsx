@@ -1,5 +1,6 @@
 import { PLACEHOLDER_CONVERSATION_TITLE, displayConversationTitle } from "./components/conversation-title";
 import { PrInboxPage } from "./components/PrInboxPage";
+import type { BackgroundTaskSelection } from "./components/BackgroundTasksPanel";
 import { OpenBackgroundOutputContext } from "./components/background-output-context";
 import { WorkspaceOverviewPage } from "./components/WorkspaceOverviewPage";
 import { AgentInboxPage } from "./components/AgentInboxPage";
@@ -545,19 +546,22 @@ export function App() {
       setComposerSeed({ id: crypto.randomUUID(), conversationId: moved.conversationId, text: moved.seed });
     },
   }), [conflicts.state, dismissedConflictTurns, session.switchTo, openMainConversation]);
-  const [backgroundRead, setBackgroundRead] = useState<{ scope: string; tool: ToolTrace; detailOpen: boolean } | null>(null);
+  const [backgroundPage, setBackgroundPage] = useState<{ scope: string; selection: BackgroundTaskSelection } | null>(null);
+  const selectBackgroundTask = useCallback((selection: BackgroundTaskSelection) => {
+    setBackgroundPage({ scope: workbenchScope, selection });
+  }, [workbenchScope]);
   const showBackgroundTab = useCallback(() => {
     setBackgroundTabOpen(true);
     focusWorkbenchTab(backgroundTabId);
   }, [setBackgroundTabOpen, focusWorkbenchTab]);
   const openBackgroundTab = useCallback(() => {
-    setBackgroundRead(current => current?.detailOpen ? { ...current, detailOpen: false } : current);
+    setBackgroundPage(current => current && current.selection.view !== "list" ? { ...current, selection: { view: "list", lastRead: current.selection.lastRead } } : current);
     showBackgroundTab();
   }, [showBackgroundTab]);
   const openBackgroundOutput = useCallback((tool: ToolTrace) => {
-    setBackgroundRead({ scope: workbenchScope, tool, detailOpen: true });
+    selectBackgroundTask({ view: "record", lastRead: tool });
     showBackgroundTab();
-  }, [workbenchScope, showBackgroundTab]);
+  }, [selectBackgroundTask, showBackgroundTab]);
   const raceActions = useMemo(() => raceEnabled ? { started: openRaceTab, open: openRaceTab, count: workspaceRaces.length } : null,
     [raceEnabled, openRaceTab, workspaceRaces.length]);
   const composerSeedContext = useMemo(() => ({ seed: composerSeed, consume: consumeComposerSeed, offer: offerComposerSeed }),
@@ -664,8 +668,8 @@ export function App() {
     ? { id: filesTabId, kind: "files", label: tr("文件", "Files") }
     : null, [filesTabOpen]);
   const backgroundTab = useMemo<WorkbenchTab | null>(() => backgroundTabOpen
-    ? { id: backgroundTabId, kind: "background", label: tr("后台任务", "Background tasks"), selection: backgroundRead?.scope === workbenchScope ? backgroundRead : undefined }
-    : null, [backgroundTabOpen, backgroundRead, workbenchScope, preferences.locale]);
+    ? { id: backgroundTabId, kind: "background", label: tr("后台任务", "Background tasks"), selection: backgroundPage?.scope === workbenchScope ? backgroundPage.selection : undefined }
+    : null, [backgroundTabOpen, backgroundPage, workbenchScope, preferences.locale]);
   const raceTab = useMemo<WorkbenchTab | null>(() => raceEnabled && raceTabOpen
     ? { id: raceTabId, kind: "race", label: tr("赛马", "Race") }
     : null, [raceEnabled, raceTabOpen, preferences.locale]);
@@ -799,7 +803,7 @@ export function App() {
     } else if (tab.kind === "race") {
       setRaceTabOpen(false);
     } else if (tab.kind === "background") {
-      setBackgroundRead(null);
+      setBackgroundPage(null);
       setBackgroundTabOpen(false);
     } else if (tab.kind === "turn-review") {
       dismissTurnReview();
@@ -1321,7 +1325,7 @@ export function App() {
                         onAcceptanceDiff={onAcceptanceDiff}
                         races={workspaceRaces}
                         backgroundShells={session.backgroundShells}
-                        onBackgroundList={openBackgroundTab}
+                        onBackgroundSelect={selectBackgroundTask}
                         onOpenConversation={openMainConversation}
                         onOpenAcceptance={onOpenAcceptance}
                         agents={allAgents}

@@ -73,7 +73,7 @@ function Fixture() {
   fixture.reset = (kind = "chat", borderless = false) => flushSync(() => {
     setScope(n => n + 1); setCollapsed(false); setBorderless(borderless);
     if (kind === "background") setShells(Array.from({ length: 36 }, (_, i) => ({
-      id: `task-${i}`, command: `task ${i}`, status: "exited", exitCode: 0, startedAt: i, endedAt: i + 1,
+      id: `task-${i}`, command: `task ${i}`, status: "exited", exitCode: 0, startedAt: scope * 100 + i, endedAt: scope * 100 + i + 1,
     })));
     const next: WorkbenchTab[] = kind === "browser" ? [...browserTabs.map(tab => ({ ...tab, kind: "browser" as const, label: tab.id })), { id: "A", kind: "chat", label: "A", conversationId: "A" }]
       : kind === "background" ? [{ id: "background", kind: "background", label: "后台任务" }]

@@ -23,12 +23,11 @@
 .bg-task-chevron { display: grid; place-items: center; width: 14px; flex: none; transition: transform 160ms ease; transform: rotate(-90deg); }
 .bg-task-chevron[data-open] { transform: none; }
 
-.bg-task { border-radius: var(--radius-md, 10px); background: var(--bg-hover); overflow: hidden; }
+.bg-task { --task-surface: var(--bg-hover); border-radius: var(--radius-md, 10px); background: var(--task-surface); overflow: hidden; }
+:root[data-scheme="dark"] .bg-task { --task-surface: var(--bg-surface-subtle); }
 .bg-task-head { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 10px 0 6px; }
 .bg-task-toggle { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; min-height: 34px; text-align: left; color: var(--text-primary); }
-.bg-task-record { width: 100%; padding-inline: 10px; }
-.bg-task-record:hover { background: var(--bg-hover); }
-.bg-task-record > svg { flex: none; color: var(--text-muted); }
+.bg-task-toggle:hover .bg-task-command { text-decoration: underline; }
 .bg-task-label { display: grid; gap: 2px; flex: 1; min-width: 0; padding-block: 5px; }
 .bg-task-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: calc(12px * var(--ui-scale)); color: var(--text-muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .bg-task-meta .is-failed { color: var(--danger); }
@@ -36,12 +35,18 @@
 .bg-task-time { flex: none; font-size: calc(12px * var(--ui-scale)); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .bg-task-status { flex: none; font-size: calc(12px * var(--ui-scale)); color: var(--text-muted); }
 .bg-task-status.is-failed { color: var(--danger); }
-.bg-task-stop { display: grid; place-items: center; width: 22px; height: 22px; border-radius: var(--radius-sm); color: var(--text-primary); }
+.bg-task-details, .bg-task-stop { display: grid; flex: none; place-items: center; width: 24px; height: 24px; border-radius: var(--radius-sm); }
+.bg-task-details { color: var(--text-muted); }
+.bg-task-details:hover { background: var(--bg-hover); color: var(--text-primary); }
+.bg-task-stop { color: var(--text-primary); }
 .bg-task-stop:hover:not(:disabled) { background: var(--bg-active, var(--bg-hover)); color: var(--danger); }
 .bg-task-stop:disabled { opacity: 0.5; cursor: default; }
 
+.bg-task .bg-task-preview { --scroll-fade-background: var(--task-surface); }
+.bg-task-preview > .thinking-scroll-viewport { max-height: 320px; }
+.bg-task-preview .thinking-scroll-viewport .thinking-text { padding: 0; }
 .bg-task-output {
-  max-height: 320px; margin: 0; padding: 4px 14px 12px; overflow: auto; background: transparent; color: var(--text-secondary);
+  margin: 0; padding: 4px 14px 12px; color: var(--text-secondary);
   font-family: var(--font-mono); font-size: calc(12px * var(--code-scale)); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .bg-task-prompt { color: var(--text-primary); }
