@@ -136,7 +136,6 @@ These are not built on `.modal` because they follow a different pattern:
 
 | Component | Why |
 | --- | --- |
-| `TerminalCloseDialog` (`.terminal-close-dialog`) | A compact confirmation styled like a message-preview card, with its own tested geometry in `workbench-split-ui`. |
 | `ConversationSearchDialog` (`.conversation-search-dialog`) | A command-palette style search overlay, not a titled dialog. |
 | `VisualToolCard` (`.visual-modal-dialog`) | A full-size viewer for tool output. |
 | `ImageViewer` | A lightbox. |
@@ -151,6 +150,7 @@ These are not built on `.modal` because they follow a different pattern:
 | OpenAI login choice | `ProviderLoginButton` | default |
 | Rename chat | `RenameConversationDialog` | `modal-sm` |
 | Recipe delete and unsaved-changes | `TaskRecipesPage` (`RecipeDialog`) | `modal-sm` |
+| Close a terminal with a running command | `TerminalCloseDialog` | `modal-sm` |
 | Scheduled task editor | `ScheduledTasksPage` | 680px |
 | Race setup | `RaceSetupDialog` | `modal-xl` |
 | Handoff pack | `HandoffPackDialog` | `modal-xl` |

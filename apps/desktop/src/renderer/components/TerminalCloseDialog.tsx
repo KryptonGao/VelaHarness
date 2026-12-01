@@ -18,17 +18,21 @@ export function TerminalCloseDialog({ onCancel, onConfirm }: { onCancel: () => v
     };
   }, []);
 
-  return <dialog ref={dialogRef} className="terminal-close-dialog" role="alertdialog" aria-labelledby={titleId} aria-describedby={detailId}
+  return <dialog ref={dialogRef} className="modal modal-sm terminal-close-dialog" role="alertdialog" aria-labelledby={titleId} aria-describedby={detailId}
     onCancel={event => { event.preventDefault(); onCancel(); }}
     onKeyDown={event => {
       event.stopPropagation();
       if ((event.key === "Enter" || event.key === "Escape") && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault();
     }}>
-    <h2 id={titleId}>{tr("关闭正在运行命令的终端？", "Close the terminal with a running command?")}</h2>
-    <p id={detailId}>{tr("此终端可能仍有命令在运行。关闭标签页将终止正在运行的命令。", "This terminal may still have running commands. Closing the tab will terminate them.")}</p>
-    <div className="terminal-close-actions">
-      <button ref={cancelRef} type="button" className="terminal-close-cancel" onClick={onCancel}>{tr("取消", "Cancel")}</button>
-      <button type="button" onClick={onConfirm}>{tr("终止命令并关闭", "Terminate and close")}</button>
+    <div className="modal-head">
+      <h2 id={titleId}>{tr("关闭正在运行命令的终端？", "Close the terminal with a running command?")}</h2>
+    </div>
+    <div className="modal-body">
+      <p id={detailId}>{tr("此终端可能仍有命令在运行。关闭标签页将终止正在运行的命令。", "This terminal may still have running commands. Closing the tab will terminate them.")}</p>
+    </div>
+    <div className="modal-foot">
+      <button ref={cancelRef} type="button" className="modal-btn" onClick={onCancel}>{tr("取消", "Cancel")}</button>
+      <button type="button" className="modal-btn modal-btn-danger" onClick={onConfirm}>{tr("终止命令并关闭", "Terminate and close")}</button>
     </div>
   </dialog>;
 }

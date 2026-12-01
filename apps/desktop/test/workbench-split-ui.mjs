@@ -478,7 +478,6 @@ if (!process.versions.electron) {
         if (process.env.VELA_WORKBENCH_SPLIT_CAPTURE) { await pause(); writeFileSync(`${process.env.VELA_WORKBENCH_SPLIT_CAPTURE}-${scheme}.png`, (await win.webContents.capturePage()).toPNG()); }
       }
       console.log("PASS Collapse slide-out animation, rapid re-expansion, reduced motion, preserved layout and drafts, and light/dark themes");
-      // Terminal close uses the real compact in-app dialog, not a native OS alert.
       await reset("terminal"); await drop("Terminal", "A", "right");
       const closeTerminal = () => js(`(()=>{const b=document.querySelector('.workbench-tab-close[aria-label="关闭 Terminal"]');b.focus();b.click()})()`);
       const prompt = async () => { await closeTerminal(); await js("splitFixture.resolveTerminalClose('busy')"); await until("document.querySelector('.terminal-close-dialog[open]')"); };
@@ -497,30 +496,53 @@ if (!process.versions.electron) {
       await js("splitFixture.resolveTerminalClose('busy')"); await until("document.querySelector('.terminal-close-dialog[open]')");
       await closeTerminal();
       assert.equal(await js("document.querySelectorAll('.terminal-close-dialog').length"), 1);
-      assert.equal(await js("document.activeElement.className"), "terminal-close-cancel");
+      const cancelSelector = ".terminal-close-dialog .modal-foot > .modal-btn:not(.modal-btn-danger)";
+      const confirmSelector = ".terminal-close-dialog .modal-foot > .modal-btn-danger";
+      const cancelFocused = () => js(`document.activeElement.matches(${JSON.stringify(cancelSelector)})`);
+      assert.equal(await cancelFocused(), true);
       assert.equal(await js("document.querySelector('.terminal-close-dialog').getAttribute('role')"), "alertdialog");
       assert.equal(await js("document.querySelector('.terminal-close-dialog').querySelectorAll('button').length"), 2);
-      // Theme tokens, original compact spacing and left-aligned buttons match the supplied card.
+      win.webContents.sendInputEvent({ type: "mouseMove", x: 10, y: 100 });
       const dialogBackgrounds = [];
       for (const scheme of ["light", "dark"]) {
         await js(`document.documentElement.dataset.scheme=${JSON.stringify(scheme)}`);
-        const style = await js("(()=>{const d=document.querySelector('.terminal-close-dialog'),s=getComputedStyle(d),b=d.querySelector('button'),r=d.getBoundingClientRect();return {width:r.width,height:r.height,padding:s.padding,border:s.borderRadius,background:s.backgroundColor,cancel:getComputedStyle(b).backgroundColor,buttonHeight:b.getBoundingClientRect().height,left:b.getBoundingClientRect().left-r.left}})()");
-        assert.equal(style.width, 552); assert.ok(style.height < 140); assert.equal(style.padding, "12px 14px");
-        assert.equal(style.border, "8px"); assert.equal(style.buttonHeight, 32); assert.equal(style.left, 15);
-        assert.notEqual(style.cancel, style.background); dialogBackgrounds.push(style.background);
+        const style = await js(`(() => {
+          const dialog = document.querySelector('.terminal-close-dialog.modal.modal-sm[open]');
+          const style = getComputedStyle(dialog);
+          return {
+            width: dialog.getBoundingClientRect().width,
+            radius: style.borderRadius, modalRadius: style.getPropertyValue('--modal-radius').trim(),
+            shadow: style.boxShadow, scrim: getComputedStyle(dialog, '::backdrop').backgroundColor,
+            background: style.backgroundColor,
+            footerAlignment: getComputedStyle(dialog.querySelector('.modal-foot')).justifyContent,
+            cancel: getComputedStyle(document.querySelector(${JSON.stringify(cancelSelector)})).backgroundColor,
+            confirm: getComputedStyle(document.querySelector(${JSON.stringify(confirmSelector)})).backgroundColor
+          };
+        })()`);
+        assert.equal(style.width, 420);
+        assert.equal(style.radius, style.modalRadius);
+        assert.notEqual(style.shadow, "none");
+        assert.equal(style.scrim, "rgba(0, 0, 0, 0.35)");
+        assert.equal(style.footerAlignment, "flex-end");
+        assert.equal(style.cancel, "rgba(0, 0, 0, 0)");
+        assert.notEqual(style.confirm, style.cancel);
+        dialogBackgrounds.push(style.background);
       }
-      assert.notEqual(dialogBackgrounds[0], dialogBackgrounds[1], "卡片随深浅主题切换");
+      assert.notEqual(dialogBackgrounds[0], dialogBackgrounds[1], "弹窗随深浅主题切换");
       if (process.env.VELA_TERMINAL_CLOSE_CAPTURE) {
         await js("splitFixture.setLocale('zh-TW');document.documentElement.dataset.replyFontCjk='serif'"); await pause();
         const rect = await js("(()=>{const r=document.querySelector('.terminal-close-dialog').getBoundingClientRect();return {x:Math.floor(r.x),y:Math.floor(r.y),width:Math.ceil(r.width),height:Math.ceil(r.height)}})()");
         writeFileSync(process.env.VELA_TERMINAL_CLOSE_CAPTURE, (await win.webContents.capturePage(rect)).toPNG());
         await js("splitFixture.setLocale('zh-CN');delete document.documentElement.dataset.replyFontCjk");
       }
-      win.setSize(480, 700); await pause();
-      assert.equal(await js("(()=>{const d=document.querySelector('.terminal-close-dialog').getBoundingClientRect();return d.left>=14&&d.right<=innerWidth-14&&d.width===innerWidth-28})()"), true, "窄窗口仍完整显示卡片");
+      win.setSize(420, 700); await pause();
+      assert.equal(await js(`(() => {
+        const rect = document.querySelector('.terminal-close-dialog').getBoundingClientRect();
+        return rect.left >= 20 && rect.right <= innerWidth - 20 && rect.width === innerWidth - 40;
+      })()`), true, "窄窗口仍完整显示弹窗");
       win.setSize(1600, 1000); await pause();
       await press("Tab"); assert.equal(await js("document.activeElement.textContent"), "终止命令并关闭");
-      await press("Tab"); assert.equal(await js("document.activeElement.className"), "terminal-close-cancel", "焦点不能离开弹窗");
+      await press("Tab"); assert.equal(await cancelFocused(), true, "焦点不能离开弹窗");
       await press("Enter"); await until("!document.querySelector('.terminal-close-dialog')");
       assert.equal(await js("document.activeElement.getAttribute('aria-label')"), "关闭 Terminal", "取消后恢复焦点");
       assert.equal(await js("window.savedTerminal.isConnected && document.querySelector('.terminal-xterm')===window.savedTerminal"), true);
@@ -533,7 +555,7 @@ if (!process.versions.electron) {
       assert.equal(await js("Boolean(document.querySelector('.terminal-close-dialog'))"), false);
       await closeTerminal(); await js("splitFixture.resolveTerminalClose('unavailable')"); await pause();
       assert.deepEqual(await names(), ["A", "Terminal"]);
-      await prompt(); await click(".terminal-close-actions button:last-child");
+      await prompt(); await click(confirmSelector);
       await until("splitFixture.terminalCloses.length===1");
       assert.deepEqual(await names(), ["A"]); assert.equal(await count(), 1);
       assert.deepEqual(await js("splitFixture.closeRequests"), ["terminal-1"]);
@@ -542,9 +564,9 @@ if (!process.versions.electron) {
       await reset("terminal-only"); await js("splitFixture.terminalCloses=[];splitFixture.closeRequests=[]");
       await prompt(); await pause();
       assert.equal(await js("document.querySelector('.workbench-panel').classList.contains('is-closing')"), false);
-      await click(".terminal-close-cancel"); await pause();
+      await click(cancelSelector); await pause();
       assert.deepEqual(await js("splitFixture.terminalCloses"), []);
-      await prompt(); await click(".terminal-close-actions button:last-child");
+      await prompt(); await click(confirmSelector);
       await until("!document.querySelector('.workbench-panel')");
       assert.deepEqual(await js("splitFixture.terminalCloses"), ["session-1"]);
       // Idle/exited terminals close without a prompt.
@@ -565,7 +587,7 @@ if (!process.versions.electron) {
       assert.equal(await js("Boolean(document.querySelector('.terminal-close-dialog'))"), false);
       await prompt(); await reset("terminal-only"); await pause();
       assert.equal(await js("Boolean(document.querySelector('.terminal-close-dialog'))"), false);
-      console.log("PASS In-app terminal close card: light/dark themes, compact layout, cancel by default, Enter/Escape, focus cycling/restoration, cancellation preserving process and DOM, confirmed close, direct idle close, and stale-request isolation");
+      console.log("PASS In-app terminal close dialog: shared modal styling in both themes, narrow layout, cancel by default, Enter/Escape, focus cycling/restoration, cancellation preserving process and DOM, confirmed close, direct idle close, and stale-request isolation");
       await reset();
       await js("document.documentElement.style.setProperty('--sidebar-right-width','340px'); splitFixture.setContext(true)");
       await new Promise(done => setTimeout(done, 350));
