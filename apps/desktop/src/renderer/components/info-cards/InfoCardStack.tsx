@@ -53,9 +53,9 @@ export function InfoCardStack(props: InfoCardStackProps) {
   const ctx = useMemo<InfoCardContext>(() => ({
     state: props.state, project: props.project, messageStore: props.messageStore, planDraft: props.planDraft,
     agents: roster, backgroundShells: props.backgroundShells, onOpenBackgroundTasks: props.onOpenBackgroundTasks, changesActive: props.changesActive, onOpenChanges: props.onOpenChanges,
-    onOpenPlan: props.onOpenPlan, onResumeGoal: props.onResumeGoal, onOpenAgent: openAgent,
+    onOpenPlan: props.onOpenPlan, onResumeGoal: props.onResumeGoal, onOpenAgent: openAgent, onOpenAgentDirectory: props.onOpenAgentDirectory,
   }), [props.state, props.project, props.messageStore, props.planDraft, roster, props.backgroundShells, props.onOpenBackgroundTasks, props.changesActive,
-    props.onOpenChanges, props.onOpenPlan, props.onResumeGoal, openAgent]);
+    props.onOpenChanges, props.onOpenPlan, props.onResumeGoal, openAgent, props.onOpenAgentDirectory]);
 
   const available = useMemo(
     () => new Set((Object.keys(infoCardDefinitions) as InfoCardId[]).filter((id) => infoCardDefinitions[id].available(ctx))),

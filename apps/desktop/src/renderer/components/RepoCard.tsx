@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import type { ProjectApi } from "../hooks/useProject";
 import { useDismissable } from "../hooks/useDismissable";
 import { fileManagerName } from "../platform";
@@ -30,6 +30,7 @@ export function RepoCard({
   activeChanges,
   plan = null,
   onOpenPlan,
+  subagentRows,
   collapsed = false,
   onToggle,
 }: {
@@ -38,6 +39,7 @@ export function RepoCard({
   activeChanges: boolean;
   plan?: PlanReferenceModel | null;
   onOpenPlan?: (planId: string) => void;
+  subagentRows?: ReactNode;
   collapsed?: boolean;
   onToggle?: () => void;
 }) {
@@ -208,7 +210,7 @@ export function RepoCard({
 
       {plan && onOpenPlan ? (
         <section className="repo-plan">
-          <div className="repo-plan-heading">{tr("计划", "Plan")}</div>
+          <div className="repo-section-heading">{tr("计划", "Plan")}</div>
           <button
             type="button"
             className="repo-plan-entry"
@@ -222,6 +224,13 @@ export function RepoCard({
           </button>
         </section>
       ) : null}
+
+      {subagentRows && (
+        <section className="repo-subagents" aria-labelledby={`${contentId}-agents`}>
+          <h3 id={`${contentId}-agents`} className="repo-section-heading">{tr("子代理", "Subagents")}</h3>
+          {subagentRows}
+        </section>
+      )}
 
       <div className="repo-sources">
         <div className="repo-sources-header">

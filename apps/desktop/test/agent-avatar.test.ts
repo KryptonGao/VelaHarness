@@ -76,8 +76,7 @@ function paneHtml(agent = first, agents = roster): string {
 }
 
 function infoHtml(agents = roster): string {
-  // AgentsBody 只读取 agents 与 onOpenAgent；避免给不相关的项目 API 制造假实现。
-  const ctx = { agents, onOpenAgent: noop } as unknown as import("../src/renderer/components/info-cards/InfoCardContents.tsx").InfoCardContext;
+  const ctx = { agents, onOpenAgent: noop, onOpenAgentDirectory: noop } as unknown as import("../src/renderer/components/info-cards/InfoCardContents.tsx").InfoCardContext;
   return renderToStaticMarkup(createElement(info.infoCardDefinitions.agents.Body, { ctx }));
 }
 
@@ -148,7 +147,7 @@ describe("子代理头像跨界面一致性", () => {
       assert.match(html, /agent-status-dot is-completed/);
     }
     assert.deepEqual(imageSources(paneHtml()), [agentAvatarDataUri(first.id)]);
-    assert.deepEqual(imageSources(infoHtml()), roster.map((agent) => agentAvatarDataUri(agent.id)));
+    assert.deepEqual(imageSources(infoHtml([{ ...first, status: "running" }, second])), roster.map((agent) => agentAvatarDataUri(agent.id)));
   });
 
   it("uses the saved custom name and avatar for live agents and restored tool cards", () => {
@@ -180,7 +179,7 @@ describe("子代理头像跨界面一致性", () => {
       assert.deepEqual(imageSources(paneHtml(updated, agents)), [agentAvatarDataUri(first.id)]);
       const infoCard = infoHtml(agents);
       assert.equal(imageSources(infoCard)[0], agentAvatarDataUri(first.id));
-      assert.match(infoCard, new RegExp(`info-card-chip is-${status}`));
+      assert.match(infoCard, /info-card-agent-directory/);
     }
   });
 

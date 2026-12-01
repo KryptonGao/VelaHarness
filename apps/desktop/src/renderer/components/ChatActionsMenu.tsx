@@ -8,7 +8,9 @@ import type { RecipeMessageSeed } from "./TaskRecipesPage";
 import { PopoverPresence } from "./MotionPresence";
 import { Icon } from "./icons";
 
-export function ChatActionsMenu({ messages, streaming }: { messages: UiMessage[]; streaming: boolean }) {
+export function ChatActionsMenu({ messages, streaming, onOpenAgentDirectory }: {
+  messages: UiMessage[]; streaming: boolean; onOpenAgentDirectory?: () => void;
+}) {
   const actions = useContext(RecipeActionsContext);
   const conflicts = useContext(ConflictContext);
   const [open, setOpen] = useState(false);
@@ -108,6 +110,11 @@ export function ChatActionsMenu({ messages, streaming }: { messages: UiMessage[]
           onClick={() => { setOpen(false); conflicts.openOverview(); }}>
           {tr("各对话的近期改动…", "Recent edits across chats…")}
         </button>
+        {onOpenAgentDirectory && (
+          <button type="button" role="menuitem" tabIndex={-1} onClick={() => { setOpen(false); onOpenAgentDirectory(); }}>
+            {tr("子代理目录", "Subagent directory")}
+          </button>
+        )}
         {(["markdown", "html"] as const).map(format => (
           <button key={format} type="button" role="menuitem" aria-disabled={!canExport || exporting} tabIndex={-1}
             title={canExport ? tr("导出对话、轨迹和文件 diff,用于复盘", "Export the chat with its trace and file diffs for a postmortem") : tr("对话中有消息后可导出", "Send a message to enable export")}

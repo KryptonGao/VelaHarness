@@ -21,6 +21,7 @@ if (!process.versions.electron) {
     server = await createServer({
       root: desktop,
       configFile: false,
+      cacheDir: join(temporary, "node_modules/.vite"),
       plugins: [react(), {
         name: "info-cards-ui-memory-ipc",
         transform(code, id) {
@@ -39,7 +40,7 @@ if (!process.versions.electron) {
     assert.ok(address && typeof address !== "string");
     const env = { ...process.env, VELA_INFO_CARDS_PROFILE: temporary, VELA_INFO_CARDS_URL: `http://127.0.0.1:${address.port}/test/info-cards-preview.html` };
     delete env.ELECTRON_RUN_AS_NODE;
-    const child = spawn(require("electron"), [fileURLToPath(import.meta.url)], { env, stdio: "inherit" });
+    const child = spawn(require("electron"), [fileURLToPath(import.meta.url), ...process.argv.slice(2)], { env, stdio: "inherit" });
     const timer = setTimeout(() => child.kill("SIGKILL"), 120_000);
     try {
       const result = await new Promise((done, reject) => { child.once("error", reject); child.once("exit", (code, signal) => done({ code, signal })); });
@@ -146,7 +147,94 @@ if (!process.versions.electron) {
       }
     }
   };
+  const checkSubagentCards = async () => {
+    win.setContentSize(1550, 1000);
+    const directory = 'section[aria-label="子代理目录"]';
+    const visible = selector => `Array.from(document.querySelectorAll(${JSON.stringify(selector)})).find(el =>
+      el.checkVisibility({ visibilityProperty: true }) && !el.closest('[inert]'))`;
+    const avatars = `button => [...button.querySelectorAll('img.agent-avatar')].map(img => img.getAttribute('src'))`;
+    const waitForPane = (layout, name) => until(`!!(${visible(`section[aria-label="子代理 ${name}"]`)})`, `${layout}: open ${name}`);
+    const setRoster = phase => evaluate(`window.setSubagentRoster(${JSON.stringify(phase)})`);
+    const original = ["No edits", "Nested editor"];
+    for (const [layout, surface] of [
+      ["floating", ".floating-environment"],
+      ["cards", '.info-card-stack [data-id="agents"]'],
+    ]) {
+      await win.loadURL(`${process.env.VELA_INFO_CARDS_URL}?layout=${layout}&reset=1&subagents`);
+      const section = `${surface} .info-card-agent-rows`;
+      const buttons = `${section} button`;
+      const snapshot = `Array.from(document.querySelectorAll(${JSON.stringify(buttons)}), button => ({
+        text: button.textContent.trim(), avatars: (${avatars})(button),
+      }))`;
+      const groupedPortraits = [];
+      const inspectRows = async (individual, grouped, total) => {
+        const groupLabel = `查看所有子代理（${total}）`;
+        const labels = grouped.length ? [...individual, groupLabel] : individual;
+        await until(`(rows => ${JSON.stringify(labels)}.every(label => rows.some(row => row.text.includes(label))))(${snapshot})`,
+          `${layout}: rows for ${labels.join(", ")}`);
+        const rows = await evaluate(snapshot);
+        assert.equal(rows.length, labels.length, `${layout}: one row per individual agent and at most one grouped button`);
+        for (const name of individual) {
+          assert.ok(rows.slice(0, individual.length).some(row => row.text.includes(name)), `${layout}: individual row for ${name}`);
+        }
+        if (grouped.length) {
+          const group = rows.at(-1);
+          assert.equal(group.text, groupLabel, `${layout}: grouped button is last and has the exact label without a +N badge`);
+          assert.equal(group.avatars.length, grouped.length, `${layout}: grouped avatar count`);
+          groupedPortraits.push([grouped, group.avatars]);
+        }
+      };
+      await inspectRows(original, ["Idle", "Paused", "Completed", "Failed"], 7);
+      await until(`(${snapshot}).some(row => row.text.includes('Nested editor') && /\\+2\\s*−1/.test(row.text))`,
+        `${layout}: nested row reads owned edit history`);
+      assert.ok(await evaluate(`Array.from(document.querySelectorAll('${section} .info-card-agent-row')).every(row => {
+        const diff = row.querySelector('.info-card-agent-diff').getBoundingClientRect();
+        const status = row.querySelector('.info-card-chip').getBoundingClientRect();
+        return diff.width > 0 && status.width > 0 && diff.right <= status.left;
+      })`), `${layout}: status appears to the right of the diff counts`);
+      await setRoster("transitioned");
+      await inspectRows(["No edits", "Paused"], ["Idle", "Nested editor", "Completed", "Failed"], 7);
+      await setRoster("grouped-only");
+      await inspectRows([], ["Idle", "Aborted"], 2);
+      await setRoster("single-completed");
+      await inspectRows(["Completed"], [], 1);
+      const single = `${section} .info-card-agent-row`;
+      assert.equal(await evaluate(`document.querySelector('${single} .info-card-agent-diff + .info-card-chip.is-completed')?.textContent`), "已完成");
+      await setRoster("running-only");
+      await inspectRows(original, [], 2);
+      await setRoster("root-only");
+      await until(`!document.querySelector(${JSON.stringify(layout === "cards" ? surface : section)})`, `${layout}: root alone has no subagent section`);
+      await setRoster("mixed");
+      await until(`!!(${visible(`${section} .info-card-agent-directory`)})`, `${layout}: restored grouped row`);
+
+      const click = (selector, text) => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector)}))
+        .find(button => button.textContent.includes(${JSON.stringify(text)})).click()`);
+      await click(buttons, "查看所有子代理（7）");
+      await until(`!!(${visible(directory)})`, `${layout}: grouped button opens the subagent directory`);
+      const entries = await evaluate(`Array.from((${visible(directory)}).querySelectorAll('button'), button =>
+        [button.querySelector('strong').textContent, (${avatars})(button)[0]])`);
+      const portraits = new Map(entries);
+      assert.deepEqual(entries.map(([name]) => name).sort(), ["Aborted", "Completed", "Failed", "Idle", "Nested editor", "No edits", "Paused"],
+        `${layout}: directory includes all nonroot agents, including the clipped avatar and running rows`);
+      for (const [names, sources] of groupedPortraits) {
+        assert.ok(sources.every(Boolean), `${layout}: avatars have an image source`);
+        assert.ok(names.every((name, index) => portraits.get(name) === sources[index]), `${layout}: avatars match ${names.join(", ")} in order`);
+      }
+      await click(`${directory} button`, "Aborted");
+      await waitForPane(layout, "Aborted");
+      const back = 'button[aria-label="返回子代理目录"]';
+      await evaluate(`(${visible(back)}).click()`);
+      await until(`!!(${visible(directory)})`, `${layout}: return from the clipped agent to the directory`);
+      console.log(`PASS layout=${layout}: running rows, owned diff counts, live grouping, and directory navigation`);
+    }
+  };
   try {
+    if (process.argv.includes("--subagents")) {
+      await checkSubagentCards();
+      assert.deepEqual(diagnostics, [], "The preview page must not produce renderer errors");
+      app.exit(0);
+      return;
+    }
     await win.loadURL(`${process.env.VELA_INFO_CARDS_URL}?reset=1&quota&agents`);
     await until("!!document.querySelector('.info-card-stack .info-card')", "全 App 内存 IPC fixture 挂载");
     await evaluate("window.__infoRoot = document.querySelector('.info-card-stack'); true");
@@ -524,8 +612,9 @@ if (!process.versions.electron) {
     })()`);
     assert.ok(legacy.cardShrink >= legacy.natural * 0.4, "窄面板达到 40% 收窄上限时应保留文字宽度");
     assert.equal(legacy.concealed, false);
-    assert.deepEqual(diagnostics, [], "The preview page must not produce renderer errors");
     console.log("PASS layout=floating preserves text width in a narrow panel");
+    await checkSubagentCards();
+    assert.deepEqual(diagnostics, [], "The preview page must not produce renderer errors");
     app.exit(0);
   } catch (error) {
     console.error(error);

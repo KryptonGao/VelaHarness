@@ -1229,7 +1229,7 @@ export function App() {
                         closeAgent={closeActiveAgent}
                       >
                         <SessionChatView visible={chatsVisible}
-                          onOpenAgentDirectory={openAgentDirectory} agentDirectoryActive={visibleWorkbenchTabIds.includes(directoryTabId)}
+                          onOpenAgentDirectory={openAgentDirectory}
                           messageStore={session.messageStore}
                           openingChat={openingChat}
                           state={mainChatState}

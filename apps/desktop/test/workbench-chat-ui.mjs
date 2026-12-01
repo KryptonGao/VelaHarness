@@ -161,8 +161,16 @@ if (!process.versions.electron) {
       await win.loadFile(join(temporary, 'index.html'));
       await until("document.querySelector('.chat-active-title')?.textContent === '主聊天'");
       const publishAgents = (conversationId, entries) => evaluate(`chatFixture.emit({type: 'agents', conversationId: ${JSON.stringify(conversationId)}, agents: ${JSON.stringify(entries.map(([name, status]) => ({ id: name, path: '/root/' + name, name, kind: 'general', status, task: name + ' task', updatedAt: Date.now() })))} })`);
+      const openSubagentDirectory = async scope => {
+        const header = `${scope} .chat-header-actions`;
+        await click(`${header} .chat-actions-anchor > button`);
+        const item = `Array.from(document.querySelectorAll('${header} [role=menuitem]')).find(button => button.textContent === '子代理目录')`;
+        await until(`!!(${item})`);
+        assert.equal(await evaluate(`document.querySelector('${header} > button[aria-label="子代理目录"]') !== null`), false);
+        await evaluate(`(${item}).click()`);
+      };
       await publishAgents('main-chat', [['review', 'running'], ['research', 'completed']]);
-      await click('.chat-agents-button');
+      await openSubagentDirectory('.main-chat-view:not(.panel-chat-view)');
       const visiblePanel = '.workbench-tabpanel:not(.is-inactive)';
       const runningRow = `${visiblePanel} .agent-directory-group[aria-label="运行中"] .agent-directory-row`;
       const completedRow = `${visiblePanel} .agent-directory-group[aria-label="已完成"] .agent-directory-row`;
@@ -187,7 +195,7 @@ if (!process.versions.electron) {
       await newTab(); await click(chatOption);
       await until("document.querySelector('.panel-chat-view')");
       await publishAgents('panel-1', [['nested', 'paused']]);
-      await click('.panel-chat-view .chat-agents-button');
+      await openSubagentDirectory('.panel-chat-view');
       await click(runningRow);
       await until(`document.querySelector('${visiblePanel} .agent-pane')?.ariaLabel.endsWith('nested')`);
       await click(`${visiblePanel} .agent-directory-back`);

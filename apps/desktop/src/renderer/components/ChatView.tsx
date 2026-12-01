@@ -72,6 +72,7 @@ import { SkillToken } from "./composer/SkillMenu";
 import { parseSkillSegments } from "./composer/skill-picker";
 import { useFilePreview } from "./preview/FilePreviewContext";
 import { InfoCardStack } from "./info-cards/InfoCardStack";
+import { SubagentCardRows } from "./info-cards/SubagentCardRows";
 import {
   isContentClamp,
   nextStreamFollow,
@@ -236,7 +237,6 @@ export interface ChatViewProps {
   onOpenWorkspaceOverview?: (workspace: string) => void;
   onOpenVersionControl?: (workspace: string) => void;
   onOpenAgentDirectory?: () => void;
-  agentDirectoryActive?: boolean;
   messages: UiMessage[];
   messageStore?: MessageStore;
   state: AppState | null;
@@ -310,7 +310,6 @@ export function ChatView({
   onOpenWorkspaceOverview,
   onOpenVersionControl,
   onOpenAgentDirectory,
-  agentDirectoryActive = false,
   messages: sourceMessages,
   messageStore,
   state,
@@ -858,9 +857,8 @@ export function ChatView({
       ? (environmentCollapsed ? tr("展开信息卡片", "Show info cards") : tr("收起信息卡片", "Hide info cards"))
       : (environmentCollapsed ? tr("展开环境卡片", "Expand environment card") : tr("折叠环境卡片", "Collapse environment card"))
     : rightCollapsed ? tr("展开右侧面板", "Expand right panel") : tr("收起右侧面板", "Collapse right panel");
-  const { agents: roster } = useAgentWorkspace();
+  const { agents: roster, openAgent } = useAgentWorkspace();
   const subagents = useMemo(() => roster.filter((agent) => agent.kind !== "root"), [roster]);
-  const runningSubagents = subagents.filter((agent) => agent.status === "running").length;
   const previousTurns = useRef<MessageTurn[]>([]);
   const turns = useMemo(() => groupMessagesIntoTurns(messages, previousTurns.current), [messages]);
   useLayoutEffect(() => { previousTurns.current = turns; }, [turns]);
@@ -1037,22 +1035,6 @@ export function ChatView({
       </button> : <span className="chat-project-context" title={projectPath}>{projectLabel}</span>
     ) : null}
     {!embedded ? <OpenInAppButton path={project.workspace?.current ?? null} /> : null}
-    {subagents.length > 0 && onOpenAgentDirectory ? (
-      <button
-        className={`chat-agents-button${agentDirectoryActive ? " active" : ""}`}
-        type="button"
-        title={tr("子代理目录", "Subagent directory")}
-        aria-label={tr("子代理目录", "Subagent directory")}
-        onClick={onOpenAgentDirectory}
-      >
-        <Icon name="stack" size={14} />
-        <span>
-          {runningSubagents > 0
-            ? trf("{0} 运行中", "{0} running", runningSubagents)
-            : trf("{0} 个子代理", "{0} subagents", subagents.length)}
-        </span>
-      </button>
-    ) : null}
     {showNewTab ? (
       <button
         className="view-icon-btn"
@@ -1076,7 +1058,8 @@ export function ChatView({
         <Icon name="history" size={16} />
       </button>
     ) : null}
-    <ChatActionsMenu key={state?.activeConversationId ?? "empty"} messages={messages} streaming={Boolean(streaming)} />
+    <ChatActionsMenu key={state?.activeConversationId ?? "empty"} messages={messages} streaming={Boolean(streaming)}
+      onOpenAgentDirectory={subagents.length > 0 ? onOpenAgentDirectory : undefined} />
     {!embedded && !emptyConversation && floatingInfo ? <button
       className="icon-btn-ghost"
       type="button"
@@ -1149,7 +1132,7 @@ export function ChatView({
       {floatingInfo && infoCards && !emptyConversation ? (
         <InfoCardStack concealed={environmentCollapsed || infoCardsConcealed !== false} state={state} project={project} messageStore={messageStore} planDraft={planDraft}
           backgroundShells={backgroundShells} onOpenBackgroundTasks={onOpenBackgroundTasks} changesActive={changesActive} onOpenChanges={onOpenChanges} onOpenPlan={onOpenPlan}
-          onResumeGoal={onResumeGoal} />
+          onResumeGoal={onResumeGoal} onOpenAgentDirectory={onOpenAgentDirectory} />
       ) : null}
       {floatingInfo && !infoCards && !emptyConversation ? (
         <div className="info-drawer floating-environment" data-concealed={environmentCollapsed || undefined}
@@ -1157,6 +1140,8 @@ export function ChatView({
           <RepoCard project={project} onOpenChanges={onOpenChanges} activeChanges={changesActive}
             plan={planReferenceModel(session?.proposedPlan ?? null, planDraft, session?.executionPlan ?? null)}
             onOpenPlan={onOpenPlan}
+            subagentRows={subagents.length > 0 && <SubagentCardRows subagents={subagents} conversationId={state?.activeConversationId ?? null}
+              messageStore={messageStore} onOpenAgent={openAgent} onOpenAgentDirectory={onOpenAgentDirectory} />}
             onToggle={onToggleRight} />
         </div>
       ) : null}

@@ -1,22 +1,19 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { isAgentBusy, type AgentInfo, type AgentStatus, type AppState, type BackgroundShellItem } from "@vela/shared";
+import { useState, type ReactNode } from "react";
+import type { AgentInfo, AppState, BackgroundShellItem } from "@vela/shared";
 import type { ProjectApi } from "../../hooks/useProject";
 import { useDismissable } from "../../hooks/useDismissable";
 import { useSecondClock } from "../../hooks/useSecondClock";
 import type { MessageStore } from "../../hooks/message-store";
-import { useMessages } from "../../hooks/useMessages";
-import { useOwnedAgentMessages } from "../../hooks/useSubagentTrace";
 import { planReferenceModel, type PlanDraft } from "../../plan-draft";
 import { fileManagerName } from "../../platform";
 import { localizeError, tr, trf } from "../../locale";
 import { BranchPickerContent } from "../composer/BranchChip";
 import { ContextUsageCard, GoalCardBody, goalStatusLabel } from "../ContextPanel";
-import { AgentAvatar } from "../AgentAvatar";
 import { formatElapsed } from "../AgentPanel";
 import { PopoverPresence } from "../MotionPresence";
 import { RepoCardPopover } from "../RepoCardPopover";
 import { planStatusLabel } from "../PlanPanel";
-import { createLiveChangesSelector } from "../turn-changes";
+import { SubagentCardRows } from "./SubagentCardRows";
 import type { InfoCardId } from "./info-cards-layout";
 import { Icon, snapIconSize } from "../icons";
 
@@ -35,6 +32,7 @@ export interface InfoCardContext {
   onOpenPlan?: (planId: string) => void;
   onResumeGoal?: () => void;
   onOpenAgent: (agentId: string) => void;
+  onOpenAgentDirectory?: () => void;
 }
 
 export interface InfoCardDefinition {
@@ -48,15 +46,6 @@ export interface InfoCardDefinition {
 }
 
 const subagentsOf = (ctx: InfoCardContext) => ctx.agents.filter((agent) => agent.kind !== "root");
-
-const agentStatusLabels: Record<AgentStatus, [string, string]> = {
-  idle: ["空闲", "Idle"],
-  running: ["运行中", "Running"],
-  paused: ["已暂停", "Paused"],
-  completed: ["已完成", "Completed"],
-  failed: ["失败", "Failed"],
-  aborted: ["已中止", "Aborted"],
-};
 
 function planModel(ctx: InfoCardContext) {
   const session = ctx.state?.session;
@@ -200,35 +189,9 @@ function ChangesBody({ ctx }: { ctx: InfoCardContext }) {
 
 // ---------- 子代理 ----------
 
-function AgentDiffStats({ agent, conversationId, messageStore }: {
-  agent: AgentInfo; conversationId: string | null; messageStore?: MessageStore;
-}) {
-  const stream = useMessages(messageStore, conversationId, agent.id);
-  const { messages } = useOwnedAgentMessages(conversationId, agent, stream);
-  const selectChanges = useMemo(createLiveChangesSelector, []);
-  const changes = useMemo(() => selectChanges(messages, null), [selectChanges, messages]);
-  if (!changes || (!changes.added && !changes.removed)) return null;
-  return (
-    <span className="info-card-agent-diff">
-      {changes.added > 0 && <span className="info-card-added" aria-label={trf("新增 {0} 行", "{0} lines added", changes.added)}>+{changes.added.toLocaleString("en-US")}</span>}
-      {changes.removed > 0 && <span className="info-card-deleted" aria-label={trf("删除 {0} 行", "{0} lines removed", changes.removed)}>−{changes.removed.toLocaleString("en-US")}</span>}
-    </span>
-  );
-}
-
 function AgentsBody({ ctx }: { ctx: InfoCardContext }) {
-  return (
-    <div className="info-card-agent-rows">
-      {subagentsOf(ctx).map((agent) => (
-        <button key={agent.id} type="button" className="info-card-row" title={agent.task || agent.name} onClick={() => ctx.onOpenAgent(agent.id)}>
-          <AgentAvatar agentId={agent.id} icon={agent.customProfile?.icon} />
-          <span className="info-card-row-main">{agent.name}</span>
-          <AgentDiffStats agent={agent} conversationId={ctx.state?.activeConversationId ?? null} messageStore={ctx.messageStore} />
-          <span className={`info-card-chip is-${agent.status}`}>{tr(...agentStatusLabels[agent.status])}</span>
-        </button>
-      ))}
-    </div>
-  );
+  return <SubagentCardRows subagents={subagentsOf(ctx)} conversationId={ctx.state?.activeConversationId ?? null}
+    messageStore={ctx.messageStore} onOpenAgent={ctx.onOpenAgent} onOpenAgentDirectory={ctx.onOpenAgentDirectory} />;
 }
 
 // ---------- 后台任务 ----------
@@ -330,7 +293,7 @@ export const infoCardDefinitions: Record<InfoCardId, InfoCardDefinition> = {
     available: (ctx) => subagentsOf(ctx).length > 0,
     summary: (ctx) => {
       const agents = subagentsOf(ctx);
-      const running = agents.filter((agent) => isAgentBusy(agent.status)).length;
+      const running = agents.filter((agent) => agent.status === "running").length;
       return running > 0 ? trf("{0} 运行中", "{0} running", running) : String(agents.length);
     },
     Body: AgentsBody,

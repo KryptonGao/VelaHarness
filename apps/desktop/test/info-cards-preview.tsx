@@ -1,7 +1,7 @@
 /** 信息卡片模式 fixture：目标、待办、产出、变更、子代理俱全。内存 IPC，不碰文件系统和模型。 */
 import React from "react";
 import { createRoot } from "react-dom/client";
-import type { AgentStreamEvent, AppState, ProposedPlanItem, VelaApi } from "@vela/shared";
+import { emptyAgentUsage, type AgentInfo, type AgentStreamEvent, type AppState, type ProposedPlanItem, type VelaApi } from "@vela/shared";
 import { App } from "../src/renderer/App";
 import "../src/renderer/styles.css";
 import "../src/renderer/info-cards.css";
@@ -13,6 +13,30 @@ localStorage.setItem("vela.infoLayout", params.get("layout") ?? "cards");
 if (params.has("reset")) { localStorage.removeItem("vela.infoCards"); }
 localStorage.setItem("vela.environmentCollapsed", "false");
 const planFixture = params.has("plan");
+const subagentFixture = params.has("subagents");
+const fixtureId = subagentFixture ? `subagents-${params.get("layout")}` : "fixture";
+const subagentRoster: AgentInfo[] = [];
+const addAgent = (id: string, status: AgentInfo["status"], parent?: AgentInfo): AgentInfo => {
+  const timestamp = Date.now() - 10_000 + subagentRoster.length * 1000;
+  const agent: AgentInfo = {
+    id, name: id, status, parentId: parent?.id ?? null, path: parent ? `${parent.path}/${id}` : "/root",
+    depth: parent ? parent.depth + 1 : 0, kind: parent ? "general" : "root", task: `Task for ${id}`,
+    steps: [], mutated: false, finalText: null, error: null, usage: { ...emptyAgentUsage }, activeMs: 1000,
+    runningSince: status === "running" ? Date.now() : null, pauseRequested: false, createdAt: timestamp, updatedAt: timestamp,
+  };
+  subagentRoster.push(agent);
+  return agent;
+};
+if (subagentFixture) {
+  const root = addAgent("Root", "running");
+  addAgent("Idle", "idle", root);
+  const parent = addAgent("No edits", "running", root);
+  addAgent("Paused", "paused", root);
+  addAgent("Nested editor", "running", parent);
+  addAgent("Completed", "completed", root);
+  addAgent("Failed", "failed", root);
+  addAgent("Aborted", "aborted", root);
+}
 const plans: ProposedPlanItem[] = [1, 2].map(revision => ({
   id: `plan-${revision}`, revision, supersedes: revision === 2 ? "plan-1" : null,
   status: revision === 2 ? "draft" : "superseded", objective: "在右侧 Panel 审查本轮文件变更",
@@ -20,10 +44,10 @@ const plans: ProposedPlanItem[] = [1, 2].map(revision => ({
   createdAt: revision, approvedAt: null,
 }));
 const state: AppState = {
-  activeConversationId: "fixture",
+  activeConversationId: fixtureId,
   conversations: [],
   session: {
-    id: "fixture", title: planFixture ? "Plan 展示与右侧面板" : "悬浮信息布局", status: "ready", cwd: "/workspace/VelaHarness",
+    id: fixtureId, title: planFixture ? "Plan 展示与右侧面板" : "悬浮信息布局", status: "ready", cwd: "/workspace/VelaHarness",
     model: "Preview model", modelProvider: params.has("quota") ? "openai-codex" : "preview", modelId: "preview", modelReady: true,
     thinkingLevel: "medium", thinkingLevels: ["off", "medium"], tools: ["read", "edit", "write", "bash", "grep", "web_search", "web_fetch", "update_todos"], mode: planFixture ? "plan" : "agent",
     proposedPlan: planFixture ? plans[1]! : null, planRevisions: planFixture ? plans : [], executionPlan: null, error: null,
@@ -35,7 +59,7 @@ const state: AppState = {
     segments: { system: 8100, tools: 6000, rules: 3000, skills: 4000, conversation: 7000 },
     sessionTokens: 64_000, cacheHitRate: 0.9, outputSpeed: 120,
   },
-  agents: params.has("agents") ? ([["explore-1", "explore", "running", "梳理右栏结构"], ["general-1", "general", "completed", "补 i18n 文案"]] as const).map(([id, kind, status, task], index) => ({
+  agents: subagentFixture ? subagentRoster : params.has("agents") ? ([["explore-1", "explore", "running", "梳理右栏结构"], ["general-1", "general", "completed", "补 i18n 文案"]] as const).map(([id, kind, status, task], index) => ({
     id, parentId: null, path: `/root/${id}`, name: id, kind, status, depth: 1, task, steps: [], mutated: false, finalText: null, error: null,
     usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }, activeMs: 1000, runningSince: status === "running" ? Date.now() : null,
     pauseRequested: false, createdAt: index, updatedAt: index,
@@ -71,6 +95,13 @@ window.vela = {
       tool("t-3", "write", { path: "apps/desktop/src/renderer/components/info-cards/InfoCardStack.tsx" }),
     ] },
   ],
+  ...(subagentFixture && {
+    getAgentMessages: (async (conversationId, agentId, scope) => conversationId === fixtureId && agentId === "Nested editor" && scope === "owned"
+      ? [{ id: "nested-message", role: "assistant", text: "", thinking: "", timestamp: 1000,
+        tools: [{ id: "nested-edit", name: "edit", status: "done", resultRecorded: true,
+          activity: { path: "src/example.ts", diff: "-1 before\n+1 after\n+2 another" } }],
+      }] : []) satisfies VelaApi["getAgentMessages"],
+  }),
   listOpenTargets: async () => [],
   getCatalog: async () => ({ models: [], providers: [] }),
   getUsageLimits: async (provider: string) => params.has("quota") ? { provider, plan: "plus", fetchedAt: Date.now(),
@@ -92,6 +123,24 @@ window.vela = {
   onWorkspaceEvent: noopSubscription, onGitEvent: noopSubscription, onApprovalEvent: noopSubscription, onMenuAction: noopSubscription,
 } as unknown as VelaApi;
 createRoot(document.getElementById("root")!).render(<App />);
+
+if (subagentFixture) {
+  const setSubagentRoster = (phase: "mixed" | "transitioned" | "grouped-only" | "running-only" | "single-completed" | "root-only") => {
+    const agents = subagentRoster.flatMap((agent): AgentInfo[] => {
+      if (agent.kind === "root" || phase === "mixed") return [agent];
+      if (phase === "root-only") return [];
+      if (phase === "single-completed") return agent.id === "Completed" ? [agent] : [];
+      if (phase === "grouped-only") return agent.id === "Idle" || agent.id === "Aborted" ? [agent] : [];
+      if (phase === "running-only") return agent.status === "running" ? [agent] : [];
+      if (agent.id === "Paused") return [{ ...agent, status: "running", runningSince: Date.now() }];
+      if (agent.id === "Nested editor") return [{ ...agent, status: "completed", runningSince: null }];
+      return [agent];
+    });
+    state.agents = agents;
+    emit({ type: "agents", conversationId: fixtureId, agents });
+  };
+  Object.assign(window, { setSubagentRoster });
+}
 
 if (planFixture) {
   const streamButton = document.createElement("button");

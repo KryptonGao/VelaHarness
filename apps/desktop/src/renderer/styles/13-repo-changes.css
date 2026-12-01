@@ -112,8 +112,8 @@
 .repo-changes-entry:hover, .repo-changes-entry.active { background: var(--bg-surface-subtle); color: var(--text-primary); }
 .repo-changes-arrow { color: var(--text-dim); }
 .repo-card-empty { padding: 10px 0 6px; font-size: calc(15px * var(--ui-scale)); color: var(--text-muted); }
-.repo-plan { margin-top: 12px; }
-.repo-plan-heading { padding-bottom: 4px; font-size: calc(15px * var(--ui-scale)); color: var(--text-muted); }
+.repo-plan, .repo-subagents { margin-top: 12px; }
+.repo-section-heading { padding-bottom: 4px; font-size: calc(15px * var(--ui-scale)); font-weight: 400; color: var(--text-muted); }
 .repo-plan-entry {
   display: flex;
   align-items: center;

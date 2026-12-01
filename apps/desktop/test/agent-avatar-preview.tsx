@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { AgentInfo, ToolTrace } from "@vela/shared";
+import { AgentDirectory } from "../src/renderer/components/AgentDirectory";
 import { AgentPane } from "../src/renderer/components/AgentPane";
 import { AgentWorkspaceProvider } from "../src/renderer/components/AgentPanel";
 import { ToolList } from "../src/renderer/components/ToolCard";
@@ -27,9 +28,10 @@ const tools: ToolTrace[] = agents.map(agent => ({
 }));
 
 function Preview() {
-  const [activeId, setActiveId] = useState(agents[0]!.id);
+  const [activeId, setActiveId] = useState<string | null>(agents[0]!.id);
   const [dark, setDark] = useState(false);
-  const active = agents.find(agent => agent.id === activeId)!;
+  const active = agents.find(agent => agent.id === activeId);
+  const openDirectory = () => setActiveId(null);
   document.documentElement.dataset.scheme = dark ? "dark" : "light";
   const Body = infoCardDefinitions.agents.Body;
   return (
@@ -47,11 +49,12 @@ function Preview() {
             <ToolList tools={tools} display="card" fold="none" />
           </section>
           <section style={{ maxWidth: 420, marginBottom: 24 }}>
-            <Body ctx={{ agents, onOpenAgent: setActiveId } as InfoCardContext} />
+            <Body ctx={{ agents, onOpenAgent: setActiveId, onOpenAgentDirectory: openDirectory } as InfoCardContext} />
           </section>
           <section style={{ maxWidth: 900, height: 360, border: "1px solid var(--border-subtle)", display: "flex" }}>
-            <AgentPane agent={active} agents={agents} messages={[]} onSwitch={setActiveId}
+            {active ? <AgentPane agent={active} agents={agents} messages={[]} onSwitch={setActiveId} onBackToDirectory={openDirectory}
               ensureMessages={() => undefined} onControl={() => undefined} onSend={async () => undefined} />
+              : <AgentDirectory agents={agents} onSelect={setActiveId} />}
           </section>
         </main>
       </AgentWorkspaceProvider>

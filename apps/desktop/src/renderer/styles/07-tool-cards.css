@@ -504,26 +504,6 @@
 .agent-status-dot.is-completed { background: var(--success); }
 .agent-status-dot.is-failed { background: var(--danger); }
 .agent-status-dot.is-aborted { background: var(--text-muted); opacity: 0.55; }
-.chat-agents-button {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  gap: 6px;
-  height: 26px;
-  padding: 0 9px;
-  border-radius: var(--radius-md);
-  font-size: calc(13px * var(--ui-scale));
-  white-space: nowrap;
-  color: var(--text-muted);
-  background: var(--bg-surface-subtle);
-  cursor: pointer;
-  -webkit-app-region: no-drag;
-}
-.chat-agents-button:hover,
-.chat-agents-button.active {
-  color: var(--text-primary);
-  background: var(--bg-hover);
-}
 .agent-summary { padding-top: 2px; }
 .thinking-scroll-shell.agent-summary-scroll {
   /* 卡片模式下模糊层要盖住卡片底色 */

@@ -94,7 +94,7 @@ if (!process.versions.electron) {
               <section id="tools" data-tool-display={display} className="main-chat-view">
                 {tools.map(tool => <ToolCard key={tool.id} tool={tool} compact={display === 'compact'} />)}
               </section>
-              <section id="info"><Body ctx={{agents, onOpenAgent: setActiveId}} /></section>
+              <section id="info"><Body ctx={{agents, onOpenAgent: setActiveId, onOpenAgentDirectory: noop}} /></section>
               <section id="pane" className={display === 'compact' ? 'borderless-interface' : ''} style={{height: 300, display: 'flex'}}> <WorkbenchPanel
                 tabs={tabs} activeTabId={activeId} contextOpen={false} leftOpen={false}
                 resize={{widths: {left: 220, right: 260, workbench: 640}, workbenchDocked: false, startResize: noop, reset: noop, nudge: noop}}
@@ -123,8 +123,8 @@ if (!process.versions.electron) {
         };
         window.renderAgentCard = () => {
           const Body = infoCardDefinitions.agents.Body;
-          const agents = [...initial, ...['writer', 'cleaner'].map(name =>
-            ({...initial[0], id: name, name, path: '/root/' + name, status: 'completed'}))];
+          const agents = [...initial.map(agent => ({...agent, status: 'running'})), ...['writer', 'cleaner'].map(name =>
+            ({...initial[0], id: name, name, path: '/root/' + name}))];
           flushSync(() => root.render(<section id="info" style={{width: 300}}><Body ctx={{
             agents, state: {activeConversationId: chat}, messageStore: store, onOpenAgent: noop,
           }} /></section>));
@@ -182,6 +182,8 @@ if (!process.versions.electron) {
     };
     const imagesReady = "document.querySelectorAll('img.agent-avatar').length >= 5 && [...document.querySelectorAll('img.agent-avatar')].every(img => img.complete && img.naturalWidth > 0 && img.naturalHeight > 0)";
     const menu = "#pane button[aria-haspopup='listbox']";
+    const runningRow = "#info .info-card-agent-row";
+    const groupedRow = "#info .info-card-agent-directory";
     const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
     const snapshot = () => evaluate(`(() => {
       const imgs = selector => [...document.querySelectorAll(selector)].map(img => ({
@@ -244,7 +246,7 @@ if (!process.versions.electron) {
           }
           const before = await snapshot();
           assert.equal(before.tools.length, 2, `${currentCase}: 两张工具卡都有头像`);
-          assert.equal(before.info.length, 2, `${currentCase}: 信息卡中运行与暂停代理都保留头像`);
+          assert.equal(before.info.length, 2, `${currentCase}: 信息卡的运行行和目录入口都保留头像`);
           assert.equal(before.pane.length, 1, `${currentCase}: 面板标题保留头像`);
           const sources = before.tools.map(img => img.src);
           assert.notEqual(sources[0], sources[1], `${currentCase}: 不同代理具有不同外观`);
@@ -266,7 +268,8 @@ if (!process.versions.electron) {
             assert.equal(img.hidden, "true");
           }
           assert.ok(await evaluate("Boolean(document.querySelector('#tools .tool-activity-loader'))"), `${currentCase}: 工具卡仍显示运行状态`);
-          assert.ok(await evaluate("Boolean(document.querySelector('#tools .agent-status-dot.is-paused') && document.querySelector('#info .info-card-chip.is-paused'))"), `${currentCase}: 暂停状态独立于头像`);
+          assert.ok(await evaluate("Boolean(document.querySelector('#tools .agent-status-dot.is-paused'))"), `${currentCase}: 工具卡暂停状态独立于头像`);
+          assert.match(await evaluate(`document.querySelector('${runningRow}').textContent`), /review.*运行中/);
 
           assert.equal(await evaluate("document.querySelectorAll('#pane .agent-pane-header .agent-control-btn').length"), 0);
           await click(menu);
@@ -305,7 +308,9 @@ if (!process.versions.electron) {
 
           for (const status of ["idle", "paused", "completed", "failed", "aborted", "running"]) {
             await evaluate(`window.setAgentStatus(${JSON.stringify(secondId)}, ${JSON.stringify(status)})`);
-            await until(`document.querySelector('#info .info-card-chip.is-${status}')`);
+            const expectedRow = status === "running" ? runningRow : groupedRow;
+            assert.ok(await evaluate(`[...document.querySelectorAll('${expectedRow} img.agent-avatar')]
+              .some(img => img.src === ${JSON.stringify(sources[1])})`), `${currentCase}/${status}: 信息卡头像随状态切换行`);
             assert.equal(await evaluate("document.querySelectorAll('#pane .agent-pane-title .agent-state').length"), 0, `${currentCase}/${status}: 顶栏不重复显示状态文字`);
             const updated = await snapshot();
             assert.equal(updated.pane[0].src, sources[1], `${currentCase}/${status}: 状态更新不改变头像`);
@@ -314,6 +319,9 @@ if (!process.versions.electron) {
             assert.ok(await evaluate("!document.querySelector('#pane .agent-pane-header :is(.tool-activity-loader,.agent-status-dot,.agent-pane-name)')"), `${currentCase}/${status}: 顶栏不显示状态标记或名称`);
             assert.ok(await evaluate(`Boolean(document.querySelectorAll('.workbench-tab')[1].querySelector(${JSON.stringify(marker)}))`), `${currentCase}/${status}: 标签状态标记仍可见`);
           }
+          await evaluate(`[...document.querySelectorAll('${runningRow}')].find(row => row.textContent.includes('review')).click()`);
+          await until(`window.activeAgentId === ${JSON.stringify(firstId)} && document.querySelectorAll('#pane .agent-pane-title img.agent-avatar').length === 1`);
+          assert.equal((await snapshot()).pane[0].src, sources[0], `${currentCase}: 点击运行行切换到所选代理`);
           await until(imagesReady);
         }
       }
@@ -352,11 +360,17 @@ if (!process.versions.electron) {
       console.log('PASS Subagent diff ownership isolation, line-count deduplication, visibility toggle, live review, and new-turn reset.');
       currentCase = '子代理信息卡 Diff 行数';
       await evaluate('window.finalSaved = false; window.diffStep(1); window.renderAgentCard()');
-      const cardCounts = `[...document.querySelectorAll('#info .info-card-row')].map(row => row.querySelector('.info-card-agent-diff')?.textContent ?? null)`;
-      await until(`JSON.stringify(${cardCounts}) === '${JSON.stringify(['+2−1', null, '+1', '−1'])}'`);
+      const cardCounts = `[...document.querySelectorAll('${runningRow}')].map(row => row.querySelector('.info-card-agent-diff')?.textContent ?? null)`;
+      await until(`JSON.stringify(${cardCounts}) === '${JSON.stringify(['+2−1', '+0−0', '+1−0', '+0−1'])}'`);
       await evaluate('window.diffStep(3)');
       await until(`(${cardCounts})[0] === '+3−1'`);
-      assert.deepEqual(await evaluate(cardCounts), ['+3−1', null, '+1', '−1'], '卡片按子代理累计跨回合变更');
+      assert.deepEqual(await evaluate(cardCounts), ['+3−1', '+0−0', '+1−0', '+0−1'], '卡片按子代理累计跨回合变更');
+      for (const selector of ['.info-card-chip', '.info-card-agent-diff']) {
+        const edges = await evaluate(`[...document.querySelectorAll('${runningRow} ${selector}')]
+          .filter(cell => cell.checkVisibility({visibilityProperty: true})).map(cell => cell.getBoundingClientRect().right)`);
+        assert.equal(edges.length, 4, `${selector} 应在每个运行行中可见`);
+        assert.ok(Math.max(...edges) - Math.min(...edges) < 1, `${selector} 应在运行行中右对齐`);
+      }
       assert.deepEqual(external, [], "头像加载不依赖任何外部网络请求");
       assert.deepEqual(errors, [], "组件加载与交互不产生控制台错误");
       console.log("PASS Bottts avatar UI: light/dark × compact/card; image loading, cross-surface consistency, six states, pause/resume, and roster/workbench tab switching.");
