@@ -463,8 +463,10 @@ export class ModelDirectory {
       : normalizeModelRefs(input.subagentModels, true);
     const subagentNamingStyle = parseSubagentNamingStyle(input.subagentNamingStyle) ?? this.selection.subagentNamingStyle;
     const next = { ...this.selection, provider, modelId, thinkingLevel, newConversationSelection, instructions, subagentModels, subagentNamingStyle };
+    const poolChanged = !isDeepStrictEqual(this.selection.subagentModels, subagentModels);
     await this.writeSelection(next);
     this.selection = next;
+    if (poolChanged) this.emit({ type: "catalog" });
     return this.getSettings();
   }
 

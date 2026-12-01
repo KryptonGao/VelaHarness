@@ -17,6 +17,20 @@ export function useCodexSpeedTiers(account: string | null, model: string | null,
   return result && result.provider === account && result.model === model ? result.tiers : [];
 }
 
+export function useSubagentCodexSpeedTiers(enabled: boolean, open: boolean, catalog: ModelCatalog | null) {
+  const [result, setResult] = useState<{ catalog: ModelCatalog | null; tiers: CodexSpeedTier[] } | null>(null);
+  useEffect(() => {
+    let current = true;
+    if (enabled && window.vela?.getSubagentCodexSpeedTiers) {
+      void window.vela.getSubagentCodexSpeedTiers().then(tiers => {
+        if (current) setResult({ catalog, tiers });
+      }, () => { if (current) setResult(null); });
+    } else setResult(null);
+    return () => { current = false; };
+  }, [enabled, open, catalog]);
+  return enabled && result && result.catalog === catalog ? result.tiers : [];
+}
+
 export function speedLabel(speed: CodexSpeed) {
   if (speed === "priority") return tr("快速", "Fast");
   if (speed === "ultrafast") return tr("超快", "Ultrafast");

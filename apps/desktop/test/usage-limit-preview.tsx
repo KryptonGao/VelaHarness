@@ -26,6 +26,7 @@ const limits: UsageLimits = {
 };
 (window as unknown as { vela: unknown }).vela = {
   getUsageLimits: async () => limits,
+  getSubagentCodexSpeedTiers: async () => params.get("childSpeed") === "ultrafast" ? ["priority", "ultrafast"] : params.has("childSpeed") ? ["priority"] : [],
   getCodexSpeedTiers: async () => params.get("speed") === "ultrafast" ? ["priority", "ultrafast"] : params.has("speed") ? ["priority"] : [],
 };
 setCombinedModelPicker(params.has("combined"));

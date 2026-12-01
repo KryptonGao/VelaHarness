@@ -19,7 +19,7 @@ import { SheetPresence } from "./Presence";
 import { UsageLimitMenu } from "./UsageLimitMenu";
 import { localizeError, tr, trf } from "../locale";
 import { Icon } from "./icons";
-import { CodexSpeedControl, SpeedGlyph, speedLabel, useCodexSpeedTiers } from "./CodexSpeedControl";
+import { CodexSpeedControl, SpeedGlyph, speedLabel, useCodexSpeedTiers, useSubagentCodexSpeedTiers } from "./CodexSpeedControl";
 
 const thinkingLabelsEn: Record<ThinkingLevel, string> = {
   off: "Off",
@@ -169,10 +169,8 @@ export function ModelControls(props: ModelControlsProps) {
   const speed = codexProvider ? props.codexSpeed ?? "standard" : "standard";
   const isGptSlider = Boolean(codexProvider) || /(?:^|\/)gpt(?:-|$)/i.test(modelId ?? "");
   const speedEnabled = tiers.length > 0 || speed !== "standard";
-  // The child may choose a different model/account from the main agent.
-  const showSubagentSpeed = Boolean(props.onSubagentSpeed && (codexProvider ||
-    props.catalog?.models.some(item => item.available && quotaProviderId(item.provider)) ||
-    (props.subagentSpeed && props.subagentSpeed !== "standard")));
+  const subagentTiers = useSubagentCodexSpeedTiers(Boolean(props.onSubagentSpeed), menu === "thinking", props.catalog);
+  const showSubagentSpeed = subagentTiers.length > 0;
   const activeSpeedGlyph = speed !== "standard" && <SpeedGlyph speed={speed} />;
   const usage = useUsageLimits(props.modelProvider);
   const refreshUsage = usage.refresh;
@@ -306,7 +304,7 @@ export function ModelControls(props: ModelControlsProps) {
             disabled={props.disabled} onChange={value => props.onSpeed(codexProvider, modelId, value)} />
         )}
         {showSubagentSpeed && props.onSubagentSpeed && (
-          <CodexSpeedControl subagent speed={props.subagentSpeed ?? "standard"} tiers={["priority", "ultrafast"]}
+          <CodexSpeedControl subagent speed={props.subagentSpeed ?? "standard"} tiers={subagentTiers}
             disabled={false} onChange={props.onSubagentSpeed} />
         )}
         {combined ? (

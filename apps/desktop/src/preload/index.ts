@@ -521,6 +521,7 @@ const api: VelaApi = {
     ipcRenderer.invoke(IpcChannel.sessionBackgroundShellClear, conversationId) as Promise<void>,
   getCatalog: () => ipcRenderer.invoke(IpcChannel.getCatalog) as Promise<ModelCatalog>,
   refreshCatalog: () => ipcRenderer.invoke(IpcChannel.refreshCatalog) as Promise<ModelRefreshResult>,
+  getSubagentCodexSpeedTiers: () => ipcRenderer.invoke(IpcChannel.subagentCodexSpeedTiers) as Promise<CodexSpeedTier[]>,
   getCodexSpeedTiers: (provider, model) => ipcRenderer.invoke(IpcChannel.codexSpeedTiers, provider, model) as Promise<CodexSpeedTier[]>,
   setCodexSpeed: (provider, model, speed, conversationId) => ipcRenderer.invoke(IpcChannel.setCodexSpeed, provider, model, speed, conversationId) as Promise<AppState>,
   setSubagentCodexSpeed: (speed, conversationId) => ipcRenderer.invoke(IpcChannel.setSubagentCodexSpeed, speed, conversationId) as Promise<AppState>,

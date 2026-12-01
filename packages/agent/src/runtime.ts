@@ -1925,6 +1925,14 @@ export class AgentRuntime {
     return (await this.readyDirectory()).codexSpeedTiers(provider, model);
   }
 
+  async getSubagentCodexSpeedTiers(): Promise<CodexSpeedTier[]> {
+    const directory = await this.readyDirectory();
+    const poolTiers = await Promise.all(directory.availableSubagentModels().map(({ model }) =>
+      directory.codexSpeedTiers(model.provider, model.id).catch((): CodexSpeedTier[] => [])));
+    const supported = new Set(poolTiers.flat());
+    return (["priority", "ultrafast"] as const).filter(tier => supported.has(tier));
+  }
+
   async getUsageLimits(provider: string): Promise<UsageLimits | null> {
     const directory = await this.readyDirectory();
     return directory.usageLimits(provider);

@@ -287,6 +287,7 @@ export class SessionHost {
     });
     ipcMain.handle(IpcChannel.getCatalog, () => this.runtime.getCatalog());
     ipcMain.handle(IpcChannel.refreshCatalog, () => this.runtime.refreshCatalog());
+    ipcMain.handle(IpcChannel.subagentCodexSpeedTiers, () => this.runtime.getSubagentCodexSpeedTiers());
     ipcMain.handle(IpcChannel.codexSpeedTiers, (_event, provider: unknown, model: unknown) =>
       this.runtime.getCodexSpeedTiers(parseId(provider, "提供方"), parseId(model, "模型")));
     ipcMain.handle(IpcChannel.setCodexSpeed, async (_event, provider: unknown, model: unknown, speed: unknown, rawConversation: unknown) => {

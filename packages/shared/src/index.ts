@@ -127,6 +127,7 @@ export const IpcChannel = {
   refreshCatalog: "models:refresh-catalog",
   usageLimits: "models:usage-limits",
   codexSpeedTiers: "models:codex-speed-tiers",
+  subagentCodexSpeedTiers: "models:subagent-codex-speed-tiers",
   setCodexSpeed: "models:set-codex-speed",
   setSubagentCodexSpeed: "models:set-subagent-codex-speed",
   selectModel: "models:select",
@@ -3371,6 +3372,7 @@ export interface VelaApi extends McpApi, PluginApi, HooksApi {
   refreshCatalog(): Promise<ModelRefreshResult>;
   /** 读取订阅额度；不支持或没有登录时返回 null，网络等临时失败会抛错。 */
   getCodexSpeedTiers(provider: string, model: string): Promise<CodexSpeedTier[]>;
+  getSubagentCodexSpeedTiers(): Promise<CodexSpeedTier[]>;
   setCodexSpeed(provider: string, model: string, speed: CodexSpeed, conversationId?: string): Promise<AppState>;
   setSubagentCodexSpeed(speed: CodexSpeed, conversationId: string): Promise<AppState>;
   getUsageLimits(provider: string): Promise<UsageLimits | null>;

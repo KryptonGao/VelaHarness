@@ -238,6 +238,23 @@ test("both child kinds default to standard, use only their chat's setting, and r
   for (const child of children) assert.equal(requestFor(bodies, `Restored ${child.kind} reply`).service_tier, "ultrafast");
 });
 
+test("subagent speed choices come only from available models in the configured pool", async t => {
+  const { runtime, provider, model, lookups } = await setupCodex(t);
+  const settings = { ...await runtime.getAgentSettings(), provider, modelId: model };
+  const unsupported = (await runtime.getCatalog()).models.find(item => item.provider === provider && item.available && item.id !== model);
+  assert.ok(unsupported);
+  await runtime.saveAgentSettings({ ...settings, subagentModels: [] });
+  assert.deepEqual(await runtime.getSubagentCodexSpeedTiers(), []);
+  assert.equal(lookups(), 0);
+  const pool = [{ provider, modelId: unsupported.id }, { provider: "unavailable", modelId: model }];
+  await runtime.saveAgentSettings({ ...settings, subagentModels: pool });
+  assert.deepEqual(await runtime.getSubagentCodexSpeedTiers(), []);
+  await runtime.saveAgentSettings({ ...settings, subagentModels: [...pool, { provider, modelId: model }] });
+  assert.deepEqual(await runtime.getSubagentCodexSpeedTiers(), ["priority", "ultrafast"]);
+  await runtime.saveAgentSettings({ ...settings, subagentModels: [] });
+  assert.deepEqual(await runtime.getSubagentCodexSpeedTiers(), []);
+});
+
 test("child speed checks the actual model, not the root's supported tier", { timeout: 15_000 }, async t => {
   const { runtime, cwd, provider, model, bodies, spawnOnNextPrompt } = await setupCodex(t);
   const unsupported = (await runtime.getCatalog()).models.find(item => item.provider === provider && item.available && item.id !== model);
@@ -266,6 +283,7 @@ test("the same child model uses the catalog of the account that sends its reques
   });
   const settings = await runtime.getAgentSettings();
   await runtime.saveAgentSettings({ ...settings, provider, modelId: model, subagentModels: [{ provider: secondary, modelId: model }] });
+  assert.deepEqual(await runtime.getSubagentCodexSpeedTiers(), ["ultrafast"]);
   const { conversationId } = await runtime.createRunConversation({ cwd, sandboxMode: "full", model: { provider, id: model } });
   await runtime.setSubagentCodexSpeed("ultrafast", conversationId);
   spawnOnNextPrompt([{ agent: "explore", task: "Child on secondary account", model: `${secondary}/${model}` }, { agent: "general", task: "Child on primary account" }]);
