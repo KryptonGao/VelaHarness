@@ -66,6 +66,7 @@ interface LastUsedSelection {
   modelId: string | null;
   thinkingLevel: ThinkingLevel;
   codexSpeed?: CodexSpeed;
+  subagentCodexSpeed?: CodexSpeed;
 }
 
 const maxInstructionLength = 4000;
@@ -356,16 +357,22 @@ export class ModelDirectory {
     return this.lastUsed.codexSpeed;
   }
 
-  async rememberLastUsed(provider: string, modelId: string, thinkingLevel: ThinkingLevel, codexSpeed?: CodexSpeed): Promise<void> {
+  lastUsedSubagentCodexSpeed(): CodexSpeed | undefined {
+    return this.lastUsed.subagentCodexSpeed;
+  }
+
+  async rememberLastUsed(provider: string, modelId: string, thinkingLevel: ThinkingLevel,
+    { codexSpeed, subagentCodexSpeed }: Pick<LastUsedSelection, "codexSpeed" | "subagentCodexSpeed"> = {}): Promise<void> {
     if (
       this.lastUsed.provider === provider &&
       this.lastUsed.modelId === modelId &&
       this.lastUsed.thinkingLevel === thinkingLevel &&
-      this.lastUsed.codexSpeed === codexSpeed
+      this.lastUsed.codexSpeed === codexSpeed &&
+      this.lastUsed.subagentCodexSpeed === subagentCodexSpeed
     ) {
       return;
     }
-    this.lastUsed = { provider, modelId, thinkingLevel, codexSpeed };
+    this.lastUsed = { provider, modelId, thinkingLevel, codexSpeed, subagentCodexSpeed };
     if (this.readOnly) return;
     await this.writeSelection();
   }
@@ -897,7 +904,10 @@ function readLastUsed(value: unknown): LastUsedSelection {
   const thinkingLevel = typeof record.thinkingLevel === "string" && isThinkingLevel(record.thinkingLevel)
     ? record.thinkingLevel
     : defaultThinkingLevel;
-  return { provider, modelId, thinkingLevel, codexSpeed: isCodexSpeed(record.codexSpeed) ? record.codexSpeed : undefined };
+  return { provider, modelId, thinkingLevel,
+    codexSpeed: isCodexSpeed(record.codexSpeed) ? record.codexSpeed : undefined,
+    subagentCodexSpeed: isCodexSpeed(record.subagentCodexSpeed) ? record.subagentCodexSpeed : undefined,
+  };
 }
 
 /** 读取模型池：去重、丢弃格式不对的项。strict 时（来自界面的保存）格式不对或超过上限直接报错。 */

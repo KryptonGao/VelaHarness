@@ -72,7 +72,7 @@ describe("new conversation selection settings", () => {
     const provider = "openai-codex@work";
     const model = "gpt-test";
     for (const speed of ["priority", "ultrafast", "standard"] as const) {
-      await directory.rememberLastUsed(provider, model, "high", speed);
+      await directory.rememberLastUsed(provider, model, "high", { codexSpeed: speed });
       assert.equal((await ModelDirectory.open(dir)).lastUsedCodexSpeed(), speed);
     }
     for (const codexSpeed of [undefined, "unknown"]) {
@@ -80,6 +80,24 @@ describe("new conversation selection settings", () => {
       const reopened = await ModelDirectory.open(dir);
       assert.equal(reopened.lastUsedThinkingLevel(), "high");
       assert.equal(reopened.lastUsedCodexSpeed(), undefined);
+    }
+  });
+
+  it("persists child speed independently and ignores missing or invalid child tiers", async () => {
+    const dir = await tempDir();
+    const directory = await ModelDirectory.open(dir);
+    for (const subagentCodexSpeed of ["priority", "ultrafast", "standard"] as const) {
+      await directory.rememberLastUsed("openai-codex", "gpt-test", "high", { codexSpeed: "priority", subagentCodexSpeed });
+      const reopened = await ModelDirectory.open(dir);
+      assert.equal(reopened.lastUsedSubagentCodexSpeed(), subagentCodexSpeed);
+      assert.equal(reopened.lastUsedCodexSpeed(), "priority");
+    }
+    for (const subagentCodexSpeed of [undefined, "unknown"]) {
+      const lastUsed = { provider: "openai-codex", modelId: "gpt-test", thinkingLevel: "high", codexSpeed: "priority", subagentCodexSpeed };
+      await writeFile(join(dir, "selection.json"), JSON.stringify({ lastUsed }));
+      const reopened = await ModelDirectory.open(dir);
+      assert.equal(reopened.lastUsedSubagentCodexSpeed(), undefined);
+      assert.equal(reopened.lastUsedCodexSpeed(), "priority");
     }
   });
 

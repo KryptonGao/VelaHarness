@@ -145,6 +145,33 @@ test("last-used chats inherit the Codex tier in both the snapshot and the outgoi
   assert.equal((await runtime.createConversation(cwd)).codexSpeed, undefined);
 });
 
+test("new chats copy the last-used subagent speed, including after restart and when turned off", async t => {
+  const { runtime, cwd, provider, model, openRuntime } = await setupCodex(t);
+  const settings = { ...await runtime.getAgentSettings(), provider, modelId: model };
+  await runtime.saveAgentSettings({ ...settings, newConversationSelection: "lastUsed" });
+  const first = await runtime.createConversation(cwd);
+  assert.ok(first.id);
+  await runtime.setSubagentCodexSpeed("priority", first.id);
+  const next = await runtime.createConversation(cwd);
+  assert.ok(next.id);
+  assert.equal(next.subagentCodexSpeed, "priority");
+  assert.equal(next.codexSpeed, undefined);
+  await runtime.setSubagentCodexSpeed("ultrafast", next.id);
+  await runtime.dispose();
+
+  const restored = openRuntime();
+  const fresh = await restored.createConversation(cwd);
+  assert.ok(fresh.id);
+  assert.equal(fresh.subagentCodexSpeed, "ultrafast");
+  assert.equal(restored.getSnapshot(first.id).subagentCodexSpeed, "priority");
+  await restored.setSubagentCodexSpeed("standard", fresh.id);
+  assert.equal((await restored.createConversation(cwd)).subagentCodexSpeed, "standard");
+  await restored.switchConversation(next.id);
+  await restored.saveAgentSettings({ ...settings, newConversationSelection: "default" });
+  assert.equal((await restored.createConversation(cwd)).subagentCodexSpeed, "standard");
+  assert.equal(restored.getSnapshot(next.id).subagentCodexSpeed, "ultrafast");
+});
+
 test("re-entering a chat restores its last send, not an unsent picker change or another chat's model", async t => {
   const { runtime, cwd, provider, model, bodies, openRuntime } = await setupCodex(t);
   const other = (await runtime.getCatalog()).models.find(item => item.provider === provider && item.available && item.id !== model)!;

@@ -373,6 +373,17 @@ interface ConversationSelection {
   model: Model<Api> | undefined;
   thinkingLevel: ThinkingLevel;
   codexSpeed?: CodexSpeed;
+  subagentCodexSpeed?: CodexSpeed;
+}
+
+interface ChatEntryOptions {
+  hasWorkspace?: boolean;
+  worktree?: ConversationWorktree;
+  activate?: boolean;
+  sessionManager?: SessionManager;
+  title?: string;
+  mode?: InteractionMode;
+  instructions?: string;
 }
 
 /**
@@ -774,9 +785,7 @@ export class AgentRuntime {
   async createConversation(cwd: string, options: { hasWorkspace?: boolean; activate?: boolean; worktree?: ConversationWorktree } = {}): Promise<SessionSnapshot> {
     return this.exclusive(async () => {
       await this.ready();
-      // 新对话可能沿用「上次使用」,所以先把当前对话正在用的选择记下来。
-      await this.rememberSelection();
-      const entry = this.addEntry(cwd, options);
+      const entry = await this.addChatEntry(cwd, options);
       await this.startInternal(entry);
       return this.getSnapshot(entry.id);
     });
@@ -1291,8 +1300,7 @@ export class AgentRuntime {
       if (options.latestPrompt) branched.appendCustomEntry(promptSealRequestEntryType, { reason: "latest" });
       copyTurnTimings(sourceTimings, branched);
       const branchedSources = transcriptSourcesFromProjection(branched.buildSessionProjection());
-      await this.rememberSelection();
-      const entry = this.addEntry(source.snapshot.cwd, {
+      const entry = await this.addChatEntry(source.snapshot.cwd, {
         hasWorkspace: source.hasWorkspace,
         ...(source.worktree ? { worktree: source.worktree } : {}),
         sessionManager: branched,
@@ -1905,8 +1913,7 @@ export class AgentRuntime {
         this.emitStatus(entry);
         return this.getSnapshot();
       }
-      await this.rememberSelection();
-      const entry = this.addEntry(cwd, { hasWorkspace });
+      const entry = await this.addChatEntry(cwd, { hasWorkspace });
       return this.startInternal(entry);
     });
   }
@@ -1992,7 +1999,7 @@ export class AgentRuntime {
       const level = clampToModel(model, this.liveThinking(directory, conversationId));
       await this.applyModel(model, level, conversationId);
       const snapshot = this.getSnapshot(conversationId);
-      await directory.rememberLastUsed(model.provider, model.id, level, snapshot.codexSpeed);
+      await directory.rememberLastUsed(model.provider, model.id, level, snapshot);
       return snapshot;
     });
   }
@@ -2020,6 +2027,7 @@ export class AgentRuntime {
     if ((entry.snapshot.subagentCodexSpeed ?? "standard") !== speed) {
       entry.subagentCodexSpeedRevision = (entry.subagentCodexSpeedRevision ?? 0) + 1;
       this.patchEntry(entry, { subagentCodexSpeed: speed });
+      await this.exclusive(() => this.rememberSelection(entry));
     }
     return this.getSnapshot(conversationId);
   }
@@ -2035,7 +2043,7 @@ export class AgentRuntime {
       if (active?.session) this.setEntryThinking(active, model, next);
       if (active?.recipeExecution) active.recipeExecution = { ...active.recipeExecution, thinkingLevel: next };
       if (active) this.syncFromSession(active);
-      if (model) await directory.rememberLastUsed(model.provider, model.id, next, active?.snapshot.codexSpeed);
+      if (model) await directory.rememberLastUsed(model.provider, model.id, next, active?.snapshot);
       return this.getSnapshot(conversationId);
     });
   }
@@ -3220,17 +3228,17 @@ export class AgentRuntime {
     return this.activeId ? this.conversations.get(this.activeId) ?? null : null;
   }
 
+  private async addChatEntry(cwd: string, options: ChatEntryOptions): Promise<Conversation> {
+    await this.rememberSelection();
+    const { subagentCodexSpeed } = this.conversationSelection(await this.readyDirectory());
+    return this.addEntry(cwd, { ...options, subagentCodexSpeed });
+  }
+
   /** 登记一个新对话并激活;会话本身的启动由调用方负责。 */
   private addEntry(
     cwd: string,
-    options: {
-      hasWorkspace?: boolean;
-      worktree?: ConversationWorktree;
-      activate?: boolean;
-      sessionManager?: SessionManager;
-      title?: string;
-      mode?: InteractionMode;
-      instructions?: string;
+    options: ChatEntryOptions & {
+      subagentCodexSpeed?: CodexSpeed;
       reservedId?: string;
       recipeRunId?: string;
       recipeExecution?: RecipeExecution;
@@ -3240,6 +3248,7 @@ export class AgentRuntime {
     // 空对话会在强制退出后的重启中被当作已清理会话丢掉。
     const sessionManager = options.sessionManager ?? createPersistedSession(cwd, this.sessionDir(), options.reservedId);
     const snapshot = this.createSnapshot("starting", cwd);
+    snapshot.subagentCodexSpeed = options.subagentCodexSpeed;
     if (options.title) snapshot.title = options.title;
     if (options.mode) snapshot.mode = options.mode;
     if (options.recipeExecution) snapshot.sandboxMode = options.recipeExecution.sandboxMode;
@@ -3543,6 +3552,7 @@ export class AgentRuntime {
           model: lastUsed,
           thinkingLevel: clampToModel(lastUsed, directory.lastUsedThinkingLevel()),
           codexSpeed: directory.lastUsedCodexSpeed(),
+          subagentCodexSpeed: directory.lastUsedSubagentCodexSpeed(),
         };
       }
     }
@@ -3592,7 +3602,7 @@ export class AgentRuntime {
     const session = entry?.session;
     if (!entry || !this.directory || !session?.model) return;
     await this.directory.rememberLastUsed(session.model.provider, session.model.id,
-      entry.ultra ? "ultra" : session.thinkingLevel, entry.snapshot.codexSpeed);
+      entry.ultra ? "ultra" : session.thinkingLevel, entry.snapshot);
   }
 
   private async applySavedModel(): Promise<void> {
@@ -5322,8 +5332,7 @@ export class AgentRuntime {
   /** fresh 策略：新开一个只带原始目标与已批准方案的对话，不继承规划阶段的搜索与 reasoning。 */
   private async startFreshExecution(source: Conversation, plan: ProposedPlanItem): Promise<Conversation> {
     await this.ready();
-    await this.rememberSelection();
-    const entry = this.addEntry(source.snapshot.cwd, {
+    const entry = await this.addChatEntry(source.snapshot.cwd, {
       hasWorkspace: source.hasWorkspace,
       title: freshExecutionTitle(source.snapshot.title),
       mode: "agent",
