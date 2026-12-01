@@ -757,17 +757,19 @@
 /* 回复正文的内联文件引用 */
 .md-content .code-file-ref {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   max-width: 100%;
-  vertical-align: text-bottom;
-  border-radius: 4px;
-  padding: 0.08em 0.35em;
-  background: var(--bg-hover);
-  color: var(--text-primary);
-  font: 400 calc(14px * var(--code-scale))/1.35 var(--font-mono);
+  vertical-align: baseline;
+  border-radius: 2px;
+  padding: 0 0.15em;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: normal;
   white-space: nowrap;
 }
 .md-content .code-file-ref .file-type-icon {
+  align-self: center;
   width: 1em;
   height: 1em;
   margin: 0;
@@ -782,7 +784,8 @@
 .md-content .code-file-ref:hover,
 .md-content .code-file-ref:focus-visible {
   color: var(--accent-blue);
-  background: color-mix(in srgb, var(--accent-blue) var(--tint-strong), var(--bg-card-surface));
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 /* 每轮回复之后的文件统计卡片 */
