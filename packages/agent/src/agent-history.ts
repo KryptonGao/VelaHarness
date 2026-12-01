@@ -101,6 +101,7 @@ export function recoverLegacyAgents(messages: readonly AgentMessage[], conversat
       continue;
     }
     if (message.role !== "toolResult" && message.role !== "custom") continue;
+    if (message.role === "toolResult" && (message.isError || !["spawn_agent", "send_message", "followup_task"].includes(message.toolName))) continue;
     if (message.role === "custom" && message.customType !== "vela_agent_result") continue;
     const details = object(message.details);
     if (!details || typeof details.agentId !== "string" || typeof details.path !== "string") continue;

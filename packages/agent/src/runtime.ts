@@ -111,6 +111,7 @@ import { clipTitle, normalizeManualConversationTitle, requestConversationTitle }
 import { parseAiTextRequest, TextAssistService } from "./text-assist";
 import { ConversationStore } from "./conversation-store";
 import { lastAssistantModel, legacyAgentTranscript, recoverLegacyAgents, storedAgentInfo, type StoredAgent } from "./agent-history";
+import { copyBranchAgents, rebaseAgentCheckpoint, type AgentCheckpoint } from "./branch-agents";
 import { createPersistedSession, lastSentModel, sentModelEntryType } from "./session-persistence";
 import { copyTurnTimings, readTurnTimings, turnTimingEntryType } from "./turn-timing";
 import {
@@ -349,14 +350,12 @@ export interface WaitForIdleOptions {
   includeBackgroundShells?: boolean;
 }
 
-interface RewindMetadata {
+interface RewindMetadata extends AgentCheckpoint {
   plans: ProposedPlanItem[];
   latestProposedPlanId: string | null;
   executionPlans: ExecutionPlan[];
   activeExecutionPlanId: string | null;
   goal: ConversationGoal | null;
-  agents: StoredAgent[];
-  agentLeaves: Record<string, string | null>;
 }
 
 interface PendingInstruction {
@@ -381,6 +380,7 @@ interface ChatEntryOptions {
   worktree?: ConversationWorktree;
   activate?: boolean;
   sessionManager?: SessionManager;
+  storedAgents?: StoredAgent[];
   title?: string;
   mode?: InteractionMode;
   instructions?: string;
@@ -1265,27 +1265,28 @@ export class AgentRuntime {
       await this.ready();
       const source = this.conversations.get(conversationId);
       if (!source) throw new Error("对话不存在或已结束");
-      if (source.driving || source.session?.isStreaming) throw new Error("回复进行中，不能分支到新聊天");
       if (options.latestPrompt && !usesVelaPrompt(this.promptProfile)) throw new Error("当前系统提示档位不能锁定提示词，请先选择 Vela 档位");
       const sessionFile = source.sessionFile;
       if (!sessionFile) throw new Error("这个对话还没有可以分支的回复");
+      const sourceCheckpoints = this.checkpoints(source);
+      const points = await sourceCheckpoints.list();
+      if (source.driving || source.session?.isStreaming) throw new Error("回复进行中，不能分支到新聊天");
       // 分支会改写调用方管理器的会话文件,所以在独立的临时管理器上创建。
       const manager = SessionManager.open(sessionFile, this.sessionDir(), source.snapshot.cwd);
       const sources = transcriptSourcesFromProjection(manager.buildSessionProjection());
       const leaf = branchLeafForTurn(sources, turnIndex);
       if (!leaf) throw new Error("找不到要分支的回复");
+      const next = sources.filter(source => source.message.role === "user" && isVisibleTranscriptMessage(source.message))[turnIndex + 1];
       const sourceBranch = manager.getBranch();
       const sourceTimings = readTurnTimings(sourceBranch);
-      const sourceCheckpoints = this.checkpoints(source);
-      const points = await sourceCheckpoints.list();
+      const nextPoint = next?.entryId ? points.find(point => point.userEntryId === next.entryId) : undefined;
       if (options.restoreFiles) {
         // 工作区文件回到这一轮之后：撤销其后各轮的改动；原对话历史保留，但它之后的文件改动不再在工作区里。
         this.assertWorkspaceIdle(source.snapshot.cwd);
-        const next = this.visibleUserSources(manager)[turnIndex + 1];
         if (next) {
           const position = sourceBranch.findIndex(item => item.id === next.entryId);
           const later = new Set(sourceBranch.slice(position).map(item => item.id));
-          if (!points.some(point => point.userEntryId === next.entryId)) throw new Error("下一轮没有单独的文件检查点，无法把文件恢复到这一轮之后");
+          if (!nextPoint) throw new Error("下一轮没有单独的文件检查点，无法把文件恢复到这一轮之后");
           const selected = sourceBranch.flatMap(item => later.has(item.id) ? points.filter(point => point.userEntryId === item.id) : []);
           this.rewindingWorkspaces.add(source.snapshot.cwd);
           try { await sourceCheckpoints.restore(selected); }
@@ -1299,9 +1300,16 @@ export class AgentRuntime {
       const branched = SessionManager.open(branchedFile, this.sessionDir(), source.snapshot.cwd);
       if (options.latestPrompt) branched.appendCustomEntry(promptSealRequestEntryType, { reason: "latest" });
       copyTurnTimings(sourceTimings, branched);
-      const branchedSources = transcriptSourcesFromProjection(branched.buildSessionProjection());
+      const projection = branched.buildSessionProjection();
+      const targetId = branched.getSessionId();
+      const storedAgents = copyBranchAgents({
+        current: source.storedAgents, messages: projection.messages,
+        targetId, targetDir: this.childSessionDir(targetId), cwd: source.snapshot.cwd,
+        beforeTimestamp: next ? next.timestamp ?? 0 : undefined, checkpoint: nextPoint?.metadata,
+      });
       const entry = await this.addChatEntry(source.snapshot.cwd, {
         hasWorkspace: source.hasWorkspace,
+        storedAgents,
         ...(source.worktree ? { worktree: source.worktree } : {}),
         sessionManager: branched,
         title: branchTitle(source.snapshot.title),
@@ -1315,14 +1323,13 @@ export class AgentRuntime {
         entry.latestProposedPlanId = source.latestProposedPlanId;
         this.syncPlanState(entry);
       }
-      // 分叉保留到这一轮为止的检查点，新聊天也能回退这些轮次。子代理与执行进度不随分支复制，
-      // 所以元数据里也去掉它们，回退时不会改写原对话的子代理会话。
       const kept = new Set(branched.getEntries().map(item => item.id));
+      const copies = new Map(storedAgents.map(agent => [agent.id, agent]));
       await sourceCheckpoints.copyTo(this.checkpoints(entry),
         points.filter(point => point.userEntryId && kept.has(point.userEntryId) && (point.leaf === null || kept.has(point.leaf))),
-        metadata => ({ ...metadata, executionPlans: [], activeExecutionPlanId: null, goal: null, agents: [], agentLeaves: {} }));
+        metadata => ({ ...metadata, executionPlans: [], activeExecutionPlanId: null, goal: null, ...rebaseAgentCheckpoint(metadata, copies) }));
       this.traces.fork(source.id, entry.id, turnIndex);
-      this.store.update(entry.id, countTranscriptActivity(branchedSources));
+      this.store.update(entry.id, countTranscriptActivity(transcriptSourcesFromProjection(projection)));
       return this.startInternal(entry);
     });
   }
@@ -3290,8 +3297,8 @@ export class AgentRuntime {
       generation: { stepStartedAt: null, firstTokenAt: null, outputTokens: 0, elapsedMs: 0 },
       archivedAt: null,
       control: null,
-      storedAgents: [],
-      agentMutationsSeen: new Set(),
+      storedAgents: options.storedAgents ?? [],
+      agentMutationsSeen: new Set(options.storedAgents?.filter(agent => agent.mutated).map(agent => agent.id)),
     };
     this.conversations.set(entry.id, entry);
     if (options.activate !== false) this.activeId = entry.id;
@@ -3421,7 +3428,7 @@ export class AgentRuntime {
         }, {
           name: "vela-subagent-models",
           hidden: true,
-          factory: this.subagentModelsExtension(),
+          factory: this.subagentModelsExtension(entry),
         }, ...(this.options.scheduledTasks ? [{ name: "vela-scheduled-tasks-clock", hidden: true,
           factory: scheduledTaskClockExtension,
         }] : []), ...mcp.factories(),
@@ -4382,7 +4389,7 @@ export class AgentRuntime {
   }
 
   /** Advertise current choices for both explicitly selected and inherited models. */
-  private subagentModelsExtension(callerKind?: SubagentKind): ExtensionFactory {
+  private subagentModelsExtension(entry: Conversation, callerId = entry.id, callerKind?: SubagentKind): ExtensionFactory {
     return ((pi) => { pi.on("before_agent_start", (event, ctx) => {
       const options = this.subagentModelOptions();
       const inherited = ctx.model;
@@ -4392,9 +4399,13 @@ export class AgentRuntime {
         subagentModelsPrompt(options),
         customSubagentsPrompt(callerKind === "explore" ? profiles.filter(profile => profile.permission === "explore") : profiles),
       ];
-      if (canSpawn) messages.push(this.directory?.selection.subagentNamingStyle === "artistic"
-        ? "Artistic subagent naming is enabled: choose a real scientist, artist, or other notable figure whose work fits the delegated task. Set spawn_agent.name to their short English name regardless of the conversation language (e.g. Turing for algorithms). Use the returned id or path for follow-ups."
-        : "Practical subagent naming is enabled: set spawn_agent.name to a short English module or role name for the task, such as database or test-review, regardless of the conversation language.");
+      if (canSpawn) {
+        messages.push(this.directory?.selection.subagentNamingStyle === "artistic"
+          ? "Artistic subagent naming is enabled: choose a real scientist, artist, or other notable figure whose work fits the delegated task. Set spawn_agent.name to their short English name regardless of the conversation language (e.g. Turing for algorithms). Use the returned id or path for follow-ups."
+          : "Practical subagent naming is enabled: set spawn_agent.name to a short English module or role name for the task, such as database or test-review, regardless of the conversation language.");
+        const taken = entry.control?.reservedNames(callerId);
+        if (taken?.length) messages.push(`Choose a fresh name for a new agent. These names are already in use: ${JSON.stringify(taken)}.`);
+      }
       if (inherited) {
         const levels = options.find(ref => ref.provider === inherited.provider && ref.modelId === inherited.id)?.thinkingLevels
           ?? thinkingLevelsFor(inherited);
@@ -4488,7 +4499,7 @@ export class AgentRuntime {
         ...(input.kind === "explore" ? [{ name: "vela-explore", hidden: true, factory: createExploreGuardExtension() }] : []),
         { name: "vela-global-prompt", hidden: true, factory: this.globalPromptExtension() },
         { name: "vela-task-budget", hidden: true, factory: createTaskBudgetExtension(() => entry.budget?.exhausted === true) },
-        { name: "vela-subagent-models", hidden: true, factory: this.subagentModelsExtension(input.kind) },
+        { name: "vela-subagent-models", hidden: true, factory: this.subagentModelsExtension(entry, input.agentId, input.kind) },
         ...(input.beforeToolCall ? [{ name: "vela-agent-pause", hidden: true, factory: createAgentPauseExtension(input.beforeToolCall) }] : []),
         { name: "vela-hooks", hidden: true, factory: this.hooksExtension(entry, input.agentId, input.kind) },
         { name: "vela-memory", hidden: true, factory: this.memoryExtension(entry, input.agentId, assembly) },

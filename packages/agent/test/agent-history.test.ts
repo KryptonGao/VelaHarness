@@ -77,12 +77,16 @@ describe("子代理历史恢复", () => {
     const dir = await mkdtemp(join(tmpdir(), "vela-harness-sdk-history-"));
     const runtimes: AgentRuntime[] = [];
     const failures: Error[] = [];
+    const branchTurn = "核对分支中的子代理名称";
+    let branchMessages = "";
     const server = createServer(async (request, response) => {
       try {
         let source = "";
         for await (const chunk of request) source += chunk;
         const body = JSON.parse(source);
         const isChild = Boolean(body.tools?.length) && !body.tools.some((tool: { function: { name: string } }) => tool.function.name === "write");
+        const messages = JSON.stringify(body.messages);
+        if (!isChild && body.tools?.length && messages.includes(branchTurn)) branchMessages = messages;
         const calls = body.messages.flatMap((message: { tool_calls?: Array<{ function: { name: string } }> }) => message.tool_calls ?? []);
         let delta: Record<string, unknown>;
         let finish = "stop";
@@ -180,6 +184,10 @@ describe("子代理历史恢复", () => {
         assert.equal(message.provider, "local-history-test");
       }
       assert.equal(restarted.getAgents(id).find((item) => item.id === child.id)?.historyIncomplete, false);
+      const branchId = (await restarted.branchConversation(id, 0)).id!;
+      await restarted.prompt(branchId, branchTurn);
+      assert.match(branchMessages, /These names are already in use: \[[^\]]*Herodotus/);
+      assert.deepEqual(failures, []);
     } finally {
       runtimes.forEach((runtime) => runtime.dispose());
       server.closeAllConnections();
@@ -262,7 +270,10 @@ describe("子代理历史恢复", () => {
       { role: "custom", customType: "vela_agent_result", content: "自动回传结论", timestamp: 4,
         details: { agentId: "nested", path: "/root/test/nested", kind: "general", status: "completed" } },
     ] as unknown as AgentMessage[];
-    const recovered = recoverLegacyAgents(messages, "root");
+    const unrelated = { role: "toolResult", toolCallId: "other", toolName: "read", content: [], timestamp: 5,
+      details: { agentId: "not-a-child", path: "/root/other", kind: "general" } } as unknown as AgentMessage;
+    const recovered = recoverLegacyAgents([...messages, unrelated], "root");
+    assert.deepEqual(recovered.map(agent => agent.id), ["child", "nested"]);
     assert.equal(recovered[0]?.task, "查旧会话");
     assert.equal(recovered[0]?.finalText, "旧代理结论");
     assert.equal(recovered[0]?.steps[0]?.summary, "README.md");

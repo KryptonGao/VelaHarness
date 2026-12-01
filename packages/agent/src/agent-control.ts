@@ -799,13 +799,16 @@ export class AgentControl {
     return count;
   }
 
-  private uniqueName(parent: ManagedAgent, kind: SubagentKind, raw?: string, profileName?: string): string {
-    const agents = [...this.agents.values()];
+  reservedNames(parentId: string): string[] {
     const artistic = this.options.namingStyle?.() === "artistic";
-    const base = artistic ? artisticAgentName(raw)
+    return Array.from(this.agents.values(), agent => agent.info)
+      .filter(info => artistic || info.parentId === parentId).map(info => info.name);
+  }
+
+  private uniqueName(parent: ManagedAgent, kind: SubagentKind, raw?: string, profileName?: string): string {
+    const base = this.options.namingStyle?.() === "artistic" ? artisticAgentName(raw)
       : slug(raw) || slug(profileName) || (kind === "explore" ? "research" : "implementation");
-    const scope = artistic ? agents : agents.filter(agent => agent.info.parentId === parent.info.id);
-    const taken = new Set(scope.map(agent => agent.info.name.toLowerCase()));
+    const taken = new Set(this.reservedNames(parent.info.id).map(name => name.toLowerCase()));
     let name = base;
     for (let index = 2; taken.has(name.toLowerCase()); index++) name = `${base}-${index}`;
     return name;

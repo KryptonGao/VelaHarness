@@ -312,6 +312,18 @@ describe("branchLeafForTurn", () => {
     assert.equal(branchLeafForTurn(sources, 0), "r1");
   });
 
+  it("keeps late child reports in the root context without crossing into the next turn", () => {
+    const notice = (customType: string): AgentMessage => ({ role: "custom", customType, display: false, content: "child report", timestamp: 0 });
+    const sources = sourcesOf([
+      entry("user", user("first")), entry("reply", assistant("done")),
+      entry("message", notice("vela_agent_message")), entry("result", notice("vela_agent_result")),
+      entry("other", notice("vela_background_shell")), entry("next", user("second")),
+      entry("later", notice("vela_agent_result")),
+    ]);
+    assert.equal(branchLeafForTurn(sources, 0), "result");
+    assert.equal(branchLeafForTurn(sources, 1), null);
+  });
+
   it("returns null for missing turns and messages without an entry", () => {
     const sources = sourcesOf([entry("u1", user("只有一条"))]);
     assert.equal(branchLeafForTurn(sources, 5), null);

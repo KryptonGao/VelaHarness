@@ -124,8 +124,11 @@ export function branchLeafForTurn(sources: TranscriptSource[], turnIndex: number
   if (!leaf) return null;
   for (let next = target + 1; next < sources.length; next += 1) {
     const candidate = sources[next];
-    if (!candidate || candidate.message.role !== "toolResult") break;
-    leaf = candidate.entryId ?? leaf;
+    if (!candidate || candidate.message.role === "user") break;
+    const message = candidate.message;
+    if (message.role === "toolResult" || (message.role === "custom" && ["vela_agent_result", "vela_agent_message"].includes(message.customType))) {
+      leaf = candidate.entryId ?? leaf;
+    }
   }
   return leaf;
 }
