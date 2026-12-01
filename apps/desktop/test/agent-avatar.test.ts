@@ -8,6 +8,7 @@ import { createServer, type ViteDevServer } from "vite";
 import type { AgentInfo, ToolTrace } from "@vela/shared";
 import { agentAvatarDataUri, mainAgentAvatarUri } from "../src/renderer/components/agent-avatar.ts";
 import { indexAgentHistory } from "../src/renderer/agent-roster.ts";
+import { applyAgentStreamEvent, toUiMessage, type UiMessage } from "../src/renderer/hooks/useSession.ts";
 
 let server: ViteDevServer;
 let avatar: typeof import("../src/renderer/components/AgentAvatar.tsx");
@@ -69,9 +70,9 @@ function imageSources(html: string): string[] {
     });
 }
 
-function paneHtml(agent = first, agents = roster): string {
+function paneHtml(agent = first, agents = roster, messages: UiMessage[] = []): string {
   return workspace(createElement(pane.AgentPane, {
-    agent, agents, messages: [], conversationId: "avatar-fixture", onSwitch: noop, ensureMessages: noop, onControl: noop,
+    agent, agents, messages, conversationId: "avatar-fixture", onSwitch: noop, ensureMessages: noop, onControl: noop, onSend: async () => {},
   }), agents);
 }
 
@@ -124,6 +125,46 @@ describe("Bottts 子代理头像生成", () => {
       assert.ok(agentAvatarDataUri(`avatar-cache-churn-${index}`).startsWith("data:image/svg+xml;utf8,"));
     }
     assert.equal(agentAvatarDataUri(first.id), expected);
+  });
+});
+
+describe("子代理回传气泡", () => {
+  const parent = { ...first, name: "Hopper", path: "/root/Hopper" };
+  const child = { ...first, id: second.id, parentId: parent.id, name: "Liskov", path: "/root/Hopper/Liskov", depth: 2 };
+  const input = (text: string, inputSender?: string): UiMessage =>
+    ({ id: "report", role: "user", text, inputSender, thinking: "", tools: [] });
+  const notice = `[子代理 ${child.path} 已完成]`;
+  const report = `[${child.path} · general]`;
+  const raw = `${notice}\n\n${report}\n\n确认：使用 \`recorder.needsHistory\`。\n\n[备注] 保留正文。`;
+
+  it("实时和历史回传保留发送者、头像与 Markdown 正文，不重复渲染两行内部标记", () => {
+    const live = applyAgentStreamEvent({}, "chat", parent.id, { type: "user_message", text: raw, inputSender: child.path });
+    const restored = toUiMessage({ ...input(raw, child.path), timestamp: 1 });
+    for (const messages of [live.chat![parent.id]!, [restored]]) {
+      const html = paneHtml(parent, [parent, child], messages);
+      assert.equal(messages[0]!.text, raw);
+      assert.ok(html.includes(">Liskov</span>"));
+      assert.ok(imageSources(html).includes(agentAvatarDataUri(child.id)));
+      assert.ok(html.includes("<code>recorder.needsHistory</code>"));
+      assert.ok(html.includes("[备注] 保留正文。"));
+      assert.ok(!html.includes(notice));
+      assert.ok(!html.includes(report));
+    }
+  });
+
+  it("子会话启动失败时只移除状态行，留下具体错误", () => {
+    const failure = `[子代理 ${child.path} 失败]`;
+    const html = paneHtml(parent, [parent, child], [input(`${failure}\n\n无法创建会话`, child.path)]);
+    assert.ok(html.includes("无法创建会话"));
+    assert.ok(!html.includes(failure));
+  });
+
+  it("不移除用户、主代理、未知发送者或其他子代理引用的相同文本", () => {
+    for (const sender of ["user", "/root", undefined, "/root/other"]) {
+      const html = paneHtml(parent, [parent, child], [input(raw, sender)]);
+      assert.ok(html.includes(notice));
+      assert.ok(html.includes(report));
+    }
   });
 });
 

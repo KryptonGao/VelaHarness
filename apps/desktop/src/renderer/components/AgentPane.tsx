@@ -285,6 +285,15 @@ function VisibleAgentPane({
   );
 }
 
+function agentInputDisplayText(text: string, sender?: string): string {
+  if (!sender?.startsWith("/root/")) return text;
+  const notice = /^\[子代理 ([^\]\r\n]+) (?:已完成|已停止|失败)\](?:\r?\n){2}/.exec(text);
+  if (!notice || notice[1] !== sender) return text;
+  const body = text.slice(notice[0].length);
+  const report = /^\[([^\]\r\n]+) · (?:explore|general)\](?:\r?\n){2}/.exec(body);
+  return report?.[1] === sender ? body.slice(report[0].length) : body;
+}
+
 const AgentStreamMessage = memo(function AgentStreamMessage({
   message,
   senderAgent,
@@ -301,6 +310,7 @@ const AgentStreamMessage = memo(function AgentStreamMessage({
   useAppLocale();
   if (message.role === "user") {
     const sender = message.inputSender;
+    const body = agentInputDisplayText(message.text, sender);
     const label = sender === "/root" ? agentKindLabel("root") : sender === "user" ? tr("用户", "User")
       : senderAgent?.name ?? agentNameFromReference(sender);
     return (
@@ -314,7 +324,7 @@ const AgentStreamMessage = memo(function AgentStreamMessage({
               <span>{label}</span>
             </div>
           )}
-          {message.text ? <Markdown text={message.text} /> : null}
+          {body ? <Markdown text={body} /> : null}
         </div>
       </article>
     );
