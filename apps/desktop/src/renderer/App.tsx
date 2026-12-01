@@ -12,6 +12,7 @@ import { parseSearchQuery, type AgentInboxNavigation, type ConversationSearchHit
 import { searchJumpStore } from "./components/search-jump";
 import { AgentWorkspaceProvider } from "./components/AgentPanel";
 import { SessionChatView } from "./components/SessionChatView";
+import { LiquidGlassContext } from "./components/liquid-glass";
 import { ConversationDetailView } from "./components/ConversationDetailView";
 import { conversationDetails, isConversationDetail, isEmptyConversationView } from "./components/conversation-detail";
 import { ContextPanel } from "./components/ContextPanel";
@@ -1115,6 +1116,7 @@ export function App() {
   }
 
   return (
+    <LiquidGlassContext.Provider value={preferences.liquidGlassEnabled ? preferences.scheme : null}>
     <ThinkingGroupModeContext.Provider value={preferences.thinkingGroupMode}>
     <ThinkingActivityDelayContext.Provider value={preferences.thinkingActivityDelayEnabled ? preferences.thinkingActivityDelayMs : 0}>
     <ThinkingModelCatalogContext.Provider value={models.catalog?.models ?? []}>
@@ -1539,5 +1541,6 @@ export function App() {
     </ThinkingModelCatalogContext.Provider>
     </ThinkingActivityDelayContext.Provider>
     </ThinkingGroupModeContext.Provider>
+    </LiquidGlassContext.Provider>
   );
 }

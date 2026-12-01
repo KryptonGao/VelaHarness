@@ -33,7 +33,7 @@ function LimitControl({ label, display, minLabel, stops, value, min, max, step, 
   unit: string;
   disabled: boolean;
   onChange: (next: string) => void;
-  onCommit: () => void;
+  onCommit: (next?: string) => void;
 }) {
   const index = sliderIndex(stops, value);
   return (
@@ -52,7 +52,7 @@ function LimitControl({ label, display, minLabel, stops, value, min, max, step, 
             placeholder={placeholder}
             disabled={disabled}
             onChange={(event) => onChange(event.target.value)}
-            onBlur={onCommit}
+            onBlur={() => onCommit()}
           />
           <span aria-hidden="true">{unit}</span>
         </label>
@@ -65,7 +65,7 @@ function LimitControl({ label, display, minLabel, stops, value, min, max, step, 
         value={index}
         disabled={disabled}
         onChange={(next) => onChange(stopText(stops, next))}
-        onCommit={onCommit}
+        onCommit={(next) => onCommit(next === undefined ? undefined : stopText(stops, next))}
       />
       <div className="tb-ticks" aria-hidden="true">
         {Array.from({ length: stops.length + 1 }, (_, tick) => <i key={tick} data-on={tick <= index ? "true" : undefined} />)}
@@ -160,7 +160,7 @@ export function TaskBudgetFields({ text, value, disabled, onCommit }: {
         placeholder={text.taskBudgetNoLimit}
         disabled={inactive}
         onChange={setMinutes}
-        onCommit={() => void commit({ enabled, minutes, tokens, subagents, nested, cost, currency })}
+        onCommit={(next) => void commit({ enabled, minutes: next ?? minutes, tokens, subagents, nested, cost, currency })}
       />
       <LimitControl
         label={text.taskBudgetTokens}
@@ -175,7 +175,7 @@ export function TaskBudgetFields({ text, value, disabled, onCommit }: {
         placeholder={text.taskBudgetNoLimit}
         disabled={inactive}
         onChange={setTokens}
-        onCommit={() => void commit({ enabled, minutes, tokens, subagents, nested, cost, currency })}
+        onCommit={(next) => void commit({ enabled, minutes, tokens: next ?? tokens, subagents, nested, cost, currency })}
       />
       <div className="tb-limit" data-disabled={inactive ? "true" : undefined}>
         <div className="tb-limit-head">

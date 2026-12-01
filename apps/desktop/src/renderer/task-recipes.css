@@ -17,7 +17,10 @@
 .recipe-checkbox input { width: auto; }
 .recipe-path { display: flex; gap: 8px; }
 .recipe-path input { flex: 1; min-width: 0; }
+.recipe-path:has(> .vela-glass-switch) { align-items: center; flex-wrap: wrap; }
+.recipe-boolean-status { color: var(--text-secondary); }
 .recipe-page [aria-invalid=true] { border-color: var(--danger); }
+.recipe-page .vela-glass-switch[aria-invalid=true]:not(:focus-visible) { box-shadow: 0 0 0 1px var(--danger); }
 .recipe-errors { color: var(--danger); overflow-wrap: anywhere; }
 .recipe-warning { color: var(--text-primary); padding: 12px; border-left: 3px solid var(--accent-blue); background: var(--bg-surface-subtle); }
 .recipe-git { overflow-wrap: anywhere; font-family: var(--font-mono, monospace); font-size: calc(12px * var(--code-scale)); }
@@ -63,8 +66,8 @@
 .recipe-page-shell { container: recipes / inline-size; }
 .recipe-page { max-width: 960px; padding: 32px 40px 48px; }
 .recipe-page.is-editing { padding-top: 20px; }
-.recipe-page :is(button, input, select, textarea) { border-color: var(--border-subtle); border-radius: var(--radius-sm); }
-.recipe-page button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.recipe-page :is(button:not(:where(.vela-glass-switch)), input, select, textarea) { border-color: var(--border-subtle); border-radius: var(--radius-sm); }
+.recipe-page button:not(:where(.vela-glass-switch)) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .recipe-page .recipe-primary { border-color: transparent; }
 .recipe-page :is(input, select, textarea) { background: var(--bg-surface-subtle); }
 .recipe-page :is(input, textarea)::placeholder { color: var(--text-muted); opacity: .75; }

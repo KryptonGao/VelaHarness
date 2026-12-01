@@ -20,6 +20,7 @@ import {
   type UiStateDefinition,
   type UiValue,
 } from "@vela/shared";
+import { LiquidGlassSlider } from "../liquid-glass";
 import { BarChart, LineChart, PieChart } from "./charts";
 import { uiCopy } from "./copy";
 import { SvgDiagram } from "./diagrams";
@@ -136,12 +137,15 @@ function Slider({ props }: { props: Props }) {
   const max = definition?.max ?? Math.max(min + 100, 100);
   const raw = values[name];
   const value = typeof raw === "number" ? Math.min(Math.max(raw, min), max) : min;
+  const sliderProps = {
+    id, min, max, value, step: definition?.step ?? 1, disabled: props.disabled === true,
+    "aria-describedby": describedBy(id, props.description, null),
+    "aria-valuetext": `${formatUiNumber(value)}${props.unit ? ` ${str(props.unit)}` : ""}`,
+  };
   return <FieldFrame id={id} label={str(props.label)} description={str(props.description) || undefined}>
     <div className="iui-slider-row">
-      <input id={id} className="iui-slider" type="range" min={min} max={max} step={definition?.step ?? 1} value={value}
-        disabled={props.disabled === true} aria-describedby={describedBy(id, props.description, null)}
-        aria-valuetext={`${formatUiNumber(value)}${props.unit ? ` ${str(props.unit)}` : ""}`}
-        onChange={event => setValue(name, Number(event.target.value))} />
+      <LiquidGlassSlider {...sliderProps} className="iui-slider" onValueChange={next => setValue(name, next)}
+        fallback={<input {...sliderProps} className="iui-slider" type="range" onChange={event => setValue(name, Number(event.target.value))} />} />
       <output className="iui-slider-value" htmlFor={id}>{formatUiNumber(value)}{props.unit ? ` ${str(props.unit)}` : ""}</output>
     </div>
   </FieldFrame>;

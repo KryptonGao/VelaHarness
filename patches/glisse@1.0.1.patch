@@ -1,0 +1,296 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 52a6c1732df89df586ec53ac24c513f672db5bf6..988b55e5f770f1323d999724f9973fc232fcbde0 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -723,6 +723,11 @@ function tuning(style, shape, options) {
+ 		page
+ 	};
+ }
++function lensMapDensity(style) {
++	const scale = Number(style.getPropertyValue("--lg-lens-map-scale"));
++	const multiplier = Number.isFinite(scale) ? Math.min(3, Math.max(1, scale)) : 1;
++	return Math.min(devicePixelRatio || 1, 2) * multiplier;
++}
+ function fit(glass, options, sized = glass) {
+ 	const style = getComputedStyle(glass);
+ 	const shape = sized === glass ? shapeOf(glass, style) : shapeOf(sized);
+@@ -730,7 +735,7 @@ function fit(glass, options, sized = glass) {
+ 	const { width, height, radius } = shape;
+ 	const { reach, dispersion, page } = tuning(style, shape, options);
+ 	const shine = options.paintsLight ? 0 : options.shine === void 0 ? page : Math.sign(page) * options.shine;
+-	const density = Math.min(devicePixelRatio || 1, 2);
++	const density = lensMapDensity(style);
+ 	const theme = page < 0 && !options.paintsLight ? LIGHT : DARK;
+ 	const light = options.edgeWidth === void 0 ? theme : {
+ 		...theme,
+@@ -3617,8 +3622,7 @@ function profile(bezel, thickness) {
+ 		maximum
+ 	};
+ }
+-function selectionMaps(width, height, radius) {
+-	const density = Math.min(devicePixelRatio || 1, 2);
++function selectionMaps(width, height, radius, density) {
+ 	const bezel = clamp$4(Math.min(width, height) * .12, 4, 10);
+ 	const { samples, maximum } = profile(bezel, clamp$4(Math.min(width, height) * .2, 8, 24));
+ 	const canvas = document.createElement("canvas");
+@@ -3688,15 +3692,16 @@ function selectionMaps(width, height, radius) {
+ 		scale: maximum * 2
+ 	};
+ }
+-function selectionLens(width, height, radius) {
++function selectionLens(width, height, radius, density) {
+ 	const key = [
+ 		width,
+ 		height,
+-		radius
++		radius,
++		density
+ 	].join("-");
+ 	const cached = selections.get(key);
+ 	if (cached) return cached;
+-	const { displacement, highlight, brightHighlight, scale } = selectionMaps(width, height, radius);
++	const { displacement, highlight, brightHighlight, scale } = selectionMaps(width, height, radius, density);
+ 	const id = `glisse-selection-${selections.size}`;
+ 	const box = {
+ 		x: 0,
+@@ -3773,8 +3778,10 @@ function fitSelection(element, filtered) {
+ 	const width = element.offsetWidth;
+ 	const height = element.offsetHeight;
+ 	if (!width || !height) return;
+-	const corner = getComputedStyle(element).borderTopLeftRadius;
+-	const { filter, rim, brightRim } = selectionLens(width, height, Math.min(width / 2, height / 2, corner.endsWith("%") ? Math.min(width, height) * parseFloat(corner) / 100 : parseFloat(corner)));
++	const style = getComputedStyle(element);
++	const corner = style.borderTopLeftRadius;
++	const radius = Math.min(width / 2, height / 2, corner.endsWith("%") ? Math.min(width, height) * parseFloat(corner) / 100 : parseFloat(corner));
++	const { filter, rim, brightRim } = selectionLens(width, height, radius, lensMapDensity(style));
+ 	if (filtered) element.style.setProperty("--lg-filter", filter);
+ 	element.style.setProperty("--lg-rim", rim);
+ 	element.style.setProperty("--lg-rim-bright", brightRim);
+@@ -6395,7 +6402,7 @@ const SearchField = /* @__PURE__ */ (0, react.forwardRef)(function SearchField({
+ 		...props
+ 	});
+ });
+-const held = (at, moved) => moved || performance.now() - at >= 150;
++const held = (at, moved, threshold = 150) => moved || performance.now() - at >= threshold;
+ // src/internal/segments.tsx
+ const clamp$1 = (value, min, max) => Math.min(max, Math.max(min, value));
+ const keys = [
+@@ -6451,6 +6458,8 @@ function attach({ bar, glass, thumb, labels, lensed, lens, tint, row }, options,
+ 	let shown = false;
+ 	let settleFrame = 0;
+ 	let gesture = null;
++	const holdMs = Math.max(0, Number(bar.dataset.glisseHoldMs) || 0);
++	let holdTimer = 0;
+ 	const state = {
+ 		x: 0,
+ 		lift: 0
+@@ -6524,7 +6533,11 @@ function attach({ bar, glass, thumb, labels, lensed, lens, tint, row }, options,
+ 		glass.style.setProperty("--lg-x", `${clamp$1(x / (box.width / scale) * 100, 0, 100)}%`);
+ 		lens.style.setProperty("--lg-x", `${clamp$1((x - padding - inset - state.x) / width * 100, 0, 100)}%`);
+ 	};
++	const markLifted = () => {
++		bar.dataset.lifted = bar.dataset.refracting = lens.dataset.pressed = "";
++	};
+ 	const release = () => {
++		window.clearTimeout(holdTimer);
+ 		const old = gesture;
+ 		gesture = null;
+ 		delete bar.dataset.lifted;
+@@ -6556,12 +6569,19 @@ function attach({ bar, glass, thumb, labels, lensed, lens, tint, row }, options,
+ 			at: performance.now()
+ 		};
+ 		suppressClick = false;
+-		bar.dataset.lifted = "";
+-		bar.dataset.refracting = "";
++		if (holdMs) {
++			if (bar.hasAttribute("data-refracting")) {
++				delete bar.dataset.refracting;
++				lift.set(0, true);
++			}
++			holdTimer = window.setTimeout(() => {
++				markLifted();
++				lift.set(1);
++			}, holdMs);
++		} else markLifted();
+ 		delete bar.dataset.hidden;
+-		lens.dataset.pressed = "";
+ 		light(event, box, gesture.scale);
+-		move(gesture.anchor, true, !shown);
++		move(gesture.anchor, !holdMs, !shown);
+ 		shown = true;
+ 	};
+ 	const onPointerMove = (event) => {
+@@ -6570,7 +6590,7 @@ function attach({ bar, glass, thumb, labels, lensed, lens, tint, row }, options,
+ 			gesture.moved = true;
+ 			bar.setPointerCapture(event.pointerId);
+ 		}
+-		if (gesture.moved) move(position(event), true);
++		if (gesture.moved) move(position(event), bar.hasAttribute("data-lifted"));
+ 		light(event, gesture.box, gesture.scale);
+ 	};
+ 	const onPointerEnd = (event) => {
+@@ -6592,7 +6612,7 @@ function attach({ bar, glass, thumb, labels, lensed, lens, tint, row }, options,
+ 		}
+ 	};
+ 	const onTouchMove = (event) => {
+-		if (gesture && event.cancelable && held(gesture.at, gesture.moved)) event.preventDefault();
++		if (gesture && event.cancelable && held(gesture.at, gesture.moved, holdMs || undefined)) event.preventDefault();
+ 	};
+ 	const onClick = (event) => {
+ 		if (event.isTrusted && suppressClick && event.detail !== 0) {
+@@ -6660,6 +6680,7 @@ function attach({ bar, glass, thumb, labels, lensed, lens, tint, row }, options,
+ 		},
+ 		destroy() {
+ 			ready();
++			release();
+ 			cancelAnimationFrame(settleFrame);
+ 			x.stop();
+ 			lift.stop();
+diff --git a/dist/index.js b/dist/index.js
+index f985500f45208aeb180834e15fad1725853d956d..179440cc7288531bc1bd423029cff461a82dd7c0 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -722,6 +722,11 @@ function tuning(style, shape, options) {
+ 		page
+ 	};
+ }
++function lensMapDensity(style) {
++	const scale = Number(style.getPropertyValue("--lg-lens-map-scale"));
++	const multiplier = Number.isFinite(scale) ? Math.min(3, Math.max(1, scale)) : 1;
++	return Math.min(devicePixelRatio || 1, 2) * multiplier;
++}
+ function fit(glass, options, sized = glass) {
+ 	const style = getComputedStyle(glass);
+ 	const shape = sized === glass ? shapeOf(glass, style) : shapeOf(sized);
+@@ -729,7 +734,7 @@ function fit(glass, options, sized = glass) {
+ 	const { width, height, radius } = shape;
+ 	const { reach, dispersion, page } = tuning(style, shape, options);
+ 	const shine = options.paintsLight ? 0 : options.shine === void 0 ? page : Math.sign(page) * options.shine;
+-	const density = Math.min(devicePixelRatio || 1, 2);
++	const density = lensMapDensity(style);
+ 	const theme = page < 0 && !options.paintsLight ? LIGHT : DARK;
+ 	const light = options.edgeWidth === void 0 ? theme : {
+ 		...theme,
+@@ -3616,8 +3621,7 @@ function profile(bezel, thickness) {
+ 		maximum
+ 	};
+ }
+-function selectionMaps(width, height, radius) {
+-	const density = Math.min(devicePixelRatio || 1, 2);
++function selectionMaps(width, height, radius, density) {
+ 	const bezel = clamp$4(Math.min(width, height) * .12, 4, 10);
+ 	const { samples, maximum } = profile(bezel, clamp$4(Math.min(width, height) * .2, 8, 24));
+ 	const canvas = document.createElement("canvas");
+@@ -3687,15 +3691,16 @@ function selectionMaps(width, height, radius) {
+ 		scale: maximum * 2
+ 	};
+ }
+-function selectionLens(width, height, radius) {
++function selectionLens(width, height, radius, density) {
+ 	const key = [
+ 		width,
+ 		height,
+-		radius
++		radius,
++		density
+ 	].join("-");
+ 	const cached = selections.get(key);
+ 	if (cached) return cached;
+-	const { displacement, highlight, brightHighlight, scale } = selectionMaps(width, height, radius);
++	const { displacement, highlight, brightHighlight, scale } = selectionMaps(width, height, radius, density);
+ 	const id = `glisse-selection-${selections.size}`;
+ 	const box = {
+ 		x: 0,
+@@ -3772,8 +3777,10 @@ function fitSelection(element, filtered) {
+ 	const width = element.offsetWidth;
+ 	const height = element.offsetHeight;
+ 	if (!width || !height) return;
+-	const corner = getComputedStyle(element).borderTopLeftRadius;
+-	const { filter, rim, brightRim } = selectionLens(width, height, Math.min(width / 2, height / 2, corner.endsWith("%") ? Math.min(width, height) * parseFloat(corner) / 100 : parseFloat(corner)));
++	const style = getComputedStyle(element);
++	const corner = style.borderTopLeftRadius;
++	const radius = Math.min(width / 2, height / 2, corner.endsWith("%") ? Math.min(width, height) * parseFloat(corner) / 100 : parseFloat(corner));
++	const { filter, rim, brightRim } = selectionLens(width, height, radius, lensMapDensity(style));
+ 	if (filtered) element.style.setProperty("--lg-filter", filter);
+ 	element.style.setProperty("--lg-rim", rim);
+ 	element.style.setProperty("--lg-rim-bright", brightRim);
+@@ -6394,7 +6401,7 @@ const SearchField = /* @__PURE__ */ forwardRef(function SearchField({ icon = mag
+ 		...props
+ 	});
+ });
+-const held = (at, moved) => moved || performance.now() - at >= 150;
++const held = (at, moved, threshold = 150) => moved || performance.now() - at >= threshold;
+ // src/internal/segments.tsx
+ const clamp$1 = (value, min, max) => Math.min(max, Math.max(min, value));
+ const keys = [
+@@ -6450,6 +6457,8 @@ function attach({ bar, glass, thumb, labels, lensed, lens, tint, row }, options,
+ 	let shown = false;
+ 	let settleFrame = 0;
+ 	let gesture = null;
++	const holdMs = Math.max(0, Number(bar.dataset.glisseHoldMs) || 0);
++	let holdTimer = 0;
+ 	const state = {
+ 		x: 0,
+ 		lift: 0
+@@ -6523,7 +6532,11 @@ function attach({ bar, glass, thumb, labels, lensed, lens, tint, row }, options,
+ 		glass.style.setProperty("--lg-x", `${clamp$1(x / (box.width / scale) * 100, 0, 100)}%`);
+ 		lens.style.setProperty("--lg-x", `${clamp$1((x - padding - inset - state.x) / width * 100, 0, 100)}%`);
+ 	};
++	const markLifted = () => {
++		bar.dataset.lifted = bar.dataset.refracting = lens.dataset.pressed = "";
++	};
+ 	const release = () => {
++		window.clearTimeout(holdTimer);
+ 		const old = gesture;
+ 		gesture = null;
+ 		delete bar.dataset.lifted;
+@@ -6555,12 +6568,19 @@ function attach({ bar, glass, thumb, labels, lensed, lens, tint, row }, options,
+ 			at: performance.now()
+ 		};
+ 		suppressClick = false;
+-		bar.dataset.lifted = "";
+-		bar.dataset.refracting = "";
++		if (holdMs) {
++			if (bar.hasAttribute("data-refracting")) {
++				delete bar.dataset.refracting;
++				lift.set(0, true);
++			}
++			holdTimer = window.setTimeout(() => {
++				markLifted();
++				lift.set(1);
++			}, holdMs);
++		} else markLifted();
+ 		delete bar.dataset.hidden;
+-		lens.dataset.pressed = "";
+ 		light(event, box, gesture.scale);
+-		move(gesture.anchor, true, !shown);
++		move(gesture.anchor, !holdMs, !shown);
+ 		shown = true;
+ 	};
+ 	const onPointerMove = (event) => {
+@@ -6569,7 +6589,7 @@ function attach({ bar, glass, thumb, labels, lensed, lens, tint, row }, options,
+ 			gesture.moved = true;
+ 			bar.setPointerCapture(event.pointerId);
+ 		}
+-		if (gesture.moved) move(position(event), true);
++		if (gesture.moved) move(position(event), bar.hasAttribute("data-lifted"));
+ 		light(event, gesture.box, gesture.scale);
+ 	};
+ 	const onPointerEnd = (event) => {
+@@ -6591,7 +6611,7 @@ function attach({ bar, glass, thumb, labels, lensed, lens, tint, row }, options,
+ 		}
+ 	};
+ 	const onTouchMove = (event) => {
+-		if (gesture && event.cancelable && held(gesture.at, gesture.moved)) event.preventDefault();
++		if (gesture && event.cancelable && held(gesture.at, gesture.moved, holdMs || undefined)) event.preventDefault();
+ 	};
+ 	const onClick = (event) => {
+ 		if (event.isTrusted && suppressClick && event.detail !== 0) {
+@@ -6659,6 +6679,7 @@ function attach({ bar, glass, thumb, labels, lensed, lens, tint, row }, options,
+ 		},
+ 		destroy() {
+ 			ready();
++			release();
+ 			cancelAnimationFrame(settleFrame);
+ 			x.stop();
+ 			lift.stop();

@@ -105,6 +105,25 @@ test("search finds settings across languages through keywords", () => {
   }
 });
 
+test("Liquid Glass is searchable as a localized Interface experiment", () => {
+  const english = settingsCopy("en");
+  for (const locale of ["en", "zh-CN", "zh-TW", "ja", "ko"] as const) {
+    const copy = settingsCopy(locale);
+    if (locale !== "en") {
+      assert.notEqual(copy.appearance.liquidGlass, english.appearance.liquidGlass, locale);
+      assert.notEqual(copy.appearance.liquidGlassHint, english.appearance.liquidGlassHint, locale);
+    }
+    assert.match(copy.appearance.liquidGlassHint, /Build \/ Plan \/ Goal/, locale);
+    const entries = resolveSettingsEntries(copy);
+    const result = searchSettings(`${copy.sections.experimental} ${copy.appearance.liquidGlass}`, entries)[0]?.entry;
+    assert.equal(result?.id, "liquid-glass", locale);
+    assert.equal(result.page, "interface", locale);
+    for (const query of ["liquid glass mode selector", "glass sliders", "glass switches", "液态玻璃 滑块"]) {
+      assert.ok(searchSettings(query, entries).some(({ entry }) => entry.id === "liquid-glass"), `${locale}: ${query}`);
+    }
+  }
+});
+
 test("hidden UI settings stay out of the registry while explicitly kept layout settings remain searchable", () => {
   const hiddenIds = [
     "glass-tint", "glass-opacity", "unfocused-glass", "sidebar-card-glass", "unified-icons",

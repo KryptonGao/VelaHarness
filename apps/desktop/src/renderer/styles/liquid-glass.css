@@ -1,0 +1,15 @@
+.vela-glass-switch {
+  --lg-on: var(--accent-blue);
+  --lg-ring: var(--accent-blue);
+}
+
+.vela-glass-slider-theme { display: contents; }
+.vela-glass-slider {
+  --lg-fill: var(--accent-blue);
+  --lg-ring: var(--accent-blue);
+  min-width: 0;
+}
+
+html:not([data-keyboard-focus]) .vela-glass-slider:has(input:focus-visible) .lg-slider-thumb {
+  outline: none;
+}

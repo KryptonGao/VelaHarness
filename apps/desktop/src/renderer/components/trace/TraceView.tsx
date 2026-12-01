@@ -4,6 +4,7 @@ import {
 } from "react";
 import type { AgentInfo, AppState, TraceNode } from "@vela/shared";
 import { AgentRosterMenu } from "../AgentRosterMenu";
+import { LiquidGlassSlider } from "../liquid-glass";
 import type { MessageStore } from "../../hooks/message-store";
 import { useSubagentTrace } from "../../hooks/useSubagentTrace";
 import { useTrace } from "../../hooks/useTrace";
@@ -353,6 +354,12 @@ function ConversationTrace({ state, agents = state?.agents ?? [], messageStore, 
           label: `${mode === "turn" ? tr("轮次", "Turn") : tr("请求", "Request")} #${i + groupStart + 1}`,
         }));
   const arrivalRef = useEntryArrival(scope, arrivalKeys);
+  const zoomSliderProps = {
+    min: 1, max: 8, step: 0.5, value: zoom, disabled: !nodes.length,
+    "aria-label": tr("调整比例尺", "Adjust scale"),
+    "aria-valuetext": zoomLabel(zoom),
+    title: tr("拖动调整时间轴比例尺", "Drag to scale the timeline"),
+  };
   return (
     <section
       ref={arrivalRef}
@@ -418,18 +425,8 @@ function ConversationTrace({ state, agents = state?.agents ?? [], messageStore, 
             aria-label={tr("时间轴缩放", "Timeline zoom")}
           >
             <Icon name="ruler" size={14} />
-            <input
-              className="trace-scale-input"
-              type="range"
-              min={1}
-              max={8}
-              step={0.5}
-              value={zoom}
-              disabled={!nodes.length}
-              aria-label={tr("调整比例尺", "Adjust scale")}
-              aria-valuetext={zoomLabel(zoom)}
-              title={tr("拖动调整时间轴比例尺", "Drag to scale the timeline")}
-              onChange={(e) => applyZoom(Number(e.currentTarget.value))}
+            <LiquidGlassSlider {...zoomSliderProps} className="trace-scale-glass" onValueChange={applyZoom}
+              fallback={<input {...zoomSliderProps} className="trace-scale-input" type="range" onChange={(event) => applyZoom(Number(event.currentTarget.value))} />}
             />
             <button
               className="trace-scale-value"

@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
+import { LiquidGlassSwitch } from "./liquid-glass";
 
 /** 引导里的选项卡：选中时变太阳黄、翘起、贴上勾。 */
 export function Opt({ selected, onClick, className, style, children, disabled, label }: {
@@ -37,7 +38,8 @@ export function Seg<T extends string>({ label, value, options, onChange, disable
 }
 
 export function Toggle({ checked, label, onChange, disabled }: { checked: boolean; label: string; onChange: (next: boolean) => void; disabled?: boolean }) {
-  return <button type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled} className={`ob-tog${checked ? " on" : ""}`} onClick={() => onChange(!checked)} />;
+  return <LiquidGlassSwitch checked={checked} onCheckedChange={onChange} aria-label={label} disabled={disabled}
+    fallback={<button type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled} className={`ob-tog${checked ? " on" : ""}`} onClick={() => onChange(!checked)} />} />;
 }
 
 /** 标题加说明，右边一个开关。 */

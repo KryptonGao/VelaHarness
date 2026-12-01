@@ -11,6 +11,7 @@ import { RecipeStageEditor, RecipeStagePreview, RecipeRunProgress, RecipeRunOutc
 import type { SidebarResize } from "../hooks/useSidebarResize";
 import { PageColumns, PageNav, PageNavItem } from "./PageNavigation";
 import { Icon } from "./icons";
+import { LiquidGlassSwitch } from './liquid-glass';
 
 export interface RecipeMessageSeed { text: string; conversationId: string; messageId?: string; planId?: string }
 export interface TaskRecipesPageProps {
@@ -230,14 +231,30 @@ function RecipeEditor({ editor, fields, pending, onChange, onSave, onClose, tool
 function ParameterEditor({ parameter: p, index, fields, onChange, onRemove }: { parameter: RecipeParameter; index: number; fields: Record<string, string>; onChange: (p: RecipeParameter) => void; onRemove: () => void }) {
   const set = <K extends keyof RecipeParameter>(k: K, value: RecipeParameter[K]) => onChange({ ...p, [k]: value });
   const error = (k: string) => fields[`parameters.${index}.${k}`];
+  const requiredLabel = tr('必填', 'Required');
   const input = (k: 'id' | 'label' | 'help', label: string) => <label>{label}<input value={p[k] ?? ''} aria-invalid={!!error(k)} onChange={e => set(k, e.target.value)} />{error(k) && <span className="recipe-errors">{error(k)}</span>}</label>;
   return <fieldset className="recipe-parameter"><legend>{tr('参数', 'Parameter')} {index + 1}</legend><div className="recipe-columns">{input('id', tr('标识', 'Identifier'))}{input('label', tr('显示名称', 'Label'))}
     <label>{tr('类型', 'Type')}<select value={p.type} onChange={e => { const type = e.target.value as RecipeParameter['type']; onChange({ ...p, type, defaultValue: undefined, ...(type === 'path' ? { pathKind: 'any' } : {}), ...(type === 'select' ? { options: [{ value: 'option_1', label: 'Option 1' }, { value: 'option_2', label: 'Option 2' }] } : {}) }); }}>{['text', 'multiline', 'select', 'boolean', 'path'].map(type => <option key={type}>{type}</option>)}</select></label>
-    <label className="recipe-checkbox"><input type="checkbox" checked={p.required} onChange={e => set('required', e.target.checked)} />{tr('必填', 'Required')}</label></div>{input('help', tr('帮助文字', 'Help text'))}
+    <label className="recipe-checkbox"><LiquidGlassSwitch checked={p.required} aria-label={requiredLabel} onCheckedChange={next => set('required', next)}
+      fallback={<input type="checkbox" checked={p.required} onChange={event => set('required', event.target.checked)} />} />{requiredLabel}</label></div>{input('help', tr('帮助文字', 'Help text'))}
     {p.type === 'select' && <label>{tr('选项（每行 稳定值|显示名称）', 'Options (one stable value|label per line)')}<textarea value={p.options?.map(o => `${o.value}|${o.label}`).join('\n') ?? ''} aria-invalid={!!error('options')} onChange={e => set('options', e.target.value.split('\n').map(line => { const [value, ...label] = line.split('|'); return { value: value!, label: label.join('|') }; }))} />{error('options') && <span className="recipe-errors">{error('options')}</span>}</label>}
     {p.type === 'path' && <label>{tr('路径类型', 'Path type')}<select value={p.pathKind ?? 'any'} onChange={e => set('pathKind', e.target.value as RecipeParameter['pathKind'])}><option value="any">{tr('文件或目录', 'File or directory')}</option><option value="file">{tr('文件', 'File')}</option><option value="directory">{tr('目录', 'Directory')}</option></select></label>}
     <label>{tr('默认值（可选）', 'Default value (optional)')}{p.type === 'boolean' ? <select value={p.defaultValue === undefined ? '' : String(p.defaultValue)} onChange={e => set('defaultValue', e.target.value === '' ? undefined : e.target.value === 'true')}><option value="">{tr('未设置', 'Unset')}</option><option value="true">{tr('是', 'Yes')}</option><option value="false">{tr('否', 'No')}</option></select> : p.type === 'multiline' ? <textarea rows={3} aria-invalid={!!error('defaultValue')} value={String(p.defaultValue ?? '')} onChange={e => set('defaultValue', e.target.value === '' ? undefined : e.target.value)} /> : <input aria-invalid={!!error('defaultValue')} value={String(p.defaultValue ?? '')} onChange={e => set('defaultValue', e.target.value === '' ? undefined : e.target.value)} />}{error('defaultValue') && <span className="recipe-errors">{error('defaultValue')}</span>}</label>
     <button type="button" onClick={onRemove}>{tr('移除此参数', 'Remove parameter')}</button></fieldset>;
+}
+
+function RecipeBooleanField({ label, value, invalid, disabled, onChange, onClear }: {
+  label: string; value: RecipeValue | undefined; invalid: boolean; disabled: boolean;
+  onChange: (value: boolean) => void; onClear?: () => void;
+}) {
+  const checked = value === true;
+  const statusText = value === undefined || value === '' ? tr('未提供（点击设置）', 'Unset (click to set)') : value ? tr('是', 'Yes') : tr('否', 'No');
+  return <div className="recipe-path">
+    <LiquidGlassSwitch checked={checked} onCheckedChange={onChange} disabled={disabled} aria-label={label} aria-invalid={invalid} aria-description={statusText}
+      status={<span className="recipe-boolean-status" aria-hidden="true">{statusText}</span>}
+      fallback={<button type="button" role="switch" aria-label={label} aria-checked={checked} aria-invalid={invalid} onClick={() => onChange(!checked)}>{statusText}</button>} />
+    {onClear && <button type="button" onClick={onClear}>{tr('清空', 'Clear')}</button>}
+  </div>;
 }
 
 // Session-only cache; never persisted to defaults and never includes permission overrides.
@@ -313,17 +330,22 @@ function RecipeUse({ recipe: initial, run, latest, workspace, workspaces, catalo
       }
     } finally { if (mounted.current) setBusy(false); }
   };
+  const autoWorktreeLabel = tr('自动创建独立 worktree', 'Create an independent worktree');
+  const changeAutoWorktree = (checked: boolean) => setAutoWorktree(checked ? { startRef: 'HEAD', branch: `vela/recipe-${crypto.randomUUID().slice(0, 12)}`, includeUncommitted: false } : null);
   return <form className="recipe-use scheduled-task-form" onSubmit={e => { e.preventDefault(); void start(); }}><div className="scheduled-task-title"><h2>{recipe.name} · r{recipe.revision}</h2><button type="button" disabled={busy || scheduleBusy} onClick={onClose}>{tr('关闭', 'Close')}</button></div><p>{recipe.description}</p>
     {latest && (latest.revision !== recipe.revision || latest.locale !== recipe.locale) && <p role="status">{tr('配方有新版本；当前仍使用固定快照。', 'A newer recipe is available; this snapshot is fixed.')} <button type="button" disabled={busy} onClick={() => { setRecipe(latest); setValues(matchedValues(latest, values)); }}>{tr('载入新版', 'Load latest')}</button></p>}
     {!latest && <p>{tr('原配方已删除，可继续使用此快照。', 'The original recipe was deleted. You can use this snapshot.')} <button type="button" onClick={() => onSaveAs(recipe)}>{tr('另存为新配方', 'Save as new recipe')}</button></p>}
     <p className="scheduled-tasks-note">{tr('参数会写入本次对话和本地使用记录。请勿填写密码或 API 密钥。', 'Parameters are saved in this chat and local history. Do not enter passwords or API keys.')}</p>
     <fieldset disabled={busy || scheduleBusy}><label>{tr('工作区', 'Workspace')}<select value={cwd} aria-invalid={!!errors.workspace} onChange={e => changeCwd(e.target.value)}><option value="">{tr('请选择工作区', 'Choose workspace')}</option>{[...new Set([...workspaces, ...(cwd ? [cwd] : [])])].map(w => <option key={w} value={w}>{w}</option>)}</select>{errors.workspace && <span className="recipe-errors">{errors.workspace}</span>}</label>
-      <label className="recipe-checkbox"><input type="checkbox" checked={!!autoWorktree} disabled={scheduling} onChange={e => setAutoWorktree(e.target.checked ? { startRef: 'HEAD', branch: `vela/recipe-${crypto.randomUUID().slice(0, 12)}`, includeUncommitted: false } : null)} />{tr('自动创建独立 worktree', 'Create an independent worktree')}</label>
+      <label className="recipe-checkbox"><LiquidGlassSwitch checked={!!autoWorktree} aria-label={autoWorktreeLabel} disabled={scheduling || busy || scheduleBusy} onCheckedChange={changeAutoWorktree}
+        fallback={<input type="checkbox" checked={!!autoWorktree} disabled={scheduling} onChange={event => changeAutoWorktree(event.target.checked)} />} />{autoWorktreeLabel}</label>
       {autoWorktree && <section className="recipe-worktree"><div className="recipe-columns"><label>{tr('起始提交或引用', 'Starting commit or ref')}<input value={autoWorktree.startRef} onChange={e => setAutoWorktree({ ...autoWorktree, startRef: e.target.value })} /></label><label>{tr('新分支', 'New branch')}<input value={autoWorktree.branch} onChange={e => setAutoWorktree({ ...autoWorktree, branch: e.target.value })} /></label></div><p className="scheduled-tasks-note">{tr('不带入未提交或未跟踪文件。完成、失败或中断后均保留目录与分支；可在使用记录中手动清理。', 'Uncommitted and untracked files are not copied. The directory and branch remain after completion, failure or interruption; remove the directory from usage history.')}</p>{preview?.context?.worktree && <p className="scheduled-task-path">{preview.context.worktree.path}<br />{preview.context.worktree.startSha}</p>}{errors.autoWorktree && <p className="recipe-errors" role="alert">{errors.autoWorktree}</p>}</section>}
       {recipe.requiredSkills?.length ? <p>{tr('所需 Skill', 'Required Skills')}: {recipe.requiredSkills.join(' · ')}</p> : null}
       {errors.requiredSkills && <p className="recipe-errors" role="alert">{errors.requiredSkills}</p>}
       {recipe.parameters.map(p => <label key={p.id}>{p.label}{p.required ? ' *' : ''}{p.help && <span className="scheduled-tasks-note">{p.help}</span>}
-        {p.type === 'boolean' ? <div className="recipe-path"><button type="button" role="switch" aria-label={p.label} aria-checked={values[p.id] === true} aria-invalid={!!errors[`values.${p.id}`]} onClick={() => setValues({ ...values, [p.id]: values[p.id] !== true })}>{values[p.id] === undefined || values[p.id] === '' ? tr('未提供（点击设置）', 'Unset (click to set)') : values[p.id] ? tr('是', 'Yes') : tr('否', 'No')}</button>{!p.required && <button type="button" onClick={() => { const next = { ...values }; delete next[p.id]; setValues(next); }}>{tr('清空', 'Clear')}</button>}</div>
+        {p.type === 'boolean' ? <RecipeBooleanField label={p.label} value={values[p.id]} invalid={!!errors[`values.${p.id}`]} disabled={busy || scheduleBusy}
+          onChange={next => setValues({ ...values, [p.id]: next })}
+          onClear={p.required ? undefined : () => { const next = { ...values }; delete next[p.id]; setValues(next); }} />
         : p.type === 'select' ? <select aria-invalid={!!errors[`values.${p.id}`]} value={String(values[p.id] ?? '')} onChange={e => setValues({ ...values, [p.id]: e.target.value })}><option value="">{tr('请选择', 'Choose')}</option>{p.options?.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
         : p.type === 'multiline' ? <textarea rows={3} maxLength={10000} aria-invalid={!!errors[`values.${p.id}`]} value={String(values[p.id] ?? '')} onChange={e => setValues({ ...values, [p.id]: e.target.value })} />
         : <div className="recipe-path"><input maxLength={500} aria-invalid={!!errors[`values.${p.id}`]} value={String(values[p.id] ?? '')} onChange={e => setValues({ ...values, [p.id]: e.target.value })} />{p.type === 'path' && <button type="button" disabled={!cwd} onClick={async () => { try { const path = await api()!.pickPath(cwd, p.pathKind ?? 'any'); if (path !== null) setValues({ ...values, [p.id]: path }); } catch (e) { showActionError(e); } }}>{tr('选择…', 'Browse…')}</button>}</div>}

@@ -1,8 +1,8 @@
 .agent-inbox-page { --paper-left-radius:var(--glass-fillet); --paper-right-radius:var(--glass-fillet); position:relative; display:flex; flex:1; flex-direction:column; height:100%; min-height:0; min-width:0; color:var(--text-primary); background:none; }
 .agent-inbox-page button,.agent-inbox-page input,.agent-inbox-page select { font:inherit; color:inherit; }
-.agent-inbox-page button { cursor:pointer; border:0; background:transparent; border-radius:7px; padding:7px 11px; }
-.agent-inbox-page button:hover:not(:disabled) { background:var(--bg-hover); }
-.agent-inbox-page button:disabled { opacity:.5; cursor:default; }
+.agent-inbox-page button:not(:where(.vela-glass-switch)) { cursor:pointer; border:0; background:transparent; border-radius:7px; padding:7px 11px; }
+.agent-inbox-page button:not(:where(.vela-glass-switch)):hover:not(:disabled) { background:var(--bg-hover); }
+.agent-inbox-page button:not(:where(.vela-glass-switch)):disabled { opacity:.5; cursor:default; }
 .agent-inbox-page :is(button,input,select):focus-visible { outline:2px solid var(--accent-blue); outline-offset:2px; }
 .agent-inbox-topbar { gap:12px; flex:none; font-size:calc(13px * var(--ui-scale)); }
 .agent-inbox-topbar button { -webkit-app-region:no-drag; }
@@ -154,7 +154,7 @@
 .resident-task-reason { margin:0; font-size:calc(12px * var(--ui-scale)); color:var(--text-secondary); overflow-wrap:anywhere; }
 .resident-task-error { margin:0; font-size:calc(12px * var(--ui-scale)); color:var(--danger); overflow-wrap:anywhere; }
 .resident-task-actions { display:flex; gap:6px; flex-wrap:wrap; }
-.agent-inbox-page .resident-task-actions button,.agent-inbox-page .resident-rule-buttons button,.agent-inbox-page .resident-rule-actions button,.agent-inbox-page .resident-rule-toolbar button { border:1px solid var(--border-subtle); font-size:calc(12px * var(--ui-scale)); padding:3px 11px; }
+.agent-inbox-page .resident-task-actions button,.agent-inbox-page .resident-rule-buttons button:not(:where(.vela-glass-switch)),.agent-inbox-page .resident-rule-actions button,.agent-inbox-page .resident-rule-toolbar button { border:1px solid var(--border-subtle); font-size:calc(12px * var(--ui-scale)); padding:3px 11px; }
 .agent-inbox-page .resident-rule-actions .agent-inbox-primary,.agent-inbox-page .resident-rule-toolbar .agent-inbox-primary { color:var(--accent-contrast); background:var(--accent-blue); border-color:var(--accent-blue); }
 .agent-inbox-status.resident-task-running,.agent-inbox-status.resident-task-queued { color:var(--accent-blue); }
 .agent-inbox-status.resident-task-succeeded { color:var(--success); }
@@ -191,6 +191,7 @@
 .resident-rule-state { font-size:calc(12px * var(--ui-scale)); color:var(--success); }
 .resident-rule-state[data-skip] { color:var(--warning); }
 .resident-rule-buttons { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
+.resident-rule-buttons .vela-glass-switch { align-self:center; }
 
 @media (max-width: 760px) {
   .resident-head { grid-template-columns:minmax(0,1fr); padding:12px 16px 8px; }

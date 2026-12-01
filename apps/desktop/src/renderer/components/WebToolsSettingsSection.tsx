@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppLocale } from "../hooks/usePreferences";
 import { localizeError } from "../locale";
 import { showToast } from "../toast";
+import { LiquidGlassSwitch } from "./liquid-glass";
 import { settingsCopy, type SettingsCopy } from "./settings-copy";
 import { Field, SettingsBlock, SettingsSwitch } from "./settings/primitives";
 import { SettingsSelect } from "./settings/SettingsSelect";
@@ -337,7 +338,8 @@ function ProviderEditor({ copy, draft, error, busy, onChange, onSave, onCancel }
 
         <div className="settings-optional">
           <label className="check-row">
-            <input type="checkbox" checked={draft.search.enabled} onChange={(event) => setSearch({ enabled: event.target.checked })} />
+            <LiquidGlassSwitch checked={draft.search.enabled} aria-label={copy.endpointSearch} onCheckedChange={enabled => setSearch({ enabled })}
+              fallback={<input type="checkbox" checked={draft.search.enabled} onChange={event => setSearch({ enabled: event.target.checked })} />} />
             <span>{copy.endpointSearch}</span>
           </label>
           {draft.search.enabled ? (
@@ -362,7 +364,8 @@ function ProviderEditor({ copy, draft, error, busy, onChange, onSave, onCancel }
 
         <div className="settings-optional">
           <label className="check-row">
-            <input type="checkbox" checked={draft.fetch.enabled} onChange={(event) => setFetch({ enabled: event.target.checked })} />
+            <LiquidGlassSwitch checked={draft.fetch.enabled} aria-label={copy.endpointFetch} onCheckedChange={enabled => setFetch({ enabled })}
+              fallback={<input type="checkbox" checked={draft.fetch.enabled} onChange={event => setFetch({ enabled: event.target.checked })} />} />
             <span>{copy.endpointFetch}</span>
           </label>
           {draft.fetch.enabled ? (

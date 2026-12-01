@@ -136,6 +136,7 @@
 .ob-tog.on { background: var(--ob-green); }
 .ob-tog.on::after { left: 25px; background: var(--ob-cream); }
 .ob-tog:disabled { opacity: .45; }
+.ob-root .vela-glass-switch { --lg-on: var(--ob-green); }
 
 .ob-lab { font-size: calc(14.5px * var(--ui-scale)); font-weight: 700; margin: 18px 0 10px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .ob-lab small { font-weight: 500; opacity: .65; font-size: calc(12.5px * var(--ui-scale)); }

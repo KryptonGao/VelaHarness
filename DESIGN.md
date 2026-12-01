@@ -201,6 +201,8 @@ Implementation notes:
 
 - Use the shared easings: `--motion-ease-enter` (`cubic-bezier(0.16, 1, 0.3, 1)`) for entrance, `--motion-ease-exit` for exit.
 - Durations: 80ms press feedback, 110–120ms hover and popover exit, 180ms enter, 240ms layout transitions, 280ms sidebar.
+- Liquid Glass is opt-in under Settings → Interface. Use the shared Liquid Glass controls for on/off switches and numeric sliders. Keep their accessible names, keyboard behavior, disabled states, and existing save timing. Selection checkboxes, navigation buttons, and pane dividers are not switches or sliders.
+- On the experimental Atelier mode selector, the solid thumb moves immediately. A continuous 150ms press lifts it into glass; releasing sooner never lifts it. The local Glisse patch also gives this lens 3× map sampling per axis (capped at 6 samples per CSS pixel per axis), without scaling the control.
 - Motion is functional (state change, appear, disappear). No bouncing, looping, or attention-seeking animation on idle UI.
 - Honor `prefers-reduced-motion: reduce` for anything beyond opacity.
 

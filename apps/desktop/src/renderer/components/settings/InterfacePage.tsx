@@ -131,6 +131,9 @@ export function InterfacePage({
         <SettingsBlock id="race" title={text.race} hint={text.raceHint} layout="inline">
           <SettingsSwitch label={text.race} checked={preferences.raceEnabled} onChange={preferences.setRaceEnabled} />
         </SettingsBlock>
+        <SettingsBlock id="liquid-glass" title={text.liquidGlass} hint={text.liquidGlassHint} layout="inline">
+          <SettingsSwitch label={text.liquidGlass} checked={preferences.liquidGlassEnabled} onChange={preferences.setLiquidGlassEnabled} />
+        </SettingsBlock>
         <SettingsBlock id="workbench-split" title={text.workbenchSplit} hint={text.workbenchSplitHint} layout="inline">
           <SettingsSwitch label={text.workbenchSplit} checked={preferences.workbenchSplit} onChange={preferences.setWorkbenchSplit} />
         </SettingsBlock>

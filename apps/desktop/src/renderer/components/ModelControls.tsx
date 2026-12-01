@@ -19,6 +19,7 @@ import { SheetPresence } from "./Presence";
 import { UsageLimitMenu } from "./UsageLimitMenu";
 import { localizeError, tr, trf } from "../locale";
 import { Icon } from "./icons";
+import { LiquidGlassSlider } from "./liquid-glass";
 import { CodexSpeedControl, SpeedGlyph, speedLabel, useCodexSpeedTiers, useSubagentCodexSpeedTiers } from "./CodexSpeedControl";
 
 const thinkingLabelsEn: Record<ThinkingLevel, string> = {
@@ -296,6 +297,28 @@ export function ModelControls(props: ModelControlsProps) {
     </>
   );
 
+  const thinkingSliderProps = {
+    min: 0, max: sliderRangeMax, step: 1, value: sliderValue,
+    disabled: props.disabled || thinkingChoices.length < 2,
+    "aria-label": reasoningLabel,
+    "aria-valuetext": thinkingLabel(sliderThinking),
+  };
+  function changeThinking(value: number): void {
+    const nextLevel = thinkingChoices[value - sliderOffset];
+    if (!nextLevel || nextLevel === sliderThinking) return;
+    setSliderLevel(nextLevel);
+    // 仅在用户切入 Ultra 时播放提示，打开已选 Ultra 的卡片不重播。
+    setUltraFlash(nextLevel === "ultra");
+    const request = ++thinkingRequestRef.current;
+    void props.onThinking(nextLevel).then((result) => {
+      if (request === thinkingRequestRef.current && typeof result === "string") {
+        setSliderLevel(shownThinkingRef.current);
+      }
+    }).catch(() => {
+      if (request === thinkingRequestRef.current) setSliderLevel(shownThinkingRef.current);
+    });
+  }
+
   const thinkingContent = (
     <>
       <div className={`thinking-heading-row${speedEnabled || showSubagentSpeed ? " thinking-heading-with-speed" : ""}${showSubagentSpeed ? " has-subagent-speed" : ""}`}>
@@ -359,32 +382,9 @@ export function ModelControls(props: ModelControlsProps) {
             ))}
           </div>
         </div>
-        <input
-          className="thinking-slider-input"
-          aria-label={reasoningLabel}
-          aria-valuetext={thinkingLabel(sliderThinking)}
-          type="range"
-          min={0}
-          max={sliderRangeMax}
-          step={1}
-          value={sliderValue}
-          disabled={props.disabled || thinkingChoices.length < 2}
-          onChange={(event) => {
-            const nextIndex = Number(event.currentTarget.value) - sliderOffset;
-            const nextLevel = thinkingChoices[nextIndex];
-            if (!nextLevel || nextLevel === sliderThinking) return;
-            setSliderLevel(nextLevel);
-            // 仅在用户切入 Ultra 时播放提示，打开已选 Ultra 的卡片不重播。
-            setUltraFlash(nextLevel === "ultra");
-            const request = ++thinkingRequestRef.current;
-            void props.onThinking(nextLevel).then((result) => {
-              if (request === thinkingRequestRef.current && typeof result === "string") {
-                  setSliderLevel(shownThinkingRef.current);
-              }
-            }).catch(() => {
-              if (request === thinkingRequestRef.current) setSliderLevel(shownThinkingRef.current);
-            });
-          }}
+        <LiquidGlassSlider {...thinkingSliderProps} className="thinking-slider-glass" onValueChange={changeThinking}
+          fallback={<input {...thinkingSliderProps} className="thinking-slider-input" type="range"
+            onChange={(event) => changeThinking(Number(event.currentTarget.value))} />}
         />
       </div>
       {ultraSelected && props.fullAccess && props.fullAccess.mode !== "full" ? (

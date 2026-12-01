@@ -8,6 +8,7 @@ import type {
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { AppLocale } from "../hooks/usePreferences";
 import { showToast } from "../toast";
+import { LiquidGlassSwitch } from "./liquid-glass";
 import { settingsCopy, type SettingsCopy } from "./settings-copy";
 import { SettingsSelect } from "./settings/SettingsSelect";
 import {
@@ -307,11 +308,8 @@ function ServerForm({
               </p>
             ) : null}
             <label className="mcp-check">
-              <input
-                type="checkbox"
-                checked={oauth}
-                onChange={(event) => setOauth(event.target.checked)}
-              />
+              <LiquidGlassSwitch checked={oauth} onCheckedChange={setOauth} aria-label={text.oauth} disabled={busy}
+                fallback={<input type="checkbox" checked={oauth} onChange={event => setOauth(event.target.checked)} />} />
               {text.oauth}
             </label>
             {oauth ? (
@@ -338,11 +336,8 @@ function ServerForm({
           />
         </Field>
         <label className="mcp-check">
-          <input
-            type="checkbox"
-            checked={enabled}
-            onChange={(event) => setEnabled(event.target.checked)}
-          />
+          <LiquidGlassSwitch checked={enabled} onCheckedChange={setEnabled} aria-label={text.enabled} disabled={busy}
+            fallback={<input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} />} />
           {text.enabled}
         </label>
       </fieldset>
@@ -859,21 +854,22 @@ function McpSettingsContent({
                     {text.override}
                   </button>
                 ) : null}
-                <button
-                  className="settings-secondary"
-                  type="button"
+                <LiquidGlassSwitch
+                  checked={server.enabled}
+                  aria-label={`${server.name}: ${text.enabled}`}
                   disabled={Boolean(busy || authBusy)}
-                  onClick={() =>
-                    void act(key, () =>
-                      api.setMcpEnabled({
-                        ...target(server),
-                        enabled: !server.enabled,
-                      }),
-                    )
-                  }
-                >
-                  {server.enabled ? text.disable : text.enable}
-                </button>
+                  onCheckedChange={enabled => void act(key, () => api.setMcpEnabled({ ...target(server), enabled }))}
+                  fallback={(
+                    <button
+                      className="settings-secondary"
+                      type="button"
+                      disabled={Boolean(busy || authBusy)}
+                      onClick={() => void act(key, () => api.setMcpEnabled({ ...target(server), enabled: !server.enabled }))}
+                    >
+                      {server.enabled ? text.disable : text.enable}
+                    </button>
+                  )}
+                />
                 {api.reconnectMcpServer ? (
                   <button
                     className="settings-secondary"

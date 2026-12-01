@@ -11,6 +11,7 @@ import {
 } from "@vela/shared";
 import { activeIntlLocale, tr, trf } from "../locale";
 import { showToast } from "../toast";
+import { LiquidGlassSwitch } from "./liquid-glass";
 import { ruleStatus, triggerFilterHint, triggerLabel } from "./resident-agent-model";
 
 const baseName = (path: string) => path.split("/").filter(Boolean).pop() ?? path;
@@ -38,6 +39,8 @@ function RuleForm({ draft, workspaces, saving, error, onChange, onSave, onCancel
 }) {
   const set = (patch: Partial<ProactiveRuleInput>) => onChange({ ...draft, ...patch });
   const hint = triggerFilterHint(draft.trigger.kind);
+  const allowToolsLabel = tr("允许运行命令和修改文件", "Allow commands and file changes");
+  const allowToolsHint = tr("默认只读分析。开启后每个操作仍然需要你在收件箱里批准。", "Read-only by default. When on, every action still needs your approval in the Inbox.");
   return <form className="resident-rule-form" onSubmit={event => { event.preventDefault(); onSave(); }} aria-label={tr("主动规则", "Proactive rule")}>
     {error ? <p className="agent-inbox-notice" role="alert">{error}</p> : null}
     <label><span>{tr("规则名称", "Name")}</span>
@@ -65,9 +68,10 @@ function RuleForm({ draft, workspaces, saving, error, onChange, onSave, onCancel
           onChange={event => set({ maxRunsPerDay: Number(event.target.value) })} /></label>
     </div>
     <label className="resident-row">
-      <span className="resident-row-text"><span>{tr("允许运行命令和修改文件", "Allow commands and file changes")}</span>
-        <small>{tr("默认只读分析。开启后每个操作仍然需要你在收件箱里批准。", "Read-only by default. When on, every action still needs your approval in the Inbox.")}</small></span>
-      <input type="checkbox" role="switch" checked={draft.allowTools} onChange={event => set({ allowTools: event.target.checked })} />
+      <span className="resident-row-text"><span>{allowToolsLabel}</span><small>{allowToolsHint}</small></span>
+      <LiquidGlassSwitch checked={draft.allowTools} aria-label={allowToolsLabel} aria-description={allowToolsHint}
+        onCheckedChange={allowTools => set({ allowTools })}
+        fallback={<input type="checkbox" role="switch" checked={draft.allowTools} onChange={event => set({ allowTools: event.target.checked })} />} />
     </label>
     <div className="resident-rule-actions">
       <button type="button" onClick={onCancel}>{tr("取消", "Cancel")}</button>
@@ -97,9 +101,9 @@ export function ProactiveRulesPanel({ api, status, settings, rules }: {
     } catch (reason) { showToast(reason instanceof Error ? reason.message : String(reason), { kind: "error" }); }
     finally { setSaving(false); }
   };
-  const toggle = async (rule: ProactiveRule) => {
+  const toggle = async (rule: ProactiveRule, enabled: boolean) => {
     try {
-      const result = await api.rules.save({ ...toInput(rule), enabled: !rule.enabled }, rule.id);
+      const result = await api.rules.save({ ...toInput(rule), enabled }, rule.id);
       if (!result.ok) showToast(result.error, { kind: "error" });
     } catch (reason) { showToast(reason instanceof Error ? reason.message : String(reason), { kind: "error" }); }
   };
@@ -135,7 +139,9 @@ export function ProactiveRulesPanel({ api, status, settings, rules }: {
           </span>
         </div>
         <div className="resident-rule-buttons">
-          <button type="button" role="switch" aria-checked={rule.enabled} aria-label={trf("启用规则：{0}", "Enable rule: {0}", rule.title)} onClick={() => void toggle(rule)}>{rule.enabled ? tr("停用", "Turn off") : tr("启用", "Turn on")}</button>
+          <LiquidGlassSwitch checked={rule.enabled} aria-label={trf("启用规则：{0}", "Enable rule: {0}", rule.title)}
+            onCheckedChange={enabled => void toggle(rule, enabled)}
+            fallback={<button type="button" role="switch" aria-checked={rule.enabled} aria-label={trf("启用规则：{0}", "Enable rule: {0}", rule.title)} onClick={() => void toggle(rule, !rule.enabled)}>{rule.enabled ? tr("停用", "Turn off") : tr("启用", "Turn on")}</button>} />
           <button type="button" onClick={() => { setError(null); setEditing({ id: rule.id, draft: toInput(rule) }); }}>{tr("编辑", "Edit")}</button>
           <button type="button" onClick={() => void remove(rule)}>{tr("删除", "Delete")}</button>
         </div>

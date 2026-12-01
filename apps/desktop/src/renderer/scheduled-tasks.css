@@ -12,10 +12,10 @@
 .scheduled-tasks-page h3 { margin: 0; font-size: calc(14px * var(--ui-scale)); overflow-wrap: anywhere; }
 .scheduled-tasks-page p { margin: 8px 0; line-height: 1.6; }
 .scheduled-tasks-note, .scheduled-task-path, .scheduled-tasks-empty { color: var(--text-muted); }
-.scheduled-tasks-page button, .scheduled-tasks-page input, .scheduled-tasks-page select, .scheduled-tasks-page textarea { font: inherit; color: var(--text-primary); background: var(--bg-card-surface); border: 1px solid var(--border-strong); border-radius: 7px; padding: 8px 10px; min-width: 0; }
-.scheduled-tasks-page button { cursor: pointer; min-height: 34px; }
-.scheduled-tasks-page button:hover:not(:disabled) { background: var(--bg-hover); }
-.scheduled-tasks-page button:disabled { opacity: .5; cursor: default; }
+.scheduled-tasks-page button:not(:where(.vela-glass-switch)), .scheduled-tasks-page input, .scheduled-tasks-page select, .scheduled-tasks-page textarea { font: inherit; color: var(--text-primary); background: var(--bg-card-surface); border: 1px solid var(--border-strong); border-radius: 7px; padding: 8px 10px; min-width: 0; }
+.scheduled-tasks-page button:not(:where(.vela-glass-switch)) { cursor: pointer; min-height: 34px; }
+.scheduled-tasks-page button:not(:where(.vela-glass-switch)):hover:not(:disabled) { background: var(--bg-hover); }
+.scheduled-tasks-page button:not(:where(.vela-glass-switch)):disabled { opacity: .5; cursor: default; }
 .scheduled-tasks-page :is(button, input, select, textarea):focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
 .scheduled-tasks-header > button, .scheduled-task-form button[type=submit] { background: var(--accent-blue); color: var(--accent-contrast); border-color: transparent; white-space: nowrap; }
 .scheduled-tasks-header > button:hover:not(:disabled), .scheduled-task-form button[type=submit]:hover:not(:disabled) { background: var(--accent-blue-hover); }

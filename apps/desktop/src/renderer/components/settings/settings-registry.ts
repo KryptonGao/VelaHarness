@@ -74,6 +74,11 @@ export const settingsEntries: readonly SettingsEntry[] = [
     hint: (c) => `${c.sections.experimental} · ${c.appearance.raceHint}`,
     keywords: { zh: ["赛马", "竞速", "多模型", "实验性功能"], en: ["race", "/race", "parallel", "experimental features"] },
   },
+  {
+    id: "liquid-glass", page: "interface", title: (copy) => copy.appearance.liquidGlass,
+    hint: (copy) => `${copy.sections.experimental} · ${copy.appearance.liquidGlassHint}`,
+    keywords: { zh: ["液态玻璃", "开关", "滑块", "新对话", "模式选择器", "实验性功能"], en: ["liquid glass", "switches", "toggles", "sliders", "new chat", "mode selector", "experimental features"] },
+  },
   { id: "workbench-split", page: "interface", title: (c) => c.appearance.workbenchSplit, hint: (c) => c.appearance.workbenchSplitHint, keywords: { zh: ["分屏", "实验性", "拆分", "窗口", "工作面板", "标签"], en: ["split", "experimental", "panes", "workbench", "tabs", "drag"] } },
   { id: "elastic-scroll", page: "interface", title: (c) => c.appearance.elasticScroll, hint: (c) => c.appearance.elasticScrollHint, keywords: { zh: ["弹性", "滚动", "皮筋", "回弹", "实验性", "嵌套", "外层"], en: ["elastic", "scroll", "rubber band", "bounce", "experimental", "nested", "overscroll"] } },
   { id: "file-preview-open-mode", page: "interface", title: (c) => c.appearance.filePreviewOpenMode, hint: (c) => c.appearance.filePreviewOpenModeHint, keywords: { zh: ["文件打开方式", "文件预览", "新标签页", "当前标签页", "文件树", "复用"], en: ["file opening", "file preview", "new tab", "current tab", "file tree", "reuse"] } },

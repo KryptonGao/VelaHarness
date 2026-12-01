@@ -338,6 +338,7 @@
 .trace-scale-hint { font-size: calc(12px * var(--ui-scale)); color: var(--text-muted); overflow: hidden; animation: vela-overflow-fade auto linear both; animation-timeline: scroll(self inline); white-space: nowrap; }
 .trace-scale-control { display: flex; align-items: center; gap: 6px; color: var(--text-muted); flex-shrink: 0; }
 .trace-scale-control > svg { flex-shrink: 0; }
+.trace-scale-glass { display: block; width: 96px; }
 .trace-scale-input { width: 96px; height: 20px; margin: 0; -webkit-appearance: none; appearance: none; background: none; cursor: pointer; }
 .trace-scale-input::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: var(--border-strong); }
 .trace-scale-input::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 11px; height: 11px; margin-top: -4px; border: 0; border-radius: 50%; background: var(--text-secondary); }
@@ -490,7 +491,7 @@
 .trace-summary > span { white-space: nowrap; }
 .trace-summary button { background: none; border: 0; margin-left: auto; color: var(--text-secondary); font-size: calc(11px * var(--ui-scale)); }
 @container trace (max-width: 800px) { .trace-inspector { width: 320px; flex-basis: 320px; } .trace-system-row .trace-muted { display: none; } .trace-row-duration { flex-basis: 52px; } .trace-type { flex-basis: 24px; padding: 0; justify-content: center; } .trace-type > span:last-child { display: none; } .trace-arg { display: none; } }
-@container trace (max-width: 639px) { .trace-inspector { position: absolute; inset: 0 0 0 auto; z-index: 5; width: min(380px,100%); box-shadow: -8px 0 18px var(--overlay); } .trace-scale-hint { display: none; } .trace-scale-input { width: 64px; } .trace-inspector-tabs { gap: 12px; } }
+@container trace (max-width: 639px) { .trace-inspector { position: absolute; inset: 0 0 0 auto; z-index: 5; width: min(380px,100%); box-shadow: -8px 0 18px var(--overlay); } .trace-scale-hint { display: none; } .trace-scale-input, .trace-scale-glass { width: 64px; } .trace-inspector-tabs { gap: 12px; } }
 @keyframes trace-spin { to { transform: rotate(360deg); } }
 @keyframes trace-pulse { 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .trace-spinner { animation: none; } .trace-bar.running { animation: none; opacity: .7; } }

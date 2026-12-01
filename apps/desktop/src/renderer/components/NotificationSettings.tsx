@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ResidentAgentApi, ResidentNotificationSettings, ResidentSettingsPatch } from "@vela/shared";
+import { LiquidGlassSwitch } from "./liquid-glass";
 import { SettingsBlock, SettingsSwitch } from "./settings/primitives";
 import { tr } from "../locale";
 import { showToast } from "../toast";
@@ -16,7 +17,8 @@ interface ToggleProps {
 export function ResidentToggle({ label, hint, checked, disabled, onChange }: ToggleProps) {
   return <label className="resident-row">
     <span className="resident-row-text"><span>{label}</span>{hint ? <small>{hint}</small> : null}</span>
-    <input type="checkbox" role="switch" aria-label={label} checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} />
+    <LiquidGlassSwitch checked={checked} onCheckedChange={onChange} aria-label={label} aria-description={hint} disabled={disabled}
+      fallback={<input type="checkbox" role="switch" aria-label={label} checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} />} />
   </label>;
 }
 

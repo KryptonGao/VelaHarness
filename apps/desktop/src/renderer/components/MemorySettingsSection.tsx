@@ -8,6 +8,7 @@ import { memoryFileMaxBytes, type MemoryCatalog, type MemoryCatalogEntry, type M
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { AppLocale } from "../hooks/usePreferences";
 import { showToast } from "../toast";
+import { LiquidGlassSwitch } from "./liquid-glass";
 import { settingsCopy } from "./settings-copy";
 import { SettingsSelect } from "./settings/SettingsSelect";
 import {
@@ -96,10 +97,9 @@ export function MemorySettingsSection({ locale, conversationId }: MemorySettings
     }
   }, [api, conversationId, copy]);
 
-  async function toggleMemory(): Promise<void> {
+  async function toggleMemory(nextEnabled: boolean): Promise<void> {
     if (!api || !catalog || toggleBusy || loading) return;
     const previousEnabled = catalog.enabled;
-    const nextEnabled = !previousEnabled;
     const restorePrevious = () => setCatalog((current) => current ? { ...current, enabled: previousEnabled } : current);
     setToggleBusy(true);
     setCatalog((current) => current ? { ...current, enabled: nextEnabled } : current);
@@ -445,18 +445,27 @@ export function MemorySettingsSection({ locale, conversationId }: MemorySettings
             <span className="settings-note" role="status">
               {toggleBusy ? copy.toggleSaving : catalog ? catalog.enabled ? copy.enabledStatus : copy.disabledStatus : copy.loading}
             </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={catalog?.enabled ?? false}
+            <LiquidGlassSwitch
+              checked={catalog?.enabled ?? false}
+              onCheckedChange={next => void toggleMemory(next)}
               aria-labelledby="memory-enabled-label"
               aria-describedby="memory-enabled-hint"
-              className={`settings-skill-toggle${catalog?.enabled ? " on" : ""}`}
               disabled={!catalog || loading || toggleBusy}
-              onClick={() => void toggleMemory()}
-            >
-              <span className="settings-skill-toggle-knob" />
-            </button>
+              fallback={(
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={catalog?.enabled ?? false}
+                  aria-labelledby="memory-enabled-label"
+                  aria-describedby="memory-enabled-hint"
+                  className={`settings-skill-toggle${catalog?.enabled ? " on" : ""}`}
+                  disabled={!catalog || loading || toggleBusy}
+                  onClick={() => void toggleMemory(!catalog?.enabled)}
+                >
+                  <span className="settings-skill-toggle-knob" />
+                </button>
+              )}
+            />
           </div>
         </div>
         <p className="settings-hint" id="memory-enabled-hint">{copy.enabledHint}</p>

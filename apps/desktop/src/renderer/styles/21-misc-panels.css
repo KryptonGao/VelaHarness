@@ -227,7 +227,9 @@
 .tb-slider[data-dragging="true"] .tb-slider-thumb { transition-duration: 120ms, 160ms, 160ms; transform: scale(1.14); }
 .tb-slider:not([data-disabled="true"]):hover .tb-slider-thumb { transform: scale(1.08); }
 .tb-slider:focus-visible .tb-slider-thumb { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent-blue) 24%, transparent), 0 1px 3px rgba(20, 20, 20, 0.22); }
+.tb-slider-glass { display: block; }
 .tb-ticks { display: flex; justify-content: space-between; align-items: center; padding: 0 7px; margin-top: -2px; }
+.tb-limit:has(.tb-slider-glass) > .tb-ticks { padding-inline: 16.5px; }
 .tb-ticks i { width: 3px; height: 3px; border-radius: 50%; background: color-mix(in srgb, var(--text-primary) 20%, transparent); transition: background-color 220ms; }
 .tb-ticks i[data-on="true"] { background: color-mix(in srgb, var(--accent-blue) 55%, transparent); }
 .tb-scale { display: flex; justify-content: space-between; font-size: calc(12px * var(--ui-scale)); color: var(--text-dim); font-variant-numeric: tabular-nums; }

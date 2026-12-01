@@ -1,6 +1,7 @@
-import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { GitCommitSummary, GitFileChange, InteractionMode, TaskRecipe } from "@vela/shared";
 import type { ProjectApi } from "../hooks/useProject";
+import { useLiquidGlassScheme } from "./liquid-glass";
 import { activeIntlLocale, tr, trf, useAppLocale } from "../locale";
 import { modKeyLabel } from "../platform";
 import { ComposerSeedContext } from "./composer-seed-context";
@@ -448,6 +449,8 @@ const atelierModes: { id: InteractionMode; label: string }[] = [
   { id: "goal", label: "Goal" },
 ];
 
+const GlassSegments = lazy(() => import("glisse").then(({ SegmentedControl }) => ({ default: SegmentedControl })));
+
 function AtelierModeRail({
   mode,
   disabled,
@@ -457,8 +460,10 @@ function AtelierModeRail({
   disabled: boolean;
   onMode: (mode: InteractionMode) => void;
 }) {
-  return (
-    <div className="atelier-mode-rail" data-mode={mode} role="group" aria-label={tr("交互模式", "Interaction mode")}>
+  const liquidGlassScheme = useLiquidGlassScheme();
+  const label = tr("交互模式", "Interaction mode");
+  const nativeRail = (
+    <div className="atelier-mode-rail" data-mode={mode} role="group" aria-label={label}>
       <span className="atelier-mode-thumb" aria-hidden="true" />
       {atelierModes.map((item) => (
         <button
@@ -475,6 +480,30 @@ function AtelierModeRail({
         </button>
       ))}
     </div>
+  );
+  if (!liquidGlassScheme) return nativeRail;
+  return (
+    <Suspense fallback={nativeRail}>
+      <fieldset className="atelier-mode-glass" disabled={disabled} data-theme={liquidGlassScheme}>
+        <GlassSegments
+          aria-label={label}
+          aria-disabled={disabled || undefined}
+          data-glisse-hold-ms={150}
+          size="md"
+          items={atelierModes.map(item => ({
+            value: item.id,
+            label: <span className="atelier-glass-label" data-mode={item.id} data-current={item.id === mode || undefined}>
+              <span className="atelier-mode-dot" aria-hidden="true" />{item.label}
+            </span>,
+          }))}
+          value={mode}
+          onValueChange={value => {
+            const next = atelierModes.find(item => item.id === value);
+            if (next && !disabled && next.id !== mode) onMode(next.id);
+          }}
+        />
+      </fieldset>
+    </Suspense>
   );
 }
 

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { LiquidGlassSwitch } from "../liquid-glass";
 import { SettingsSelect } from "./SettingsSelect";
 
 interface SettingsBlockProps {
@@ -142,17 +143,26 @@ export function SettingsSwitch({
   onChange: (next: boolean) => void;
 }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
+    <LiquidGlassSwitch
+      checked={checked}
+      onCheckedChange={onChange}
       aria-label={label}
       title={title}
-      className={`settings-skill-toggle${checked ? " on" : ""}`}
       disabled={disabled}
-      onClick={() => onChange(!checked)}
-    >
-      <span className="settings-skill-toggle-knob" />
-    </button>
+      fallback={(
+        <button
+          type="button"
+          role="switch"
+          aria-checked={checked}
+          aria-label={label}
+          title={title}
+          className={`settings-skill-toggle${checked ? " on" : ""}`}
+          disabled={disabled}
+          onClick={() => onChange(!checked)}
+        >
+          <span className="settings-skill-toggle-knob" />
+        </button>
+      )}
+    />
   );
 }
