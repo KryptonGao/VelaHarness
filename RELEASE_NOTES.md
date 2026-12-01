@@ -1,29 +1,20 @@
-# Vela 1.3.5
+# Vela 1.3.6
 
-New conversations lock their base prompt at the first message and send later mode, tool and memory changes as runtime records. HTML exports are richer and can include visible thinking, and background shell output opens in the workbench. This release also refines side chat, tool cards and the sidebar, and fixes several workbench, memory and Trace issues.
+File references in Markdown now open the file at the referenced line, and the Background tasks list previews output and call details the same way for live and saved commands. This release also keeps running chats visible in collapsed workspaces and moves the terminal close confirmation onto the shared dialog style.
 
 ## New
 
-- **Locked base prompt.** New conversations compile their base prompt once at the first send and replay the exact same bytes on later requests, retries, restarts and compaction. Mode, folders, web tools, subagent models, image capability and memory are sent as runtime context records only when they change. Existing conversations keep the prompt they started with. Choose it under Settings → Agent Defaults → Prompt assembly, or with `VELA_PROMPT_ASSEMBLY`.
-- **Codex prompt by default.** When `VELA_SYSTEM_PROMPT` is unset, Auto now uses the Codex instructions adapted for Vela.
-- **Richer HTML exports.** Exported HTML renders labeled messages with Markdown, highlighted code and UTC timestamps, keeps tool output and diffs in native disclosures, and stays script-free. A new **Export as HTML with visible thinking…** option includes the assistant thinking shown in the client.
-- **Background output in the workbench.** Background shell output opens as its own workbench view with the command, shell ID and exit code, and terminal output has a copy button.
+- **Line-aware file references.** Inline code in Markdown that names a workspace file, such as `src/app.ts:42` or `src/app.ts#L42`, becomes a file chip with its icon. Selecting it opens the file in the preview at that line. Relative, `./`, absolute in-workspace and `a/` or `b/` diff paths are resolved, and ambiguous or outside-workspace paths stay plain code.
 
 ## Improved
 
-- Side chat uses the same capsule composer, edge fades and motion as the main chat.
-- Overflowing sidebar chat titles scroll at a constant speed on hover.
-- Subagent call labels are clearer, and the main agent's avatar is reserved for the main agent.
-- Tool chevrons and diff counts stay active between summary segments.
-- Edits from an interrupted turn are carried into the next completed turn's change summary.
-- Test console output is in English.
+- **Unified background task details.** In the **Background tasks** tab, expand any row to preview its output, or use its info button to inspect the process and log. Outputs saved before a restart appear under **Finished** with the same preview and detail controls, and clearing finished tasks removes them from the list, not from the conversation.
+- The confirmation for closing a terminal with a running command uses the shared dialog layout and a danger-styled **Terminate and close** button.
 
 ## Fixed
 
-- Toggling memory no longer blocks the app; the switch updates immediately and rolls back if saving fails.
-- Trace and tool activity no longer mask public OAuth metadata words such as `code`, `query` or `default`. Only real OAuth credentials are redacted.
-- Hiding and restoring the floating chat behaves correctly.
-- Closing the last fullscreen workbench tab no longer moves the info cards.
+- Collapsed workspaces in the sidebar still show chats that are starting or streaming, so running work stays visible.
+- Background task call details now match the command that produced them, including tasks from earlier sessions.
 
 ## Upgrade
 
@@ -35,17 +26,17 @@ The macOS build uses an ad-hoc signature and is distributed without notarization
 
 | File | Purpose |
 | --- | --- |
-| `Vela-1.3.5-arm64.dmg` | macOS Apple Silicon installer |
-| `Vela-1.3.5-arm64.zip` | macOS Apple Silicon application bundle used by the in-app updater |
+| `Vela-1.3.6-arm64.dmg` | macOS Apple Silicon installer |
+| `Vela-1.3.6-arm64.zip` | macOS Apple Silicon application bundle used by the in-app updater |
 | `SHA256SUMS.txt` | SHA-256 checksums for both downloads |
 | `SHA256SUMS.txt.sig` | Ed25519 signature the updater uses to verify the checksums |
 
-Both packages contain Vela 1.3.5.
+Both packages contain Vela 1.3.6.
 
 ## Validation
 
-- The production build completed for macOS Apple Silicon. All five package and bundle version fields match 1.3.5, and the in-app release notes carry version 1.3.5 in all five languages.
-- The app was ad-hoc re-signed and both packages were rebuilt from it. The app extracted from the ZIP and the app inside the mounted DMG passed strict code-signature verification. Both bundles report version 1.3.5 and the identifier `com.vela.desktop`.
+- The production build completed for macOS Apple Silicon. All five package and bundle version fields match 1.3.6, and the in-app release notes carry version 1.3.6 in all five languages with matching entry counts.
+- The app was ad-hoc re-signed and both packages were rebuilt from it. The app extracted from the ZIP and the app inside the mounted DMG passed strict code-signature verification. Both bundles report version 1.3.6 and the identifier `com.vela.desktop`, and the bundled in-app release notes report 1.3.6.
 - The ZIP contains a single top-level `Vela.app` with an arm64 executable.
 - Both package checksums match the signed manifest. The updater's signature verifier accepted the manifest using the bundled public key.
 - The automated test suites, smoke tests, and update tests were not run for this release.
