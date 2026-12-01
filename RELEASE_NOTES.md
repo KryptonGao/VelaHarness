@@ -1,20 +1,19 @@
-# Vela 1.3.6
+# Vela 1.3.7
 
-File references in Markdown now open the file at the referenced line, and the Background tasks list previews output and call details the same way for live and saved commands. This release also keeps running chats visible in collapsed workspaces and moves the terminal close confirmation onto the shared dialog style.
+Vela 1.3.7 makes long conversations lighter to browse, brings subagent activity into floating info cards, and keeps website-created tabs in the browser workbench. It also adds an optional Liquid Glass appearance for desktop controls.
 
 ## New
 
-- **Line-aware file references.** Inline code in Markdown that names a workspace file, such as `src/app.ts:42` or `src/app.ts#L42`, becomes a file chip with its icon. Selecting it opens the file in the preview at that line. Relative, `./`, absolute in-workspace and `a/` or `b/` diff paths are resolved, and ambiguous or outside-workspace paths stay plain code.
+- **Subagents in floating info cards.** See subagent activity alongside the conversation when using the floating info layout. Branching a conversation now preserves its subagent history up to the branch point.
+- **New tabs in the browser workbench.** When a website requests a new tab, it opens in the current conversation’s workbench. Background links leave the current tab selected, and explicit popups such as sign-in windows still open separately.
+- **Optional Liquid Glass controls.** Enable **Liquid Glass** under **Settings → Interface → Experimental** to try the new appearance for switches, sliders, and segmented controls. It is off by default.
 
 ## Improved
 
-- **Unified background task details.** In the **Background tasks** tab, expand any row to preview its output, or use its info button to inspect the process and log. Outputs saved before a restart appear under **Finished** with the same preview and detail controls, and clearing finished tasks removes them from the list, not from the conversation.
-- The confirmation for closing a terminal with a running command uses the shared dialog layout and a danger-styled **Terminate and close** button.
-
-## Fixed
-
-- Collapsed workspaces in the sidebar still show chats that are starting or streaming, so running work stays visible.
-- Background task call details now match the command that produced them, including tasks from earlier sessions.
+- **Less work when browsing long chats.** Vela renders a window of nearby conversation turns and limits the number of turn-navigation dots on screen. Trace recording retains less data in memory and loads raw details on demand.
+- **Codex subagent speed.** The speed picker shows the tiers supported by the configured subagent model pool, and new chats remember the selected subagent speed.
+- **Cleaner chat layout.** Markdown file references align with surrounding text and fade at the edge when too long. Inline code in user messages no longer has a background, and the composer no longer shows the quota ring.
+- **Chat and browser fixes.** Completed turns fold even after an empty continuation, subagent messages hide internal report headers, and a new tab uses the address shown in the address bar when submitted.
 
 ## Upgrade
 
@@ -26,17 +25,15 @@ The macOS build uses an ad-hoc signature and is distributed without notarization
 
 | File | Purpose |
 | --- | --- |
-| `Vela-1.3.6-arm64.dmg` | macOS Apple Silicon installer |
-| `Vela-1.3.6-arm64.zip` | macOS Apple Silicon application bundle used by the in-app updater |
+| `Vela-1.3.7-arm64.dmg` | macOS Apple Silicon installer |
+| `Vela-1.3.7-arm64.zip` | macOS Apple Silicon application bundle used by the in-app updater |
 | `SHA256SUMS.txt` | SHA-256 checksums for both downloads |
 | `SHA256SUMS.txt.sig` | Ed25519 signature the updater uses to verify the checksums |
 
-Both packages contain Vela 1.3.6.
+Both packages contain Vela 1.3.7.
 
 ## Validation
 
-- The production build completed for macOS Apple Silicon. All five package and bundle version fields match 1.3.6, and the in-app release notes carry version 1.3.6 in all five languages with matching entry counts.
-- The app was ad-hoc re-signed and both packages were rebuilt from it. The app extracted from the ZIP and the app inside the mounted DMG passed strict code-signature verification. Both bundles report version 1.3.6 and the identifier `com.vela.desktop`, and the bundled in-app release notes report 1.3.6.
-- The ZIP contains a single top-level `Vela.app` with an arm64 executable.
-- Both package checksums match the signed manifest. The updater's signature verifier accepted the manifest using the bundled public key.
-- The automated test suites, smoke tests, and update tests were not run for this release.
+- The macOS Apple Silicon production build completed. The package and bundle version fields match 1.3.7, and the in-app notes contain matching entry counts across all five locales.
+- The DMG mounted successfully, and the ZIP contained only `Vela.app` at its top level. Both bundles report version 1.3.7 and the identifier `com.vela.desktop`, contain an arm64 executable and the current in-app notes, and passed strict ad-hoc code-signature verification.
+- Both package checksums match the signed manifest. The updater’s signature verifier accepted the manifest using the bundled public key.
