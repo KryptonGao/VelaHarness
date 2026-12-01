@@ -295,6 +295,24 @@ if (!process.versions.electron) {
     await until("!document.querySelector('.sidebar-pinned-workspaces') && !document.querySelector('.sidebar-workspaces-title')");
     win.webContents.sendInputEvent({ type: "mouseMove", x: 700, y: 700 });
     await until(`!${card}`);
+    const header = `${group}.querySelector('.session-group-header')`;
+    const visibleIds = `[...${rows}].map(row => row.closest('[data-motion-key]').dataset.motionKey).join(',')`;
+    const setStatuses = statuses => evaluate(`window.setChats(items => items.map(item => ({ ...item, status: (${JSON.stringify(statuses)})[item.id] ?? 'ready' })))`);
+    await setStatuses({ a1: 'starting', a2: 'streaming', a3: 'streaming', a4: 'streaming', a5: 'streaming', a6: 'streaming' });
+    await evaluate(`${header}.click()`);
+    await until(`${header}.getAttribute('aria-expanded') === 'false' && ${visibleIds} === 'a1,a2,a3,a4,a5,a6'`);
+    assert.equal(await evaluate(`!${more} && !${content}.hasAttribute('aria-hidden') && ${content}.getBoundingClientRect().height > 0`), true, 'Only running chats remain visible, even beyond the five-chat limit');
+    const lastChat = `${rows}[5].querySelector('.subchat-item')`;
+    await evaluate(`${lastChat}.focus(); ${lastChat}.click()`);
+    await until(`${lastChat} === document.activeElement && ${lastChat}.getAttribute('aria-current') === 'page'`);
+    await setStatuses({ a1: 'streaming', a6: 'error' });
+    await until(`${visibleIds} === 'a1'`);
+    await setStatuses({});
+    await until(`${rows}.length === 0 && ${content}.inert && ${content}.getBoundingClientRect().height === 0`);
+    await setStatuses({ a5: 'starting' });
+    await until(`${visibleIds} === 'a5' && ${header}.getAttribute('aria-expanded') === 'false'`);
+    await evaluate(`${header}.click()`);
+    await until(`${rows}.length === 5 && ${more}.getAttribute('aria-expanded') === 'false'`);
     // Boundary and live updates: the control disappears as the group drops to five.
     await evaluate("window.setChats(items => items.filter(item => !['a5','a6'].includes(item.id)))");
     await until(`${rows}.length === 5 && !${more}`);
@@ -302,7 +320,7 @@ if (!process.versions.electron) {
     await until(`${rows}.length === 1`);
     await evaluate("window.setChats([])");
     await until("document.querySelectorAll('.session-group').length === 0 && document.querySelector('.sidebar-empty-hint')");
-    console.log('Passed sidebar workspace checks: folder states, 5/6+ overflow, independent expansion, selected older chat, live updates, empty state, five locales, show-more reset on reopen, animation frames, interrupted transitions, reduced motion, workspace hover card, pinning.');
+    console.log('Passed sidebar workspace checks: folder states, 5/6+ overflow, independent expansion, selected older chat, running chats in collapsed workspaces, live updates, empty state, five locales, show-more reset on reopen, animation frames, interrupted transitions, reduced motion, workspace hover card, pinning.');
     app.exit(0);
   } catch (error) { console.error(error); app.exit(1); }
   });

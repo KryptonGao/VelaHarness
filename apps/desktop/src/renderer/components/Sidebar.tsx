@@ -220,12 +220,18 @@ export function Sidebar({
     const groupName = workspaceTitle(workspaces, group.cwd);
     const isExpanded = Boolean(expandedWorkspaces[group.cwd]);
     const hasOverflow = group.conversations.length > workspaceConversationLimit;
-    let visibleConversations = isExpanded ? group.conversations : group.conversations.slice(0, workspaceConversationLimit);
-    // 搜索或外部入口打开较早的对话时，仍在收起后的列表里显示当前对话。
-    const selected = group.conversations.find(conversation => conversation.id === activeConversationId);
-    if (!isExpanded && selected && !visibleConversations.includes(selected)) {
-      visibleConversations = [...visibleConversations.slice(0, workspaceConversationLimit - 1), selected];
+    let visibleConversations = group.conversations;
+    if (isCollapsed) {
+      visibleConversations = group.conversations.filter(({ status }) => status === "starting" || status === "streaming");
+    } else if (!isExpanded && hasOverflow) {
+      visibleConversations = group.conversations.slice(0, workspaceConversationLimit);
+      // 搜索或外部入口打开较早的对话时，仍在收起后的列表里显示当前对话。
+      const selected = group.conversations.find(conversation => conversation.id === activeConversationId);
+      if (selected && !visibleConversations.includes(selected)) {
+        visibleConversations = [...visibleConversations.slice(0, workspaceConversationLimit - 1), selected];
+      }
     }
+    const contentOpen = !isCollapsed || visibleConversations.length > 0;
     const listId = `${searchId}-workspace-${encodeURIComponent(group.cwd)}`;
     return (
       <div className={`session-group${isCollapsed ? " collapsed" : ""}`} key={group.cwd}>
@@ -245,13 +251,13 @@ export function Sidebar({
           onOpenOverview={onOpenWorkspaceOverview ? () => onOpenWorkspaceOverview(group.cwd) : undefined}
           onOpenVersionControl={onOpenVersionControl ? () => onOpenVersionControl(group.cwd) : undefined}
           onNewChat={() => onNewChat(group.cwd)} />
-        <div id={listId} className={`session-group-content${isCollapsed ? "" : " is-open"}`}
-          inert={isCollapsed} aria-hidden={isCollapsed || undefined}>
+        <div id={listId} className={`session-group-content${contentOpen ? " is-open" : ""}`}
+          inert={!contentOpen} aria-hidden={!contentOpen || undefined}>
           <div className="session-group-content-inner">
             <MotionList className="subchat-list workspace-chat-list" items={visibleConversations} keyOf={(conversation) => conversation.id}>
               {renderConversation}
             </MotionList>
-            {hasOverflow ? <button className="session-group-show-more" type="button"
+            {!isCollapsed && hasOverflow ? <button className="session-group-show-more" type="button"
               aria-expanded={isExpanded} aria-controls={listId}
               aria-label={`${isExpanded ? tr("收起", "Show less") : tr("展开显示", "Show more")} · ${groupName}`}
               onClick={() => setExpandedWorkspaces(current => ({ ...current, [group.cwd]: !isExpanded }))}>
