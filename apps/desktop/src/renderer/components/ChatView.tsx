@@ -5,7 +5,7 @@ import { VersionControlView } from "./version-control/VersionControlView";
 import { webChatMessages } from "./web-chat-messages";
 import { isAgentBusy, visualToolName, type AppState, type AskUserQuestionRequest, type InteractionMode, type ToolTrace } from "@vela/shared";
 import { createPortal } from "react-dom";
-import { Fragment, memo, startTransition, useCallback, useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useOptimistic, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, startTransition, useCallback, useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useOptimistic, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useAgentWorkspace } from "./AgentPanel";
 import { modKeyLabel } from "../platform";
 import { readModelHint, writeModelHint } from "../startup-hint";
@@ -96,6 +96,8 @@ import { ChatActionsMenu } from "./ChatActionsMenu";
 import { UserMessageFrame } from "./UserMessageFrame";
 import { TurnNav } from "./TurnNav";
 import { useSearchJumpScroll } from "./useSearchJumpScroll";
+import { searchJumpLifetimeMs, useSearchJump } from "./search-jump";
+import { useChatTurnWindow } from "./useChatTurnWindow";
 import { TURN_NAV_MIN_TURNS, buildTurnNavItems, findActiveTurnIndex } from "./turn-nav";
 import { ImageViewer, type ImageViewerRequest } from "./ImageViewer";
 import { showToast } from "../toast";
@@ -168,6 +170,24 @@ function groupMessagesIntoTurns(messages: UiMessage[], previous: MessageTurn[]):
     return before && before.user === turn.user && before.assistants.length === turn.assistants.length &&
       before.assistants.every((message, index) => message === turn.assistants[index]) ? before : turn;
   });
+}
+
+function ChatTurnRows({ turns, indices, windowRef, renderTurn }: {
+  turns: MessageTurn[];
+  indices: number[] | null;
+  windowRef: RefObject<HTMLDivElement | null>;
+  renderTurn: (turn: MessageTurn, index: number) => ReactNode;
+}) {
+  if (!indices) return turns.map(renderTurn);
+  return <div className="chat-turn-window" ref={windowRef}>
+    {indices.map(index => {
+      const turn = turns[index]!;
+      return <div key={turn.id} className="chat-turn-row" data-chat-turn-row={turn.id}
+        aria-live={index === turns.length - 1 ? undefined : "off"}>
+        {renderTurn(turn, index)}
+      </div>;
+    })}
+  </div>;
 }
 
 function joinReplyText(replies: UiMessage[]): string {
@@ -391,6 +411,12 @@ export function ChatView({
   const emptyConversation = messages.length === 0;
   const showViewTabs = !floatingChat && !conversationWorkbenchTabs;
   const view = !showViewTabs || (savedView === "versionControl" && !hasWorkspace) || isEmptyConversationView(savedView, emptyConversation) ? "chat" : savedView;
+  const searchJump = useSearchJump();
+  useLayoutEffect(() => {
+    if (view === "chat" || !visible || embedded || floatingChat || !searchJump || searchJump.conversationId !== activeConversationId ||
+      Date.now() - searchJump.requestedAt >= searchJumpLifetimeMs) return;
+    setViews(current => ({ ...current, [viewKey]: "chat" }));
+  }, [view, visible, embedded, floatingChat, searchJump, activeConversationId, viewKey]);
   const setView = (next: ConversationViewKey) => {
     if (next === "versionControl" && !hasWorkspace) return;
     if (next === "versionControl") setVcMounted(true);
@@ -517,6 +543,11 @@ export function ChatView({
     userMessageId: undefined,
   });
 
+  const messageSurfaceKey = JSON.stringify([project.workspace?.current ?? null, activeConversationId]);
+  const previousTurns = useRef<MessageTurn[]>([]);
+  const turns = useMemo(() => groupMessagesIntoTurns(messages, previousTurns.current), [messages]);
+  useLayoutEffect(() => { previousTurns.current = turns; }, [turns]);
+
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const [activeTurnIndex, setActiveTurnIndex] = useState(0);
   const activeTurnIndexRef = useRef(0);
@@ -534,9 +565,23 @@ export function ChatView({
     );
   }, []);
 
+  const layoutRef = useRef<() => void>(() => {});
+  const scheduleLayout = useCallback(() => layoutRef.current(), []);
+  const scrollToPosition = useCallback((top: number) => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    scroller.scrollTop = top;
+    followRef.current.lastScrollTop = scroller.scrollTop;
+    followRef.current.lastScrollHeight = scroller.scrollHeight;
+  }, []);
+  const following = useCallback(() => followRef.current.pinned, []);
+  const { enabled: windowed, indices: windowedIndices, windowRef: turnWindowRef, syncViewport, getTurnTop, reveal } = useChatTurnWindow({
+    turns, surfaceKey: messageSurfaceKey, scrollerRef, following, scrollTo: scrollToPosition, onLayout: scheduleLayout,
+  });
+  const messageSurfaceRef = useContentArrival(messageSurfaceKey, 180, 6, !windowed);
+
   // 同步执行而不是排到下一帧:流式追加内容后,新高度和贴底滚动必须在同一次绘制前完成,
   // 否则会有一帧内容已变长、滚动位置还是旧的,下方的清单和状态条整块错位一下再弹回。
-  const layoutRef = useRef<() => void>(() => {});
   layoutRef.current = () => {
     const scroller = scrollerRef.current;
     const dock = dockRef.current;
@@ -548,20 +593,18 @@ export function ChatView({
       if (root.style.getPropertyValue("--composer-dock-height") !== dockHeight) root.style.setProperty("--composer-dock-height", dockHeight);
     }
     if (followRef.current.pinned) scrollFollowToEnd(scroller, followRef.current);
+    syncViewport();
     syncJumpToLatest();
     syncActiveTurnRef.current();
   };
-  const scheduleLayout = useCallback(() => layoutRef.current(), []);
 
   const jumpToLatest = useCallback(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
     jumpLockRef.current?.cancel();
     followRef.current.pinned = true;
-    scrollFollowToEnd(scroller, followRef.current);
-    setShowJumpToLatest(false);
-    syncActiveTurnRef.current();
-  }, []);
+    scheduleLayout();
+  }, [scheduleLayout]);
 
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
@@ -575,6 +618,7 @@ export function ChatView({
       if (activeTurnRaf || jumpLockRef.current) return;
       activeTurnRaf = window.requestAnimationFrame(() => {
         activeTurnRaf = 0;
+        syncViewport(true);
         syncActiveTurnRef.current();
       });
     };
@@ -692,7 +736,7 @@ export function ChatView({
       scroller.removeEventListener("pointerdown", cancelJumpLock);
       root.style.removeProperty("--composer-dock-height");
     };
-  }, [scheduleLayout, syncJumpToLatest]);
+  }, [scheduleLayout, syncJumpToLatest, syncViewport]);
 
   // 流式输出时只有贴着底部才跟随;用户向上滚之后保持当前位置。
   useLayoutEffect(() => {
@@ -712,11 +756,9 @@ export function ChatView({
     }
     follow.conversationId = conversationId;
     follow.userMessageId = userMessageId;
-    if (follow.pinned) scheduleLayout();
-  }, [messages, state?.activeConversationId, scheduleLayout, view]);
-
-  const messageSurfaceKey = JSON.stringify([project.workspace?.current ?? null, state?.activeConversationId ?? null]);
-  const messageSurfaceRef = useContentArrival(messageSurfaceKey, 180, 6);
+    if (follow.pinned || windowed) scheduleLayout();
+  }, [messages, state?.activeConversationId, scheduleLayout, view, windowed]);
+  useLayoutEffect(() => () => jumpLockRef.current?.cancel(), [messageSurfaceKey]);
 
   const [infoCardsConcealed, setInfoCardsConcealed] = useState<boolean | null>(null);
   const drawerMeasured = infoCardsConcealed !== null;
@@ -859,9 +901,6 @@ export function ChatView({
     : rightCollapsed ? tr("展开右侧面板", "Expand right panel") : tr("收起右侧面板", "Collapse right panel");
   const { agents: roster, openAgent } = useAgentWorkspace();
   const subagents = useMemo(() => roster.filter((agent) => agent.kind !== "root"), [roster]);
-  const previousTurns = useRef<MessageTurn[]>([]);
-  const turns = useMemo(() => groupMessagesIntoTurns(messages, previousTurns.current), [messages]);
-  useLayoutEffect(() => { previousTurns.current = turns; }, [turns]);
   const turnNavItems = useMemo(() => (turns.length >= TURN_NAV_MIN_TURNS ? buildTurnNavItems(turns) : []), [turns]);
   const showTurnNav = !floatingChat && view === "chat" && !homeLayout && turnNavItems.length >= TURN_NAV_MIN_TURNS;
 
@@ -870,43 +909,51 @@ export function ChatView({
     const scroller = scrollerRef.current;
     const surface = messageSurfaceRef.current;
     if (!scroller || !surface) return;
-    const elements = Array.from(surface.children).filter(
-      (element): element is HTMLElement => element instanceof HTMLElement && element.hasAttribute("data-turn-id"),
-    );
-    if (elements.length === 0) return;
+    if (scroller.clientHeight === 0) return;
+    const elements = windowed ? null : surface.querySelectorAll<HTMLElement>(":scope > [data-turn-id]");
     const scrollerTop = scroller.getBoundingClientRect().top;
     const scrollTop = scroller.scrollTop;
     const next = findActiveTurnIndex({
       scrollTop,
       scrollHeight: scroller.scrollHeight,
       clientHeight: scroller.clientHeight,
-      turnCount: elements.length,
-      getTurnTop: (index) => elements[index]!.getBoundingClientRect().top - scrollerTop + scrollTop,
+      turnCount: elements?.length ?? turns.length,
+      getTurnTop: (index) => elements ? elements[index]!.getBoundingClientRect().top - scrollerTop + scrollTop : getTurnTop(index) ?? 0,
     });
     if (next >= 0 && next !== activeTurnIndexRef.current) {
       setActiveTurnIndex(next);
     }
-  }, [showTurnNav]);
+  }, [getTurnTop, messageSurfaceRef, showTurnNav, turns.length, windowed]);
 
   syncActiveTurnRef.current = computeActiveTurn;
 
   useLayoutEffect(() => {
     computeActiveTurn();
-  }, [computeActiveTurn, turns, messageSurfaceKey]);
+  }, [computeActiveTurn, turns, messageSurfaceKey, windowedIndices?.[0]]);
+
+  const findTurn = useCallback((turnId: string) => {
+    const surface = messageSurfaceRef.current;
+    if (!surface) return null;
+    const escapedId = CSS.escape(turnId);
+    return surface.querySelector<HTMLElement>(windowed
+      ? `:scope > .chat-turn-window > [data-chat-turn-row="${escapedId}"]`
+      : `:scope > [data-turn-id="${escapedId}"]`);
+  }, [messageSurfaceRef, windowed]);
 
   const jumpToTurn = useCallback((turnId: string, index: number) => {
     const scroller = scrollerRef.current;
-    const surface = messageSurfaceRef.current;
-    if (!scroller || !surface) return;
-    const target = Array.from(surface.children).find(
-      (element): element is HTMLElement => element instanceof HTMLElement && element.dataset.turnId === turnId,
-    );
-    if (!target) return;
-
+    if (!scroller) return;
     jumpLockRef.current?.cancel();
     followRef.current.pinned = false;
-    syncJumpToLatest();
     setActiveTurnIndex(index);
+    if (windowed) {
+      reveal(turnId);
+      syncJumpToLatest();
+      return;
+    }
+    const target = findTurn(turnId);
+    if (!target) return;
+    syncJumpToLatest();
 
     const topInset = parseFloat(getComputedStyle(scroller).paddingTop);
     const targetTop = Math.max(0, target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - topInset);
@@ -944,7 +991,7 @@ export function ChatView({
     scroller.addEventListener("scrollend", onSettle, { once: true });
     timer = window.setTimeout(onSettle, reduced ? 40 : 750);
     scroller.scrollTo({ top: targetTop, behavior: reduced ? "auto" : "smooth" });
-  }, [computeActiveTurn, syncJumpToLatest]);
+  }, [computeActiveTurn, findTurn, reveal, syncJumpToLatest, windowed]);
   const releaseForSearchJump = useCallback(() => {
     jumpLockRef.current?.cancel();
     followRef.current.pinned = false;
@@ -953,12 +1000,15 @@ export function ChatView({
   const turnIdOfMessage = useCallback((messageId: string) =>
     turns.find(turn => turn.user?.id === messageId || turn.assistants.some(message => message.id === messageId))?.id ?? null, [turns]);
   useSearchJumpScroll({
+    jump: searchJump,
     enabled: visibleConversation !== null && !floatingChat && !embedded,
     conversationId: activeConversationId ?? null,
     messages,
     turnIdOf: turnIdOfMessage,
     scrollerRef,
-    surfaceRef: messageSurfaceRef,
+    findTurn,
+    revealTurn: windowed ? reveal : undefined,
+    scrollTo: scrollToPosition,
     release: releaseForSearchJump,
   });
   const selectTurnCards = useMemo(() => createTurnCardSelector(project.workspace?.current ?? null), [project.workspace?.current]);
@@ -1147,7 +1197,7 @@ export function ChatView({
       ) : null}
       <PlanLiveContext.Provider value={planLive}>
       <ConversationLinkContext.Provider value={onOpenWebLink ?? null}>
-      <div className="chat-scroll-area" id={`${tabIdPrefix}-messages`} inert={floatingChat && !floatExpanded} ref={scrollerRef}
+      <div className="chat-scroll-area" data-turn-windowed={windowed || undefined} id={`${tabIdPrefix}-messages`} inert={floatingChat && !floatExpanded} ref={scrollerRef}
         onFocusCapture={({ currentTarget: scroller, target }) => {
           if (!(target instanceof Element) || target === scroller || !target.matches(":focus-visible")) return;
           const style = getComputedStyle(scroller);
@@ -1188,7 +1238,7 @@ export function ChatView({
             onOpenRace={() => setRaceOpenRequest((n) => n + 1)}
           />
         ) : (
-          turns.map((turn, index) => {
+          <ChatTurnRows turns={turns} indices={windowedIndices} windowRef={turnWindowRef} renderTurn={(turn, index) => {
             let finalReplies = finalRepliesCache.get(turn);
             if (!finalReplies) finalRepliesCache.set(turn, finalReplies = selectFinalReplies(turn.assistants));
             const finalReply = finalReplies[finalReplies.length - 1] ?? null;
@@ -1224,7 +1274,7 @@ export function ChatView({
                     editDisabled={session?.status !== "ready" || subagents.some(agent => isAgentBusy(agent.status))}
                     editTurn={branchTurn}
                     onEditTurn={onEdit}
-                    deferred={!isCurrentTurn}
+                    deferred={!windowed && !isCurrentTurn}
                   />
                 ) : null}
                 {canCollapse && finalReply && lastAssistant ? (
@@ -1250,7 +1300,7 @@ export function ChatView({
                     distillDisabled={session?.status !== "ready"}
                     acceptance={acceptance}
                     onOpenAcceptance={onOpenAcceptance}
-                    deferred={!isCurrentTurn}
+                    deferred={!windowed && !isCurrentTurn}
                   />
                 ) : turn.assistants.length > 0 ? (
                   <div className="assistant-live-turn" data-turn-id={!turn.user ? turn.id : undefined}>
@@ -1316,7 +1366,7 @@ export function ChatView({
                 ) : null}
               </Fragment>
             );
-          })
+          }} />
         )}
         {recommendation ? (
           <RecommendedActionsCard

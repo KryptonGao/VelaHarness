@@ -747,8 +747,8 @@ html[data-thinking-fade="false"][data-thinking-pop="false"] .fade-thinking .md-f
   min-height: 100%;
   flex: 1 0 auto;
 }
-.chat-message-surface > .user-msg-container,
-.chat-message-surface > .assistant-block,
+:is(.chat-message-surface, .chat-turn-row) > .user-msg-container,
+:is(.chat-message-surface, .chat-turn-row) > .assistant-block,
 .chat-message-surface > .chat-error-card,
 .chat-message-surface > .provider-error-card,
 .chat-message-surface > .recommended-actions {
@@ -757,10 +757,19 @@ html[data-thinking-fade="false"][data-thinking-pop="false"] .fade-thinking .md-f
 }
 .chat-message-surface > .empty-state { width: min(100%, 460px); }
 
-/* 已结束的旧轮次离屏时跳过样式、布局和绘制,长对话的成本不再随轮数线性增长。
-   `auto` 让浏览器记住渲染过的真实高度,滚动回来时不会因估算值而跳动;当前轮不加这个类。
-   只作用于已完成的轮次:单个很长的轮次(例如数百个工具步骤)享受不到离屏跳过,
-   只能靠 ToolSequence 自身的 memo。基准测试显示这条路径目前没有问题。 */
+.chat-scroll-area[data-turn-windowed] { overflow-anchor: none; }
+.chat-turn-window { position: relative; flex: none; width: 100%; margin-bottom: -22px; }
+.chat-turn-row {
+  position: absolute;
+  inset-inline: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 22px;
+  padding-bottom: 22px;
+}
+
+/* 未启用窗口化的短对话仍由浏览器延迟布局历史内容。 */
 .turn-deferred {
   content-visibility: auto;
   contain-intrinsic-size: auto 160px;

@@ -1502,8 +1502,23 @@ button.compact-diff-card-name:focus-visible {
   max-height: 100%;
   overflow-y: auto;
   scrollbar-width: none;
-  padding: 4px 0;
+  padding: var(--turn-nav-rail-padding) 0;
 }
+
+.turn-nav-rail[data-windowed] {
+  max-height: min(100%, var(--turn-nav-max-height));
+  overflow-anchor: none;
+}
+
+.turn-nav-track {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: var(--turn-nav-row-height);
+}
+
+.turn-nav-rail[data-windowed] .turn-nav-track { position: relative; }
+.turn-nav-rail[data-windowed] .turn-nav-item { position: absolute; left: 0; }
 
 .turn-nav:not([data-visible="true"]) .turn-nav-rail {
   pointer-events: none;
@@ -1515,8 +1530,8 @@ button.compact-diff-card-name:focus-visible {
 .turn-nav-item {
   position: relative;
   flex: none;
-  width: 14px;
-  height: 14px;
+  width: var(--turn-nav-row-height);
+  height: var(--turn-nav-row-height);
   display: flex;
   align-items: center;
   justify-content: center;

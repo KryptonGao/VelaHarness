@@ -67,7 +67,12 @@ if (!process.versions.electron) {
         if (await evaluate(code)) return;
         await new Promise((done) => setTimeout(done, 20));
       }
-      throw new Error(`Timed out: ${code}\n${errors.join("\n")}`);
+      const debug = await evaluate(`(() => {
+        const scroller = document.querySelector('.chat-scroll-area');
+        return { scroll: scroller?.scrollTop, height: scroller?.scrollHeight, active: document.querySelector('.turn-nav-item[data-active]')?.dataset.turnIndex,
+          rows: [...document.querySelectorAll('[data-chat-turn-row]')].map(row => [row.dataset.chatTurnRow, row.getBoundingClientRect().top - scroller.getBoundingClientRect().top, row.offsetHeight]) };
+      })()`);
+      throw new Error(`Timed out: ${code}\n${JSON.stringify(debug)}\n${errors.join("\n")}`);
     };
     const capture = async (name) => {
       if (!process.env.VELA_TURN_NAV_CAPTURE) return;
@@ -154,6 +159,78 @@ if (!process.versions.electron) {
       // 轮数较少（3 轮）时不显示左侧导航
       await evaluate("window.__turnNavFixture.setCount(3); void 0");
       await until("document.querySelector('.turn-nav') === null");
+
+      const scroller = "document.querySelector('.chat-scroll-area')";
+      const row = turn => `document.querySelector('[data-chat-turn-row="u${turn}"]')`;
+      const dot = index => `document.querySelector('.turn-nav-item[data-turn-index="${index}"]')`;
+      const active = index => `${dot(index)}?.dataset.active === 'true'`;
+      const atBottom = `${scroller}.scrollHeight - ${scroller}.scrollTop - ${scroller}.clientHeight <= 1`;
+      const aligned = turn => `Math.abs(${row(turn)}?.getBoundingClientRect().top - ${scroller}.getBoundingClientRect().top - parseFloat(getComputedStyle(${scroller}).paddingTop)) <= 2`;
+      await evaluate(`window.sampleMaxima = [0, 0];
+        new MutationObserver(() => {
+          for (const [index, selector] of ['[data-turn-id]', '.turn-nav-item'].entries()) {
+            sampleMaxima[index] = Math.max(sampleMaxima[index], document.querySelectorAll(selector).length);
+          }
+        }).observe(document.querySelector('.main-chat-view'), {childList: true, subtree: true});
+        window.__turnNavFixture.setCount(1600); void 0`);
+      await until(`${row(1600)} && (${atBottom}) && ${active(1599)}`);
+      assert.equal(await evaluate(`${row(1)} === null && ${row(800)} === null`), true);
+
+      await evaluate(`${dot(1599)}.focus({preventScroll: true});
+        document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'Home', bubbles: true})); void 0`);
+      await until(`document.activeElement === ${dot(0)}`);
+      assert.equal(await evaluate(`${row(1)} === null`), true);
+      await evaluate("document.activeElement.click(); void 0");
+      await until(`${aligned(1)} && ${active(0)}`);
+      await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'End', bubbles: true})); void 0");
+      await until(`document.activeElement === ${dot(1599)} && ${active(0)}`);
+
+      await evaluate(`(() => { const rail = document.querySelector('.turn-nav-rail'); rail.scrollTop = rail.scrollHeight / 2; })()`);
+      await until(`document.querySelector('.turn-nav-item[data-turn-index="800"]')`);
+      await evaluate(`${dot(800)}.click(); void 0`);
+      await until(`${aligned(801)} && ${active(800)}`);
+      assert.equal(await evaluate(`${row(1)} === null && ${row(1600)} !== null`), true);
+      const pageScroll = `${row(801)}.offsetHeight`;
+      await evaluate(`window.pageScroll = ${pageScroll}; ${scroller}.scrollTop += pageScroll; void 0`);
+      await until(`Number(document.querySelector('.turn-nav-item[data-active]')?.dataset.turnIndex) > 800`);
+      await evaluate(`${scroller}.scrollTop -= pageScroll; void 0`);
+      await until(`${active(800)}`);
+
+      const readingTop = await evaluate(`${row(801)}.getBoundingClientRect().top`);
+      await evaluate("window.__turnNavFixture.setStreamLines(30); void 0");
+      await until(`document.querySelector('.run-status') && ${row(1600)}?.textContent.includes('Streaming update.')`);
+      assert.ok(Math.abs(await evaluate(`${row(801)}.getBoundingClientRect().top`) - readingTop) <= 2, "streaming must not pull a reader off the current turn");
+      await evaluate("document.querySelector('.chat-jump-latest[data-visible=\"true\"]').click(); void 0");
+      await until(`${atBottom} && ${active(1599)}`);
+      const beforeGrowth = await evaluate(`${scroller}.scrollHeight`);
+      await evaluate("window.__turnNavFixture.setStreamLines(65); void 0");
+      await until(`${scroller}.scrollHeight > ${beforeGrowth} && (${atBottom})`);
+
+      await evaluate(`${scroller}.scrollTop = ${scroller}.scrollHeight / 4; void 0`);
+      await until(`(() => {
+        const viewTop = ${scroller}.getBoundingClientRect().top + 40;
+        const active = Number(document.querySelector('.turn-nav-item[data-active]')?.dataset.turnIndex);
+        return active > 250 && active < 550 && [...document.querySelectorAll('[data-chat-turn-row]')].some(row => {
+          const box = row.getBoundingClientRect();
+          return box.top <= viewTop && box.bottom > viewTop;
+        });
+      })()`);
+
+      const tab = key => `document.querySelector('.chat-view-tabs [data-tab-key="${key}"]')`;
+      await evaluate(`${tab("context")}.click(); void 0`);
+      await until("document.querySelector('.chat-conversation-pane').hidden");
+      await evaluate("window.__turnNavFixture.jumpAcross(1500, 23); void 0");
+      await until(`(() => {
+        const match = CSS.highlights.get('search-hit')?.values().next().value;
+        if (!match || !match.toString().includes('Searchable reply 23.')) return false;
+        const y = match.getBoundingClientRect().top - ${scroller}.getBoundingClientRect().top;
+        return ${row(23)}?.contains(match.startContainer) && y >= 0 && y < ${scroller}.clientHeight;
+      })()`);
+      await evaluate("window.__turnNavFixture.jumpAcross(1600, 147); void 0");
+      await until(`${tab("chat")}.ariaSelected === 'true' && ${row(147)}?.contains(CSS.highlights.get('search-hit')?.values().next().value?.startContainer ?? null)`);
+      const [turnsMax, dotsMax] = await evaluate("window.sampleMaxima");
+      assert.ok(turnsMax > 0 && turnsMax <= 50, `mounted ${turnsMax} turns`);
+      assert.ok(dotsMax > 0 && dotsMax <= 80, `mounted ${dotsMax} turn dots`);
 
       assert.deepEqual(errors, []);
       console.log("PASS turn-nav UI checks");

@@ -1,6 +1,24 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { activeIntlLocale, tr, trf } from "../locale";
-import { nextTurnNavReveal, positionTurnNavPopover, type TurnNavItem } from "./turn-nav";
+import {
+  nextTurnNavReveal, positionTurnNavPopover, revealTurnNavRailRow, turnNavRailIndices, turnNavRailRowTop,
+  TURN_NAV_RAIL_MAX_HEIGHT, TURN_NAV_RAIL_PADDING, TURN_NAV_ROW_HEIGHT, TURN_NAV_WINDOW_THRESHOLD, type TurnNavItem,
+} from "./turn-nav";
+
+const railStyle = {
+  "--turn-nav-row-height": `${TURN_NAV_ROW_HEIGHT}px`,
+  "--turn-nav-rail-padding": `${TURN_NAV_RAIL_PADDING}px`,
+  "--turn-nav-max-height": `${TURN_NAV_RAIL_MAX_HEIGHT}px`,
+} as CSSProperties;
+
+interface DotLocation {
+  index: number;
+  id: string;
+}
+
+function findDot(rail: HTMLDivElement | null, index: number): HTMLButtonElement | null {
+  return rail?.querySelector<HTMLButtonElement>(`[data-turn-index="${index}"]`) ?? null;
+}
 
 function formatTurnTime(timestamp: number | null): string | null {
   if (timestamp === null) return null;
@@ -30,16 +48,37 @@ export const TurnNav = memo(function TurnNav({
   const navRef = useRef<HTMLElement>(null);
   const railRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
-  const dotRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [nearLeft, setNearLeft] = useState(false);
   const nearLeftRef = useRef(false);
   nearLeftRef.current = nearLeft;
   const [railHovered, setRailHovered] = useState(false);
   const [focusWithin, setFocusWithin] = useState(false);
+  const [focused, setFocused] = useState<DotLocation | null>(null);
+  const [pendingFocus, setPendingFocus] = useState<DotLocation | null>(null);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [popoverTop, setPopoverTop] = useState<number>(0);
+  const [viewport, setViewport] = useState({ top: 0, height: 0 });
 
-  const visible = nearLeft || railHovered || focusWithin;
+  const focusedIndex = focused && items[focused.index]?.id === focused.id ? focused.index : null;
+  const visible = nearLeft || railHovered || (focusWithin && focusedIndex !== null);
+  const windowed = items.length > TURN_NAV_WINDOW_THRESHOLD;
+  const activeTabStop = items[activeIndex] ? activeIndex : 0;
+  const tabStop = windowed ? focusedIndex ?? activeTabStop : activeTabStop;
+  const previousActive = useRef(-1);
+  const indices = turnNavRailIndices(items.length, viewport.top, viewport.height, [activeTabStop, focusedIndex, pendingFocus?.index ?? null]);
+  const syncViewport = useCallback((rail: HTMLDivElement) => {
+    const top = rail.scrollTop;
+    const height = rail.clientHeight;
+    setViewport((current) => current.top === top && current.height === height ? current : { top, height });
+  }, []);
+
+  const revealRow = useCallback((index: number, count: number) => {
+    const rail = railRef.current;
+    if (!rail?.clientHeight || index >= count) return;
+    const top = revealTurnNavRailRow(index, count, rail.scrollTop, rail.clientHeight);
+    if (top !== rail.scrollTop) rail.scrollTop = top;
+    syncViewport(rail);
+  }, [syncViewport]);
 
   useEffect(() => {
     const nav = navRef.current;
@@ -83,18 +122,52 @@ export const TurnNav = memo(function TurnNav({
     setHoveredIndex((current) => (current !== null && current >= items.length ? null : current));
   }, [items.length]);
 
-  // 轮次很多且轨道自身可滚时，保持当前活跃圆点始终处于轨道可见区。
-  useEffect(() => {
+  useLayoutEffect(() => {
     const rail = railRef.current;
-    const activeDot = dotRefs.current[activeIndex];
-    if (!rail || !activeDot || rail.scrollHeight <= rail.clientHeight) return;
-    activeDot.scrollIntoView({ block: "nearest" });
-  }, [activeIndex, visible]);
+    if (!rail) return;
+    syncViewport(rail);
+    const observer = new ResizeObserver(() => syncViewport(rail));
+    observer.observe(rail);
+    return () => observer.disconnect();
+  }, [syncViewport]);
+
+  const revealActiveOrFocused = useEffectEvent((activeChanged: boolean) => {
+    const preserveFocus = windowed && focusWithin && !activeChanged && focusedIndex !== null;
+    revealRow(preserveFocus ? focusedIndex : activeTabStop, items.length);
+  });
+  useLayoutEffect(() => {
+    const activeChanged = previousActive.current !== activeTabStop;
+    previousActive.current = activeTabStop;
+    revealActiveOrFocused(activeChanged);
+  }, [activeTabStop, visible, items.length, viewport.height]);
 
   useLayoutEffect(() => {
-    if (!visible || hoveredIndex === null) return;
+    if (!pendingFocus) return;
+    const { index, id } = pendingFocus;
+    const rail = railRef.current;
+    const target = items[index]?.id === id ? findDot(rail, index) : null;
+    if (rail?.contains(document.activeElement) && target) {
+      revealRow(index, items.length);
+      target.focus({ preventScroll: true });
+      if (target === document.activeElement) {
+        setFocused(pendingFocus);
+        setFocusWithin(true);
+        setHoveredIndex(index);
+      }
+    }
+    setPendingFocus(null);
+  }, [pendingFocus, items, revealRow]);
+
+  const hoveredTop = hoveredIndex === null ? -TURN_NAV_ROW_HEIGHT : turnNavRailRowTop(hoveredIndex);
+  const hoveredItem = visible && hoveredIndex !== null && viewport.height > 0 &&
+    hoveredTop < viewport.top + viewport.height && hoveredTop + TURN_NAV_ROW_HEIGHT > viewport.top
+    ? items[hoveredIndex] ?? null : null;
+  const formattedTime = hoveredItem ? formatTurnTime(hoveredItem.timestamp) : null;
+
+  useLayoutEffect(() => {
+    if (!hoveredItem || hoveredIndex === null) return;
     const nav = navRef.current;
-    const dot = dotRefs.current[hoveredIndex];
+    const dot = findDot(railRef.current, hoveredIndex);
     const popover = popoverRef.current;
     if (!nav || !dot || !popover) return;
     const navRect = nav.getBoundingClientRect();
@@ -106,15 +179,12 @@ export const TurnNav = memo(function TurnNav({
       railHeight: navRect.height,
     });
     setPopoverTop(top);
-  }, [hoveredIndex, items, visible]);
-
-  const hoveredItem = visible && hoveredIndex !== null ? items[hoveredIndex] ?? null : null;
-  const formattedTime = hoveredItem ? formatTurnTime(hoveredItem.timestamp) : null;
+  }, [hoveredItem, hoveredIndex, viewport]);
 
   const moveFocus = (nextIndex: number) => {
-    const clamped = Math.max(0, Math.min(items.length - 1, nextIndex));
-    dotRefs.current[clamped]?.focus();
-    setHoveredIndex(clamped);
+    const index = Math.max(0, Math.min(items.length - 1, nextIndex));
+    const item = items[index];
+    if (item) setPendingFocus({ index, id: item.id });
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -146,6 +216,9 @@ export const TurnNav = memo(function TurnNav({
       <div
         ref={railRef}
         className="turn-nav-rail"
+        data-windowed={windowed || undefined}
+        style={railStyle}
+        onScroll={(event) => syncViewport(event.currentTarget)}
         onMouseEnter={() => setRailHovered(true)}
         onMouseLeave={() => {
           setRailHovered(false);
@@ -153,47 +226,51 @@ export const TurnNav = memo(function TurnNav({
         }}
         onBlur={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            setFocused(null);
             setFocusWithin(false);
             setHoveredIndex(null);
           }
         }}
       >
-        {items.map((item, index) => {
-          const active = index === activeIndex;
-          const hovered = index === hoveredIndex;
-          return (
-            <button
-              key={item.id}
-              ref={(element) => {
-                dotRefs.current[index] = element;
-              }}
-              type="button"
-              className="turn-nav-item"
-              data-turn-index={index}
-              data-active={active ? "true" : undefined}
-              data-hovered={hovered ? "true" : undefined}
-              aria-current={active ? "true" : undefined}
-              aria-label={trf("第 {0} 轮：{1}", "Turn {0}: {1}", index + 1, item.prompt)}
-              tabIndex={active || (activeIndex < 0 && index === 0) ? 0 : -1}
-              onPointerEnter={(event) => {
-                if (event.pointerType !== "touch") {
-                  setRailHovered(true);
-                  setHoveredIndex(index);
-                }
-              }}
-              onFocus={(event) => {
-                if (event.currentTarget.matches(":focus-visible")) {
-                  setFocusWithin(true);
-                  setHoveredIndex(index);
-                }
-              }}
-              onKeyDown={(event) => handleKeyDown(event, index)}
-              onClick={() => onJump(item.id, index)}
-            >
-              <span className="turn-nav-dot" aria-hidden="true" />
-            </button>
-          );
-        })}
+        <div className="turn-nav-track" style={windowed ? { height: items.length * TURN_NAV_ROW_HEIGHT } : undefined}>
+          {indices.map((index) => {
+            const item = items[index]!;
+            const active = index === activeIndex;
+            const hovered = index === hoveredIndex;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className="turn-nav-item"
+                style={windowed ? { top: index * TURN_NAV_ROW_HEIGHT } : undefined}
+                data-turn-index={index}
+                data-active={active ? "true" : undefined}
+                data-hovered={hovered ? "true" : undefined}
+                aria-current={active ? "true" : undefined}
+                aria-label={trf("第 {0} 轮：{1}", "Turn {0}: {1}", index + 1, item.prompt)}
+                tabIndex={index === tabStop ? 0 : -1}
+                onPointerEnter={(event) => {
+                  if (event.pointerType !== "touch") {
+                    setRailHovered(true);
+                    setHoveredIndex(index);
+                  }
+                }}
+                onFocus={(event) => {
+                  setFocused({ index, id: item.id });
+                  if (event.currentTarget.matches(":focus-visible")) {
+                    setFocusWithin(true);
+                    setHoveredIndex(index);
+                    revealRow(index, items.length);
+                  }
+                }}
+                onKeyDown={(event) => handleKeyDown(event, index)}
+                onClick={() => onJump(item.id, index)}
+              >
+                <span className="turn-nav-dot" aria-hidden="true" />
+              </button>
+            );
+          })}
+        </div>
       </div>
       {hoveredItem ? (
         <div

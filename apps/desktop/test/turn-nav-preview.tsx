@@ -1,8 +1,9 @@
 /** 真实 ChatView + ButtonTooltip 的长对话左侧轮次导航夹具。 */
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { AppState, VelaApi } from "@vela/shared";
 import { ChatView } from "../src/renderer/components/ChatView";
+import { searchJumpStore } from "../src/renderer/components/search-jump";
 import { ButtonTooltip } from "../src/renderer/components/ButtonTooltip";
 import { FilePreviewProvider } from "../src/renderer/components/preview/FilePreviewContext";
 import type { useModels } from "../src/renderer/hooks/useModels";
@@ -28,6 +29,7 @@ window.vela = {
   pickAttachments: async () => [],
   hydrateAttachments: async () => [],
   estimateTaskCost: async () => null,
+  getConversationContextLimit: async () => ({ global: { limitTokens: null }, override: null, effective: { limitTokens: null } }),
 } as unknown as VelaApi;
 
 const models = {
@@ -65,7 +67,8 @@ function makeTurns(count: number): UiMessage[] {
       : `第 ${i} 轮需求：优化页面布局与交互细节，并补充对应的测试验证（步骤 ${i}）。`;
     const reply = i === 3
       ? "已调整 `footer` 的语言选择器样式与显示逻辑：收起状态不显示旗帜，移除 `index.html` 与 `i18n.js` 中触发按钮的图标，仅在展开后的菜单中展示。"
-      : `已完成第 ${i} 轮调整：\n\n- 更新了对应模块逻辑与样式规则\n- 验证了桌面端布局与键盘交互\n- 所有关联单元测试与类型检查均已通过。${" 补充说明细节以便拉长每轮高度，确保长对话可滚动。".repeat(4)}`;
+      : `已完成第 ${i} 轮调整：\n\n- 更新了对应模块逻辑与样式规则\n- 验证了桌面端布局与键盘交互\n- 所有关联单元测试与类型检查均已通过。${" 补充说明细节以便拉长每轮高度，确保长对话可滚动。".repeat(4)}`
+        + (count < 100 ? "" : `\n\nSearchable reply ${i}.${"\n\nExtra transcript paragraph.".repeat(i % 12)}`);
     list.push({
       id: `u${i}`,
       role: "user",
@@ -78,6 +81,7 @@ function makeTurns(count: number): UiMessage[] {
     });
     list.push({
       id: `a${i}`,
+      entryId: `reply-${i}`,
       role: "assistant",
       text: reply,
       images: [],
@@ -97,10 +101,22 @@ const initialCount = Number(params.get("turns")) || 16;
 function Fixture() {
   const [count, setCount] = useState(initialCount);
   const [paneWidth, setPaneWidth] = useState<number | null>(null);
-  const messages = makeTurns(count);
+  const [streamLines, setStreamLines] = useState(0);
+  const history = useMemo(() => makeTurns(count), [count]);
+  const messages = useMemo(() => {
+    if (!streamLines) return history;
+    const tail = history.at(-1)!;
+    return [...history.slice(0, -1), { ...tail, text: tail.text + "\n\nStreaming update.".repeat(streamLines), turnCompletedAt: undefined }];
+  }, [history, streamLines]);
   (window as unknown as { __turnNavFixture?: unknown }).__turnNavFixture = {
     setCount,
     setPaneWidth,
+    setStreamLines,
+    jumpAcross(nextCount: number, turn: number) {
+      searchJumpStore.request({ conversationId: `conv-${nextCount}`, entryId: `reply-${turn}`, toolCallId: null, keywords: [`Searchable reply ${turn}.`] });
+      setStreamLines(0);
+      setCount(nextCount);
+    },
   };
   const state = {
     activeConversationId: `conv-${count}`,
@@ -117,7 +133,7 @@ function Fixture() {
       id: `conv-${count}`,
       title: "轮次导航测试",
       cwd: "/projects/VelaHarness",
-      status: "ready",
+      status: streamLines ? "streaming" : "ready",
       model: "Preview",
       modelReady: true,
       modelProvider: "preview",
@@ -144,6 +160,8 @@ function Fixture() {
       style={{ height: "100vh", width: paneWidth ? `${paneWidth}px` : "100vw" }}
     >
       <ChatView
+        visible
+        runView
         messages={messages}
         state={state}
         project={project}

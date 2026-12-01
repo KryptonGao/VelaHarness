@@ -30,17 +30,17 @@ export function ContentSwap({ motionKey, children, className = "", direction = 0
 }
 
 /** Animate content arrival/replacement without remounting editors or scroll containers. */
-export function useContentArrival(key: string, duration = 150, offset = 2) {
+export function useContentArrival(key: string, duration = 150, offset = 2, enabled = true) {
   const ref = useRef<HTMLDivElement>(null);
   const reduced = useReducedMotion();
   useLayoutEffect(() => {
-    if (reduced) return;
+    if (reduced || !enabled) return;
     const animation = ref.current?.animate([
       { opacity: 0, transform: `translateY(${offset}px)` },
       { opacity: 1, transform: "none" },
     ], { duration, easing: "cubic-bezier(0.16, 1, 0.3, 1)" });
     return () => animation?.cancel();
-  }, [key, duration, offset, reduced]);
+  }, [key, duration, offset, reduced, enabled]);
   return ref;
 }
 
