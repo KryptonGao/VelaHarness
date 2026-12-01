@@ -243,11 +243,16 @@ if (!process.versions.electron) {
       session.fromPartition('persist:vela-ui-browser').protocol.handle('https', () =>
         new Response('<title>Browser fixture</title><input>', { headers: { 'Content-Type': 'text/html' } }));
       await newTab();
-      await evaluate(`(() => { const address = document.querySelector('.start-address');
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(address, 'https://fixture.test/');
-        address.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-      await evaluate("document.querySelector('.start-address-form').requestSubmit()");
+      const startAddress = `document.querySelector('${visiblePanel} .start-address')`;
+      await evaluate(`${startAddress}.value = 'file:///blocked'; ${startAddress}.form.requestSubmit()`);
+      await until(`${startAddress}?.getAttribute('aria-invalid') === 'true'`);
+      await evaluate(`${startAddress}.value = 'x.com'; ${startAddress}.focus()`);
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+      win.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
       await until("document.querySelector('.browser-page-title')?.textContent === 'Browser fixture'");
+      assert.equal(await evaluate("document.querySelector('.browser-address').value"), 'https://x.com/');
+      console.log('PASS new tab validates the displayed address on Enter without waiting for an input event');
       const morph = await evaluate(`(async () => {
         const original = document.startViewTransition.bind(document); let transition;
         document.startViewTransition = callback => (transition = original(callback));

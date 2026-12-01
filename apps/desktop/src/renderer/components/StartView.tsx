@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { normalizeBrowserAddress } from "../../browser-policy";
 import { tr } from "../locale";
 import { Icon } from "./icons";
@@ -55,13 +55,14 @@ export function StartView({
   onBrowse: (url: string) => void;
   pending?: boolean;
 }) {
-  const [address, setAddress] = useState("");
+  const addressInput = useRef<HTMLInputElement>(null);
   const [invalid, setInvalid] = useState(false);
-  const browse = () => {
+  const browse = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
     if (pending) return;
-    const url = normalizeBrowserAddress(address);
-    if (!url) { setInvalid(true); return; }
-    onBrowse(url);
+    const url = normalizeBrowserAddress(addressInput.current?.value ?? "");
+    setInvalid(!url);
+    if (url) onBrowse(url);
   };
   return (
     <div className="start-view">
@@ -70,17 +71,17 @@ export function StartView({
           <h2>{tr("新标签页", "New tab")}</h2>
           <p>{tr("选择要在这个标签里打开的内容", "Pick what to open in this tab")}</p>
         </div>
-        <form className="start-address-form" onSubmit={(event) => { event.preventDefault(); browse(); }}>
+        <form className="start-address-form" onSubmit={browse}>
           <span className="start-address-icon" aria-hidden="true"><Icon name="globe" size={16} /></span>
           <input
             className="start-address"
             aria-label={tr("网页地址", "Web address")}
             placeholder={tr("输入网址", "Enter a URL")}
-            value={address}
+            ref={addressInput}
             autoComplete="off"
             spellCheck={false}
             aria-invalid={invalid || undefined}
-            onChange={(event) => { setAddress(event.target.value); setInvalid(false); }}
+            onChange={() => setInvalid(false)}
           />
         </form>
         {invalid ? <p className="start-error" role="alert">{tr("请输入有效的 HTTP 或 HTTPS 网址", "Enter a valid HTTP or HTTPS address")}</p> : null}
