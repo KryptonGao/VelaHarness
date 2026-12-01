@@ -779,7 +779,8 @@
 .md-content .code-file-ref-name {
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
+  animation: vela-overflow-fade auto linear both;
+  animation-timeline: scroll(self inline);
 }
 .md-content .code-file-ref:hover,
 .md-content .code-file-ref:focus-visible {
