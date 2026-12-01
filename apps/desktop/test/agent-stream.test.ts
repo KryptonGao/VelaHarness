@@ -7,6 +7,7 @@ import {
   mergeAgentHistory,
   sanitizeAgentEvent,
   sanitizeAgents,
+  stampLastAssistant,
   type MessageBuckets,
   type UiMessage,
   toUiMessage,
@@ -21,6 +22,41 @@ function reduce(events: AgentRuntimeStreamEvent[], agentId = "a1"): AgentMessage
   }
   return buckets["conv-1"]?.[agentId] ?? [];
 }
+
+describe("main turn timing", () => {
+  it("finishes the visible recommendation step when the model ends with an empty continuation", () => {
+    const events: AgentRuntimeStreamEvent[] = [
+      { type: "user_message", text: "Check the file" },
+      { type: "text_delta", delta: "Checked the file." },
+      { type: "assistant_start" },
+      { type: "tool_end", toolCallId: "next", toolName: "recommend_actions", isError: false,
+        activity: { recommendedActions: { question: "Commit?", actions: [{ label: "Commit", prompt: "Commit the fix." }] } } },
+      { type: "assistant_start" },
+      { type: "assistant_end" },
+    ];
+    let buckets: MessageBuckets = {};
+    for (const event of events) buckets = applyStreamEvent(buckets, { ...event, conversationId: "chat" }, 1000);
+    const messages = buckets.chat!;
+    const recommendation = messages.at(-2)!;
+    assert.equal(recommendation.tools[0]?.id, "next");
+    const completed = stampLastAssistant(messages, { startedAt: 1000, completedAt: 3500 });
+    assert.deepEqual(completed.at(-1), { ...recommendation, turnStartedAt: 1000, turnCompletedAt: 3500, timestamp: 3500 });
+    assert.equal(completed.length, messages.length - 1);
+    assert.equal(recommendation.turnCompletedAt, undefined);
+  });
+
+  it("keeps a starting placeholder but never gives an empty turn's finish time to a previous answer", () => {
+    const previous: UiMessage = { id: "previous", role: "assistant", text: "Done.", thinking: "", tools: [], turnCompletedAt: 1500 };
+    const pending = applyStreamEvent({ chat: [previous] }, { type: "user_message", conversationId: "chat", text: "Next" }).chat!;
+    const started = stampLastAssistant(pending, { startedAt: 2000 });
+    assert.equal(started.at(-1)?.turnStartedAt, 2000);
+    for (const timing of [{ completedAt: 3000, stopped: true }, { timestamp: 3000 }]) {
+      const ended = stampLastAssistant(started, timing);
+      assert.deepEqual(ended, [previous, pending[1]]);
+      assert.equal(ended[0], previous);
+    }
+  });
+});
 
 describe("assistant 模型来源数据链路", () => {
   for (const scope of ["main", "child"] as const) {

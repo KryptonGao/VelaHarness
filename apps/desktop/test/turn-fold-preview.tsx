@@ -2,9 +2,9 @@
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
-import type { AppState, VelaApi } from "@vela/shared";
-import { ChatView } from "../src/renderer/components/ChatView";
-import type { UiMessage } from "../src/renderer/hooks/useSession";
+import type { AgentStreamEvent, AppState, VelaApi } from "@vela/shared";
+import { SessionChatView } from "../src/renderer/components/SessionChatView";
+import { useSession } from "../src/renderer/hooks/useSession";
 import type { ToolDisplay } from "../src/renderer/hooks/usePreferences";
 import type { ProjectApi } from "../src/renderer/hooks/useProject";
 import type { useModels } from "../src/renderer/hooks/useModels";
@@ -13,8 +13,12 @@ import "../src/renderer/styles.css";
 const noop = () => {};
 const ready = async () => {};
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+let emit: (event: AgentStreamEvent) => void = noop;
 window.vela = {
   platform: "darwin", estimateTaskCost: async () => null,
+  getState: async () => baseState, getMessages: async () => [],
+  onEvent: (listener: typeof emit) => { emit = listener; return () => { emit = noop; }; },
+  onQuestionEvent: () => noop,
   listOpenTargets: async () => [], listSkills: async () => ({ skills: [] }),
   getAgentSettings: async () => ({ provider: null, modelId: null, thinkingLevel: "medium", newConversationSelection: "default", instructions: "" }),
 } as unknown as VelaApi;
@@ -29,15 +33,22 @@ const baseState = {
     segments: { system: 0, tools: 0, rules: 0, skills: 0, conversation: 0 }, sessionTokens: null, cacheHitRate: null, outputSpeed: null },
   session: { id: "fold", title: "Fold", status: "ready", mode: "agent", modelReady: false, tools: [], thinkingLevels: [] },
 } as unknown as AppState;
-interface Frame { messages: UiMessage[]; state: AppState; display: ToolDisplay }
-let update: (frame: Frame) => void = noop;
+let setToolDisplay: (display: ToolDisplay) => void = noop;
+let stream: (...events: AgentStreamEvent[]) => void = noop;
+const sentPrompts: string[] = [];
+const send = async (prompt: string) => { sentPrompts.push(prompt); };
 function Fixture() {
-  const [frame, setFrame] = useState<Frame>({ messages: [], state: baseState, display: "card" });
-  update = next => flushSync(() => setFrame(next));
-  return <div style={{ display: "flex", height: 700 }}><ChatView messages={frame.messages} state={frame.state}
-    toolDisplay={frame.display} toolFold="position" sendError={null} platform="darwin" rightCollapsed
-    project={project} models={models} onToggleRight={noop} onSend={ready} onAbort={ready}
-    onMode={noop} getQuestion={() => null} onReplyQuestion={noop} onBranch={noop} onRemoveInstruction={ready}
+  const session = useSession();
+  const [display, setDisplay] = useState<ToolDisplay>("card");
+  setToolDisplay = setDisplay;
+  stream = (...events) => flushSync(() => {
+    events.forEach(emit);
+    session.messageStore.flush();
+  });
+  return <div style={{ display: "flex", height: 700 }}><SessionChatView messageStore={session.messageStore} state={session.state}
+    summaryEnabled={false} summaryStyle="inline" locale="en" toolDisplay={display} toolFold="position"
+    sendError={null} platform="darwin" rightCollapsed project={project} models={models} onToggleRight={noop} onSend={send} onAbort={ready}
+    onMode={noop} getQuestion={session.getQuestion} onReplyQuestion={noop} onBranch={noop} onRemoveInstruction={ready}
     showNewTab={false} onNewTab={noop} onOpenChanges={noop} /></div>;
 }
 createRoot(document.getElementById("root")!).render(<StrictMode><Fixture /></StrictMode>);
@@ -48,28 +59,55 @@ function check(condition: boolean, description: string) {
 }
 async function checks() {
   await pause(250);
+  const progress = "Inspecting the file.";
+  const answer = "The fix is complete.";
+  const read = { path: "example.ts", body: "const value = 1;" };
+  const followup = { label: "Run checks", prompt: "Run the checks for this change." };
+  const recommendedActions = { question: "Check the change?", actions: [followup] };
+  const endings = [false, true].flatMap(instant => [{ instant, recommend: false }, { instant, recommend: true }]);
   for (const display of ["card", "compact"] as const) {
-    for (const instant of [false, true]) {
-      const label = `${display}/${instant ? "instant" : "streamed"}`;
+    for (const { instant, recommend } of endings) {
+      const label = `${display}/${instant ? "instant" : "streamed"}${recommend ? "/recommend" : ""}`;
       // 换对话再发送，确保用户与助手都获得正常的新消息入场标记。
-      const id = label;
-      const initial = { ...baseState, activeConversationId: id, session: { ...baseState.session, id } };
-      update({ messages: [], state: initial, display });
-      const startedAt = Date.now() - 4000;
-      const messages: UiMessage[] = [
-        { id: `${id}-user`, role: "user", text: "Check folding", thinking: "", tools: [] },
-        { id: `${id}-process`, role: "assistant", text: "Inspecting the file.", thinking: "", tools: [
-          { id: `${id}-read`, name: "read", status: "done", activity: { path: "example.ts", body: "const value = 1;" } },
-        ], turnStartedAt: startedAt },
-        { id: `${id}-reply`, role: "assistant", text: "The fix is complete.", thinking: "", tools: [], turnStartedAt: startedAt },
-      ];
-      const running = { ...initial, session: { ...initial.session, status: "streaming" as const } };
-      update({ messages: messages.slice(0, 2), state: running, display });
-      update({ messages, state: running, display });
-      check(Boolean(document.querySelector(".assistant-live-turn .message-enter")), `${label}: new messages retain their entrance animation`);
+      const conversationId = label;
+      const initial = { ...baseState, activeConversationId: conversationId,
+        conversations: [{ ...baseState.conversations[0]!, id: conversationId }],
+        session: { ...baseState.session, id: conversationId } };
+      flushSync(() => {
+        setToolDisplay(display);
+        emit({ type: "state", state: initial });
+      });
+      const turnStartedAt = Date.now() - 4000;
+      const running = { ...initial, session: { ...initial.session, status: "streaming" as const, turnStartedAt } };
+      const readCall = { conversationId, toolCallId: `${label}-read`, toolName: "read", activity: read };
+      const recommendCall = { conversationId, toolCallId: `${label}-recommend`, toolName: "recommend_actions",
+        activity: { recommendedActions, body: recommendedActions.question } };
+      stream({ type: "state", state: running },
+        { type: "user_message", conversationId, text: "Check folding" },
+        { type: "assistant_start", conversationId },
+        { type: "text_delta", conversationId, delta: progress },
+        { type: "assistant_end", conversationId },
+        { ...readCall, type: "tool_start" },
+        { ...readCall, type: "tool_end", isError: false },
+      );
+      stream(
+        { type: "assistant_start", conversationId },
+        { type: "text_delta", conversationId, delta: answer },
+        { type: "assistant_end", conversationId },
+      );
+      if (recommend) stream(
+        { ...recommendCall, type: "tool_start" },
+        { ...recommendCall, type: "tool_end", isError: false },
+        { type: "assistant_start", conversationId }, { type: "assistant_end", conversationId },
+      );
+      const live = document.querySelector(".assistant-live-turn");
+      check(!document.querySelector(".assistant-turn, .recommended-actions") &&
+        live?.textContent?.includes(progress) === true && live.textContent.includes(answer),
+        `${label}: progress and answer remain unfolded while streaming`);
+      check(Boolean(live?.querySelector(".message-enter")), `${label}: new messages retain their entrance animation`);
       if (!instant) await pause(350);
-      const complete = messages.map((message, index) => index === messages.length - 1 ? { ...message, turnCompletedAt: Date.now() } : message);
-      update({ messages: complete, state: initial, display });
+      const complete = { ...initial, session: { ...initial.session, turnStartedAt, turnCompletedAt: Date.now() } };
+      flushSync(() => emit({ type: "state", state: complete }));
       const turn = document.querySelector<HTMLElement>(".assistant-turn")!;
       check(Boolean(turn) && !document.querySelector(".assistant-live-turn"), `${label}: ready state folds the live turn`);
       check(!turn.classList.contains("message-enter") && getComputedStyle(turn).animationName === "none",
@@ -78,15 +116,29 @@ async function checks() {
       const trigger = turn.querySelector<HTMLButtonElement>(".assistant-turn-trigger")!;
       check(body.getAttribute("aria-hidden") === "true" && body.offsetHeight === 0,
         `${label}: process is folded on the first completed frame`);
-      const reply = turn.querySelector(".agent-reply-prose")!;
-      check(reply.textContent === "The fix is complete.", `${label}: final reply remains visible`);
+      const reply = turn.querySelector<HTMLElement>(".agent-reply-prose")!;
+      check(Boolean(reply) && reply.textContent === answer && reply.offsetHeight > 0 && !body.contains(reply),
+        `${label}: final reply remains visible outside the fold`);
+      const action = document.querySelector<HTMLButtonElement>(".recommended-actions .recommended-action");
+      if (recommend) {
+        check(action !== null && action.textContent === followup.label && !action.disabled && action.offsetHeight > 0 && !body.contains(action),
+          `${label}: recommended action is available outside the fold`);
+      } else {
+        check(action === null, `${label}: no recommendation is shown`);
+      }
       trigger.click();
       await pause(340);
-      check(trigger.getAttribute("aria-expanded") === "true" && body.offsetHeight > 0, `${label}: manual expansion still works`);
+      check(trigger.getAttribute("aria-expanded") === "true" && body.offsetHeight > 0 &&
+        body.textContent?.includes(progress) === true && body.textContent.includes(read.path),
+        `${label}: manual expansion reveals the earlier process and tool`);
       trigger.click();
       await pause(340);
       check(body.offsetHeight === 0 && reply.isConnected && getComputedStyle(turn).opacity === "1",
         `${label}: manual folding retains the final reply without fading`);
+      if (action) {
+        action.click();
+        check(sentPrompts.pop() === followup.prompt, `${label}: the recommendation sends its follow-up prompt`);
+      }
     }
   }
 }

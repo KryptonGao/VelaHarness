@@ -828,27 +828,25 @@ function updateLastAssistant(
   return next === messages ? buckets : { ...buckets, [id]: next };
 }
 
-function stampLastAssistant(
+export function stampLastAssistant(
   messages: UiMessage[],
   timing: { startedAt?: number; completedAt?: number; timestamp?: number; stopped?: boolean },
 ): UiMessage[] {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (message?.role !== "assistant") continue;
-    const next = {
-      ...message,
-      ...(timing.startedAt !== undefined
-        ? { turnStartedAt: timing.startedAt, turnCompletedAt: undefined }
-        : {}),
-      ...(timing.completedAt !== undefined
-        ? { turnCompletedAt: timing.completedAt, timestamp: timing.completedAt }
-        : {}),
-      ...(timing.stopped ? { turnStopped: true } : {}),
-      ...(timing.timestamp !== undefined ? { timestamp: timing.timestamp } : {}),
-    };
-    return [...messages.slice(0, index), next, ...messages.slice(index + 1)];
-  }
-  return messages;
+  const ending = timing.completedAt !== undefined || timing.timestamp !== undefined;
+  const turnMessages = ending ? trimEmptyAssistant(messages) : messages;
+  const last = turnMessages.at(-1);
+  if (last?.role !== "assistant") return turnMessages;
+  return turnMessages.with(-1, {
+    ...last,
+    ...(timing.startedAt !== undefined
+      ? { turnStartedAt: timing.startedAt, turnCompletedAt: undefined }
+      : {}),
+    ...(timing.completedAt !== undefined
+      ? { turnCompletedAt: timing.completedAt, timestamp: timing.completedAt }
+      : {}),
+    ...(timing.stopped ? { turnStopped: true } : {}),
+    ...(timing.timestamp !== undefined ? { timestamp: timing.timestamp } : {}),
+  });
 }
 
 export function applyStreamEvent(buckets: MessageBuckets, event: StreamUpdate, startedAt?: number): MessageBuckets {
