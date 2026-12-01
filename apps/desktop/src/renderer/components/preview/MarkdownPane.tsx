@@ -22,6 +22,7 @@ import { splitFrontmatter, type FrontmatterEntry } from "./markdown-frontmatter"
 import { highlightSnippet, languageForFence, type ThemedToken } from "./highlighter";
 import { tr } from "../../locale";
 import { useFilePreview } from "./FilePreviewContext";
+import { MarkdownAnchor, MarkdownCode } from "../MarkdownFileReference";
 import { MermaidBlock } from "../MermaidBlock";
 import { isMermaidLanguage } from "../mermaid-source";
 
@@ -159,22 +160,22 @@ function PreviewLink({ href, children }: { href?: string; children?: ReactNode }
   const classified = classifyMarkdownHref(ctx.documentPath, href);
   if (classified.kind === "external") {
     return (
-      <a href={classified.href} target="_blank" rel="noreferrer noopener">
+      <MarkdownAnchor href={classified.href} target="_blank" rel="noreferrer noopener">
         {children}
-      </a>
+      </MarkdownAnchor>
     );
   }
   if (classified.kind === "anchor") {
     return (
-      <a href={`#md-${classified.id}`} onClick={(event) => scrollToHeading(event, classified.id)}>
+      <MarkdownAnchor href={`#md-${classified.id}`} onClick={(event) => scrollToHeading(event, classified.id)}>
         {children}
-      </a>
+      </MarkdownAnchor>
     );
   }
   if (classified.kind === "file") {
     const sameFile = classified.path === ctx.documentPath;
     return (
-      <a
+      <MarkdownAnchor
         href={classified.path}
         onClick={(event) => {
           event.preventDefault();
@@ -186,7 +187,7 @@ function PreviewLink({ href, children }: { href?: string; children?: ReactNode }
         }}
       >
         {children}
-      </a>
+      </MarkdownAnchor>
     );
   }
   return <span>{children}</span>;
@@ -255,38 +256,17 @@ function PreviewCode({
   children?: ReactNode;
   node?: { position?: { start?: { line?: number }; end?: { line?: number } } };
 }) {
-  const text = flattenText(children).replace(/\n$/, "");
+  const raw = flattenText(children);
   const start = node?.position?.start?.line;
   const end = node?.position?.end?.line;
-  const isBlock = Boolean(className) || text.includes("\n") || (start != null && end != null && end > start);
+  const isBlock = Boolean(className) || raw.includes("\n") || (start != null && end != null && end > start);
   if (isBlock) {
+    const text = raw.replace(/\n$/, "");
     if (isMermaidLanguage(className)) return <MermaidBlock code={text} />;
     const info = languageName(className);
     return <FencedCode info={info} code={text} />;
   }
-  return <InlineCode>{children}</InlineCode>;
-}
-
-function InlineCode({ children }: { children?: ReactNode }) {
-  const preview = useFilePreview();
-  const text = flattenText(children);
-  if (!preview || !isLikelyPath(text)) return <code>{children}</code>;
-  const filePath = preview.resolveFilePath(text);
-  if (!filePath) return <code>{children}</code>;
-  return (
-    <code
-      className="code-file-ref"
-      role="button"
-      tabIndex={0}
-      title={`${tr("打开", "Open")} ${filePath}`}
-      onClick={() => preview.openFile(filePath)}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") preview.openFile(filePath);
-      }}
-    >
-      {children}
-    </code>
-  );
+  return <MarkdownCode>{children}</MarkdownCode>;
 }
 
 function FencedCode({ info, code }: { info: string; code: string }) {
@@ -368,11 +348,4 @@ function flattenText(children: ReactNode): string {
     return flattenText((children as { props: { children?: ReactNode } }).props?.children);
   }
   return "";
-}
-
-function isLikelyPath(text: string): boolean {
-  const value = text.trim();
-  if (value.length < 3 || value.length > 260) return false;
-  if (/\s/.test(value)) return false;
-  return /\.[A-Za-z0-9]+$/.test(value) || value.includes("/");
 }

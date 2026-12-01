@@ -756,14 +756,33 @@
 
 /* 回复正文的内联文件引用 */
 .md-content .code-file-ref {
-  cursor: pointer;
-  text-decoration: underline dotted transparent;
-  transition: color var(--transition-smooth), text-decoration-color var(--transition-smooth);
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  vertical-align: text-bottom;
+  border-radius: 4px;
+  padding: 0.08em 0.35em;
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  font: 400 calc(14px * var(--code-scale))/1.35 var(--font-mono);
+  white-space: nowrap;
+}
+.md-content .code-file-ref .file-type-icon {
+  width: 1em;
+  height: 1em;
+  margin: 0;
+  margin-inline-end: 0.3em;
+  border-radius: 0;
+}
+.md-content .code-file-ref-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .md-content .code-file-ref:hover,
 .md-content .code-file-ref:focus-visible {
   color: var(--accent-blue);
-  text-decoration-color: currentColor;
+  background: color-mix(in srgb, var(--accent-blue) var(--tint-strong), var(--bg-card-surface));
 }
 
 /* 每轮回复之后的文件统计卡片 */

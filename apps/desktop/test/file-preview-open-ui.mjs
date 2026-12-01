@@ -1,7 +1,7 @@
 /** Run with node apps/desktop/test/file-preview-open-ui.mjs. */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -21,7 +21,7 @@ if (!process.versions.electron) {
     writeFileSync(join(temporary, "index.html"), '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="ui.css"></head><body><div id="root"></div><script src="ui.js"></script></body></html>');
     const env = { ...process.env, VELA_FILE_OPEN_TEMP: temporary };
     delete env.ELECTRON_RUN_AS_NODE;
-    const child = spawn(require("electron"), [fileURLToPath(import.meta.url)], { env, stdio: "inherit" });
+    const child = spawn(require("electron"), [fileURLToPath(import.meta.url), ...process.argv.slice(2)], { env, stdio: "inherit" });
     const timer = setTimeout(() => child.kill("SIGKILL"), 55000);
     try {
       const code = await new Promise((done, reject) => { child.once("error", reject); child.once("exit", done); });
@@ -77,18 +77,18 @@ if (!process.versions.electron) {
   const preview = `${visible} .panel-file-preview-view`;
   const subbar = `${preview} .preview-subbar`;
   const selector = suffix => `${preview} ${suffix}`;
-  const clickControl = async suffix => {
-    const target = selector(suffix);
+  const clickTarget = async target => {
     const point = await evaluate(`(() => {
       const node = document.querySelector(${JSON.stringify(target)});
       const r = node.getBoundingClientRect();
       const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
       return { x, y, hit: node.contains(document.elementFromPoint(x, y)) };
     })()`);
-    assert.ok(point.hit, `Expected ${suffix} to receive pointer input`);
+    assert.ok(point.hit, `Expected ${target} to receive pointer input`);
     const { x, y } = point;
     for (const type of ["mouseDown", "mouseUp"]) win.webContents.sendInputEvent({ type, x, y, button: "left", clickCount: 1 });
   };
+  const clickControl = suffix => clickTarget(selector(suffix));
   const wheelThroughHeader = async (scrollport, fromRight = false) => {
     const point = await evaluate(`(() => {
       const h = document.querySelector('${subbar}').getBoundingClientRect();
@@ -105,6 +105,88 @@ if (!process.versions.electron) {
     // Electron ends a wheel sequence after a short idle period, before a new target.
     await new Promise(done => setTimeout(done, 250));
   };
+  async function checkChatFileReferences() {
+    await win.loadFile(join(temporary, "index.html"), { query: { fileReferences: "1" } });
+    win.show();
+    win.focus();
+    win.webContents.focus();
+    await until("document.hasFocus()");
+    const file = "apps/desktop/src/renderer/components/TerminalCloseDialog.tsx";
+    const basename = file.split("/").pop();
+    const reply = ".chat-scroll-area .assistant-block .md-content";
+    const ref = (line = "") => `${reply} button.code-file-ref[data-path-tooltip="${file}${line ? `:${line}` : ""}"]`;
+    await until(`!!document.querySelector('${reply} button.code-file-ref')`);
+    assert.deepEqual(await labels(), []);
+    assert.equal(await evaluate("!!document.querySelector('.explorer-body')"), false);
+    assert.deepEqual(await evaluate(`(() => {
+      const markdown = document.querySelector('${reply}');
+      const fence = markdown.querySelector('pre > code');
+      const link = markdown.querySelector('a[href="https://example.test/source"]');
+      return {
+        refs: [...markdown.querySelectorAll('.code-file-ref')].map(node => ({
+          tag: node.tagName, label: node.textContent.trim(), tooltip: node.dataset.pathTooltip,
+          tabbable: node.tabIndex === 0 && !node.disabled,
+          icon: !!node.querySelector('img.file-type-icon[alt=""][aria-hidden="true"]'),
+        })),
+        ordinary: [...markdown.querySelectorAll('p > code:not([role="button"])')]
+          .filter(node => !node.querySelector('button, [role="button"]')).map(node => node.textContent),
+        fence: fence?.textContent.trim(), link: link?.querySelector('code')?.textContent,
+        nestedControls: markdown.querySelectorAll('pre button, pre [role="button"], a button, a [role="button"]').length,
+      };
+    })()`), {
+      refs: [":21", ":64", ""].map(suffix => ({
+        tag: "BUTTON", label: basename + suffix, tooltip: file + suffix, tabbable: true, icon: true,
+      })),
+      ordinary: ["missing.ts", "duplicate.ts"],
+      fence: `${file}:21`, link: `${file}:21`, nestedControls: 0,
+    });
+
+    const captureDir = process.env.VELA_FILE_REF_CAPTURE;
+    if (captureDir && statSync(captureDir, { throwIfNoEntry: false })?.isDirectory()) {
+      await until(`(() => {
+        for (let node = document.querySelector('${reply}'); node; node = node.parentElement) {
+          if (Number(getComputedStyle(node).opacity) < 1) return false;
+        }
+        return true;
+      })()`);
+      const rect = await evaluate(`(() => {
+        const { left, top, right, bottom } = document.querySelector('${reply}').getBoundingClientRect();
+        const cropLeft = Math.max(0, Math.floor(left) - 8), cropTop = Math.max(0, Math.floor(top) - 8);
+        return { x: cropLeft, y: cropTop, width: Math.ceil(right) - cropLeft + 8, height: Math.ceil(bottom) - cropTop + 8 };
+      })()`);
+      writeFileSync(join(captureDir, "chat-file-references.png"), (await win.webContents.capturePage(rect)).toPNG());
+    }
+
+    const rightPreview = `.workbench-panel ${preview}`;
+    const checkLine = async line => {
+      await until(`(() => {
+        const row = document.querySelector('${rightPreview} .code-row[data-line="${line}"].active');
+        if (!row) return false;
+        const bounds = row.getBoundingClientRect();
+        return bounds.height > 0 && bounds.top >= document.querySelector('${rightPreview} .preview-subbar').getBoundingClientRect().bottom &&
+          bounds.bottom <= row.closest('.code-scroll').getBoundingClientRect().bottom;
+      })()`);
+      assert.deepEqual(await labels(), [basename]);
+    };
+    const press = async (target, keyCode) => {
+      await evaluate(`document.querySelector('${target}').focus()`);
+      await until(`document.hasFocus() && document.activeElement.matches('${target}')`);
+      win.webContents.sendInputEvent({ type: "keyDown", keyCode });
+      if (keyCode === "Enter") win.webContents.sendInputEvent({ type: "char", keyCode: "\r" });
+      win.webContents.sendInputEvent({ type: "keyUp", keyCode });
+    };
+    await clickTarget(ref(21));
+    await checkLine(21);
+    await press(ref(64), "Enter");
+    await checkLine(64);
+    await evaluate(`document.querySelector('.workbench-tab-close[aria-label="关闭 ${basename}"]').click()`);
+    await until("!document.querySelector('.workbench-tab, .panel-file-preview-view')");
+    await press(ref(), "Space");
+    await until(`document.querySelector('${rightPreview} .code-row[data-line="1"] .code-row-content')?.textContent === '// Contents of ${file}'`);
+    assert.deepEqual(await labels(), [basename]);
+    assert.equal(await evaluate(`!!document.querySelector('${rightPreview} .code-row.active')`), false);
+    console.log("PASS chat file references open and reuse right-pane previews with native mouse and keyboard input");
+  }
   async function checkFloatingPreview(theme, borderless, full = false) {
     await win.loadFile(join(temporary, "index.html"), { query: { theme, borderless: String(borderless) } });
     await until(`document.querySelector('.chat-active-title')?.textContent === '主聊天' &&
@@ -283,7 +365,7 @@ if (!process.versions.electron) {
     await until("!document.querySelector('.button-tooltip.is-path')");
 
     await evaluate("document.querySelector('.workbench-fullscreen-button').click()");
-    await until("document.querySelector('.vela-window.workbench-fullscreen') && !document.querySelector('.workbench-panel').getAnimations().length");
+    await until("document.querySelector('.vela-window.workbench-fullscreen') && !document.documentElement.hasAttribute('data-view-transition')");
     await clickLine(3);
     await clickLine(5, ["shift"]);
     await openComment(`${file}:3-5`);
@@ -300,12 +382,17 @@ if (!process.versions.electron) {
     assert.equal(sent.text, `> ${file}:3-5\n\nCan we make this configurable?\n\nKeep this draft.`);
     await evaluate("chatFixture.finish('main-chat')");
     await evaluate("document.querySelector('.workbench-restore').click()");
-    await until("!document.querySelector('.vela-window.workbench-fullscreen')");
+    await until("!document.querySelector('.vela-window.workbench-fullscreen') && !document.documentElement.hasAttribute('data-view-transition')");
     await evaluate("document.querySelector('.workbench-tab-close[aria-label=\"关闭 example.ts\"]').click()");
     await until("!Array.from(document.querySelectorAll('.workbench-tab-label')).some(n => n.textContent === 'example.ts')");
     console.log("PASS file comments quote only the file and line range, preserve drafts and send once with the selected chat");
   }
   try {
+    if (process.argv.includes("--chat-file-references")) {
+      await checkChatFileReferences();
+      assert.deepEqual(errors, []);
+      return app.quit();
+    }
     for (const theme of ["light", "dark"]) {
       for (const borderless of [false, true]) await checkFloatingPreview(theme, borderless, theme === "dark" && borderless);
     }
@@ -407,6 +494,7 @@ if (!process.versions.electron) {
     assert.equal(await evaluate("document.querySelectorAll('.workbench-group').length"), 2);
     assert.equal((await labels()).filter(label => label === 'third.txt').length, 1);
     console.log("PASS replacing a split pane's only tab preserves that pane and reopening the old path does not replay replacements");
+    await checkChatFileReferences();
     assert.deepEqual(errors, []);
     console.log("ALL FILE OPENING CHECKS PASSED");
     app.quit();

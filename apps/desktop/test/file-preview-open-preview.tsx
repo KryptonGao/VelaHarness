@@ -4,11 +4,25 @@ import "../src/renderer/selection-actions.css";
 import { defaultContextLimitSettings, defaultTaskBudgetSettings } from "@vela/shared";
 import { setFilePreviewOpenMode } from "../src/renderer/hooks/useFilePreviewOpenMode";
 
+const params = new URLSearchParams(location.search);
 localStorage.setItem("vela.workbenchSplit", "true");
-localStorage.setItem("vela.borderlessInterface", new URLSearchParams(location.search).get("borderless") ?? "true");
+localStorage.setItem("vela.borderlessInterface", params.get("borderless") ?? "true");
 const examplePath = "apps/desktop/src/renderer/components/example.ts";
+const terminalPath = "apps/desktop/src/renderer/components/TerminalCloseDialog.tsx";
 const files = ["first.txt", "second.txt", "third.txt", "fourth.txt", examplePath, "guide.md", "image.png", "unreadable.dat",
   ...Array.from({ length: 100 }, (_, i) => `tree-${i.toString().padStart(3, "0")}.txt`)];
+if (params.has("fileReferences")) {
+  files.push(terminalPath, "examples/one/duplicate.ts", "examples/two/duplicate.ts");
+  const getMessages = window.vela!.getMessages;
+  window.vela!.getMessages = async id => (await getMessages(id)).map(message =>
+    id === "main-chat" && message.role === "assistant" ? { ...message, text: [
+      `改动入口：\`${terminalPath}:21\``,
+      `同一文件的另一处：\`TerminalCloseDialog.tsx:64\`。查看整个文件：\`./${terminalPath}\`。`,
+      "Unresolved: `missing.ts`. Ambiguous: `duplicate.ts`.",
+      `\`\`\`\n${terminalPath}:21\n\`\`\``,
+      `External: [\`${terminalPath}:21\`](https://example.test/source).`,
+    ].join("\n\n") } : message);
+}
 const reads: string[] = [];
 const externalOpens: string[] = [];
 window.vela!.openFile = async path => { externalOpens.push(path); };
@@ -26,6 +40,7 @@ window.vela!.readWorkspaceFile = async path => {
     ? `// Contents of ${path}\nexport function clamp(value: number) {\n  const minimum = 0;\n\n  return Math.max(minimum, value);\n}`
     : `Contents of ${path}\nSecond line\nSearch target`;
   if (path === "fourth.txt") content += "\n" + Array.from({ length: 240 }, (_, i) => `Source line ${i + 4}`).join("\n");
+  if (path === terminalPath) content = [`// Contents of ${path}`, ...Array.from({ length: 99 }, (_, i) => `// Source line ${i + 2}`)].join("\n");
   if (path === "guide.md") content = `# Contents of ${path}\n\n[Jump to heading](#target)\n\n${"Paragraph with text.\n\n".repeat(35)}## Target\n\n${"Paragraph with more text.\n\n".repeat(30)}`;
   return { ...file, kind: "text", content, size: content.length };
 };

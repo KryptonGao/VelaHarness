@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { createFileReferenceResolver } from "./file-reference";
 import type { PreviewFileDescriptor } from "./file-tab-persistence";
 export type { PreviewFileDescriptor } from "./file-tab-persistence";
 
@@ -43,8 +44,8 @@ export interface FilePreviewContextValue {
   getTabScroll(id: string): number;
   ensureFileList(): void;
   searchCode(query: string): Promise<WorkspaceSearchResult>;
-  /** 把聊天里的内联文本解析成工作区文件路径;不唯一或不存在时返回 null。 */
-  resolveFilePath(text: string): string | null;
+  /** Resolve a parsed reference path against the workspace file list. */
+  resolveFilePath(path: string): string | null;
 }
 
 function createScope() {
@@ -52,7 +53,7 @@ function createScope() {
     mounted: false,
     blocked: false,
     generation: 0,
-    fileListRequested: false,
+    fileListRequest: null as symbol | null,
     tabs: [] as PreviewTab[],
     contentCache: new Map<string, WorkspaceFileContent>(),
     scrollPositions: new Map<string, number>(),
@@ -182,7 +183,7 @@ export function FilePreviewProvider({
     scope.mounted = true;
     return () => {
       scope.mounted = false;
-      scope.fileListRequested = false;
+      scope.fileListRequest = null;
       scope.generation += 1;
     };
   }, [scope]);
@@ -266,17 +267,17 @@ export function FilePreviewProvider({
   const getTabScroll = useCallback((id: string) => scope.scrollPositions.get(id) ?? 0, [scope]);
 
   const refreshFileList = useCallback(() => {
-    if (!window.vela || !scope.mounted || scope.blocked) return;
-    const generation = scope.generation;
+    if (!window.vela?.listWorkspaceFiles || !scope.mounted || scope.blocked) return;
+    const request = Symbol();
+    scope.fileListRequest = request;
+    const live = () => !scope.blocked && scope.fileListRequest === request;
     window.vela.listWorkspaceFiles().then(list => {
-      if (scope.mounted && scope.generation === generation) setFileList(list);
-    }).catch(() => undefined);
+      if (live()) setFileList(list);
+    }).catch(() => { if (live()) scope.fileListRequest = null; });
   }, [scope]);
 
   const ensureFileList = useCallback(() => {
-    if (scope.fileListRequested || !scope.mounted || scope.blocked || !window.vela) return;
-    scope.fileListRequested = true;
-    refreshFileList();
+    if (!scope.fileListRequest) refreshFileList();
   }, [scope, refreshFileList]);
 
   const searchCode = useCallback((query: string) => {
@@ -344,10 +345,12 @@ export function FilePreviewProvider({
     const api = window.vela;
     if (!api) return;
     const offGit = api.onGitEvent(() => {
-      if (!scope.mounted || scope.blocked || !scope.tabs.length) return;
-      scope.contentCache.clear();
-      setRevision(value => value + 1);
-      refreshFileList();
+      if (!scope.mounted || scope.blocked) return;
+      if (scope.tabs.length) {
+        scope.contentCache.clear();
+        setRevision(value => value + 1);
+      }
+      if (scope.tabs.length || scope.fileListRequest) refreshFileList();
     });
     const offWorkspace = api.onWorkspaceEvent(event => {
       if (!scope.mounted) return;
@@ -365,7 +368,7 @@ export function FilePreviewProvider({
       scope.generation += 1;
       scope.contentCache.clear();
       scope.scrollPositions.clear();
-      scope.fileListRequested = false;
+      scope.fileListRequest = null;
       setFileList(null);
       setActiveContent(null);
       setContentTabId(null);
@@ -381,36 +384,9 @@ export function FilePreviewProvider({
 
   const fileSet = useMemo(() => (fileList ? new Set(fileList.files) : null), [fileList]);
 
-  const basenameIndex = useMemo(() => {
-    const index = new Map<string, string[]>();
-    if (!fileList) return index;
-    for (const path of fileList.files) {
-      const name = path.split("/").pop() ?? path;
-      const bucket = index.get(name);
-      if (bucket) bucket.push(path);
-      else index.set(name, [path]);
-    }
-    return index;
-  }, [fileList]);
-
-  const resolveFilePath = useCallback(
-    (text: string): string | null => {
-      if (!fileSet) return null;
-      const candidate = text.trim().replaceAll("\\", "/");
-      if (!candidate || candidate.includes("\0") || candidate.includes("..") || candidate.length > 300) {
-        return null;
-      }
-      if (fileSet.has(candidate)) return candidate;
-      // 目录后缀匹配:src/App.tsx → packages/app/src/App.tsx
-      const suffixMatches = fileList!.files.filter((path) => path.endsWith(`/${candidate}`));
-      if (suffixMatches.length === 1) return suffixMatches[0];
-      if (!candidate.includes("/")) {
-        const byName = basenameIndex.get(candidate);
-        if (byName?.length === 1) return byName[0];
-      }
-      return null;
-    },
-    [fileSet, fileList, basenameIndex],
+  const resolveFilePath = useMemo(
+    () => fileSet && fileList ? createFileReferenceResolver(fileSet, fileList.root, fileList.truncated) : () => null,
+    [fileSet, fileList],
   );
 
   // 内容与加载态都按标签归属过滤:切到新标签时不会闪出上一个文件的内容或空状态。

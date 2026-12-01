@@ -8,7 +8,7 @@ import { trailingParagraphEnd, partitionMarkdown, wholeMarkdown, type MarkdownPa
 import { remarkScriptGap } from "./markdown-script-gap";
 import { advanceFreshCuts, completeInline, remarkFresh, type FreshCuts } from "./markdown-fresh";
 import { useReducedMotion } from "../hooks/useMotionPresence";
-import { useFilePreview, type FilePreviewContextValue } from "./preview/FilePreviewContext";
+import { MarkdownAnchor, MarkdownCode } from "./MarkdownFileReference";
 import { tr, useAppLocale } from "../locale";
 import { ConversationLinkContext } from "./ConversationLinkContext";
 import { MermaidBlock, MermaidStreamingContext } from "./MermaidBlock";
@@ -35,6 +35,7 @@ function MarkdownSpan({ node: _node, className, children, ...props }: { node?: u
 const baseComponents: Components = {
   span: MarkdownSpan,
   a: MarkdownLink,
+  code: MarkdownCode,
   img: MarkdownImage,
   table: MarkdownTable,
   pre: MarkdownPre,
@@ -47,76 +48,16 @@ function MarkdownPre({ node, children }: { node?: unknown; children?: ReactNode 
   return <pre>{children}</pre>;
 }
 
-/** 有预览上下文时,内联代码若是工作区里的真实文件路径就变成可点击引用。 */
-function withFileReference(preview: FilePreviewContextValue): Components {
-  return {
-    ...baseComponents,
-    code: MarkdownCodeFactory(preview),
-  };
-}
-
-function MarkdownCodeFactory(preview: FilePreviewContextValue) {
-  return function MarkdownCode({ className, children }: { className?: string; children?: ReactNode }) {
-    // 代码块(带 language- 前缀或含换行)保持原样。
-    if (className || isBlockCode(children)) {
-      return (
-        <code className={className}>
-          {children}
-        </code>
-      );
-    }
-    const text = flattenText(children);
-    if (!isLikelyPath(text)) return <code>{children}</code>;
-    const filePath = preview.resolveFilePath(text);
-    if (!filePath) return <code>{children}</code>;
-    return (
-      <code
-        className="code-file-ref"
-        role="button"
-        tabIndex={0}
-        title={`${tr("打开", "Open")} ${filePath}`}
-        onClick={() => preview.openFile(filePath)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") preview.openFile(filePath);
-        }}
-      >
-        {children}
-      </code>
-    );
-  };
-}
-
-function isBlockCode(children: ReactNode): boolean {
-  if (Array.isArray(children)) return children.some((child) => typeof child === "string" && child.includes("\n"));
-  return typeof children === "string" && children.includes("\n");
-}
-
-function flattenText(children: ReactNode): string {
-  if (typeof children === "string") return children;
-  if (Array.isArray(children)) return children.map(flattenText).join("");
-  if (children && typeof children === "object" && "props" in children) {
-    return flattenText((children as { props: { children?: ReactNode } }).props?.children);
-  }
-  return "";
-}
-
-function isLikelyPath(text: string): boolean {
-  const value = text.trim();
-  if (value.length < 3 || value.length > 260) return false;
-  if (/\s/.test(value)) return false;
-  return /\.[A-Za-z0-9]+$/.test(value) || value.includes("/");
-}
-
 function MarkdownLink({ href, children }: { href?: string; children?: ReactNode }) {
   const openLink = useContext(ConversationLinkContext);
   if (!href) return <span>{children}</span>;
   return (
-    <a href={href} target="_blank" rel="noreferrer noopener" onClick={(event) => {
+    <MarkdownAnchor href={href} target="_blank" rel="noreferrer noopener" onClick={(event) => {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       if (openLink?.(href)) event.preventDefault();
     }}>
       {children}
-    </a>
+    </MarkdownAnchor>
   );
 }
 
@@ -164,6 +105,8 @@ function WorkspaceImage({ path, alt }: { path: string; alt?: string }) {
   if (state.status === "ready") return <img src={state.src} alt={alt ?? ""} />;
   return <span className="md-image-fallback">{alt || tr("图片无法显示", "Image unavailable")}</span>;
 }
+
+const replyComponents: Components = { ...baseComponents, img: ReplyImage };
 
 function MarkdownTable({ children }: { children?: ReactNode }) {
   return (
@@ -231,11 +174,7 @@ export const Markdown = memo(function Markdown({ text, streaming = false, fade =
   trailing?: ReactNode;
 }) {
   useAppLocale();
-  const preview = useFilePreview();
-  const components = useMemo(() => {
-    const base = preview ? withFileReference(preview) : baseComponents;
-    return localImages ? { ...base, img: ReplyImage } : base;
-  }, [preview, localImages]);
+  const components = localImages ? replyComponents : baseComponents;
   const reduced = useReducedMotion();
   const committed = useRef<MarkdownPartition | undefined>(undefined);
   // Static documents keep their original single parse. After streaming, retain
