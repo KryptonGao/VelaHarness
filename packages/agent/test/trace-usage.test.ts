@@ -67,6 +67,19 @@ describe("readTraceUsage", () => {
     recorder.dispose();
   });
 
+  it("does not let a torn blocks payload replace intact usage, even with a valid request header", async () => {
+    const file = join(dir, "usage-torn-blocks.jsonl");
+    const intact = JSON.stringify({ value: { request: request(1, 10), blocks: [] }, type: "request" });
+    const torn = line({ type: "request", value: { request: request(1, 999), blocks: [{ text: "partial" }] } });
+    writeFileSync(file, `  ${intact}\n${torn.slice(0, -4)}`);
+    const result = await readTraceUsage(file);
+    const recorder = new TraceRecorder("usage-torn-blocks", file, () => {});
+    assert.deepEqual(result.requests, recorder.usageSnapshot().requests);
+    assert.equal(result.requests[0]?.usage?.input, 10);
+    assert.equal(result.damaged, true);
+    recorder.dispose();
+  });
+
   it("copes with lines shorter than the type prefix and a missing trailing newline", async () => {
     const file = join(dir, "c.jsonl");
     writeFileSync(file, `{}\n\n{"type":"x"}\n${line({ type: "request", value: { request: request(1, 1), blocks: [] } })}`);

@@ -24,29 +24,47 @@ import type {
   TraceUpdate,
   TraceUsage,
 } from "@vela/shared";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from "node:fs";
-import { dirname } from "node:path";
+import { TraceLog, type RecordEntry, type StoredNode, type StoredRequest, type TraceSpan, type TraceWrite } from "./trace-storage";
 
-interface StoredNode {
-  node: TraceNode;
-  content: string;
-  raw: unknown;
-  source: unknown;
-  arguments: unknown;
-  result: unknown;
-  contextId: string | null;
+type PayloadType = "node" | "request" | "context";
+type Payload<Type extends PayloadType> = {
+  node: StoredNode;
+  request: StoredRequest;
+  context: TraceContextSnapshot;
+}[Type];
+interface Indexed<Meta, Value> {
+  meta: Meta;
+  span?: TraceSpan;
+  pending?: Value;
 }
-interface StoredRequest {
-  request: TraceRequest;
-  blocks: unknown[];
+
+/** Keeps only compact metadata and a byte range once a payload is persisted. */
+class PayloadIndex<Type extends PayloadType, Meta extends object> {
+  readonly entries = new Map<string, Indexed<Meta, Payload<Type>>>();
+
+  constructor(readonly type: Type, private readonly metadata: (value: Payload<Type>) => Meta) {}
+
+  get size() { return this.entries.size; }
+  set(id: string, value: Payload<Type>, span?: TraceSpan) {
+    this.entries.set(id, span ? { meta: this.metadata(value), span } : { meta: this.metadata(value), pending: value });
+  }
+  get(id: string): Payload<Type> | undefined {
+    const entry = this.entries.get(id);
+    return entry && this.load(entry);
+  }
+  load(entry: Indexed<Meta, Payload<Type>>): Payload<Type> {
+    if (entry.pending) return { ...entry.pending, ...entry.meta };
+    if (!entry.span) throw new Error("Missing trace payload");
+    const record = entry.span.log.read(entry.span);
+    if (record?.type !== this.type) throw new Error("Trace payload no longer matches its index");
+    return { ...record.value, ...entry.meta } as Payload<Type>;
+  }
+  write(entry: Indexed<Meta, Payload<Type>>, copy = false): TraceWrite {
+    const data = copy && !entry.pending && entry.span
+      ? entry.span : { type: this.type, value: this.load(entry) } as RecordEntry;
+    return { data, commit: span => { entry.span = span; delete entry.pending; } };
+  }
 }
-type RecordEntry =
-  | { type: "node"; value: StoredNode }
-  | { type: "request"; value: StoredRequest }
-  | { type: "context"; value: TraceContextSnapshot }
-  | { type: "summary"; value: TraceSummaryRequest }
-  | { type: "agentRequest"; value: TraceAgentRequest }
-  | { type: "reset"; value: { version: number; turn: number; sequence: number } };
 const clone = <T>(value: T): T =>
   value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T);
 const summary = (value: string) => value.replace(/\s+/g, " ").slice(0, 220);
@@ -89,11 +107,12 @@ function usageOf(message: AssistantMessage): TraceUsage | null {
 
 /** Owns raw trace data independently of chat truncation and context compaction. */
 export class TraceRecorder {
-  private nodes = new Map<string, StoredNode>();
-  private requests = new Map<string, StoredRequest>();
+  private readonly log: TraceLog;
+  private nodes = new PayloadIndex("node", ({ node, contextId }) => ({ node, contextId }));
+  private requests = new PayloadIndex("request", ({ request }) => ({ request }));
+  private contexts = new PayloadIndex("context", ({ id }) => ({ id }));
   private summaries = new Map<string, TraceSummaryRequest>();
   private agentRequests = new Map<string, TraceAgentRequest>();
-  private contexts = new Map<string, TraceContextSnapshot>();
   private dirtyNodes = new Set<string>();
   private dirtyRequests = new Set<string>();
   private dirtySummaries = new Set<string>();
@@ -111,80 +130,87 @@ export class TraceRecorder {
   private requestPending = false;
   private operation: { id: string; start: number } | null = null;
   private calls = new Map<string, string>();
+  private requestsPerTurn = new Map<number, number>();
+  private nodesPerRequest = new Map<string, Set<string>>();
   private toolClock = new Map<string, number>();
   private lastContext: string | null = null;
-  private warning: string | null = null;
-  private needsSeparator = false;
+  private captureWarning: string | null = null;
+  private readWarning: string | null = null;
+  private writeWarning: string | null = null;
+  private hasReset = false;
+  private scanFailed = false;
+  private retired = false;
+  private flushing = false;
 
   constructor(
     readonly conversationId: string,
-    private file: string,
+    file: string,
     private emit: (event: TraceUpdate) => void,
     private clock = { wall: () => Date.now(), mono: () => performance.now() },
   ) {
-    if (existsSync(file)) {
-      let lines: string[] = [];
-      try {
-        const text = readFileSync(file, "utf8");
-        this.needsSeparator = Boolean(text) && !text.endsWith("\n");
-        lines = text.split("\n").filter(Boolean);
-      } catch (error) {
-        this.warning = `轨迹读取失败：${String(error)}`;
-      }
-      for (let index = 0; index < lines.length; index++) {
-        try {
-          const record = JSON.parse(lines[index]!) as RecordEntry;
-          if (record.type === "node")
-            this.nodes.set(record.value.node.id, record.value);
-          else if (record.type === "request")
-            this.requests.set(record.value.request.id, record.value);
-          else if (record.type === "context")
-            this.contexts.set(record.value.id, record.value);
-          else if (record.type === "summary")
-            this.summaries.set(record.value.id, record.value);
-          else if (record.type === "agentRequest")
-            this.agentRequests.set(record.value.id, record.value);
-          else if (record.type === "reset") {
+    this.log = new TraceLog(file);
+    try {
+      this.log.scan((record, span) => {
+        switch (record.type) {
+          case "node": this.nodes.set(record.value.node.id, record.value, span); break;
+          case "request": this.requests.set(record.value.request.id, record.value, span); break;
+          case "context": this.contexts.set(record.value.id, record.value, span); break;
+          case "summary": this.summaries.set(record.value.id, record.value); break;
+          case "agentRequest": this.agentRequests.set(record.value.id, record.value); break;
+          case "reset":
+            this.hasReset = true;
             this.version = record.value.version;
             this.turn = record.value.turn;
             this.sequence = record.value.sequence;
-          }
-        } catch {
-          this.warning = "轨迹文件部分记录无法读取；已保留可恢复内容。";
         }
-      }
-      for (const stored of this.nodes.values()) {
-        if (stored.node.kind === "tool-call" && stored.node.toolCallId)
-          this.calls.set(stored.node.toolCallId, stored.node.id);
-        this.sequence = Math.max(this.sequence, stored.node.sequence);
-        this.turn = Math.max(this.turn, stored.node.turn);
-        this.version = Math.max(this.version, stored.node.version);
-        if (stored.node.status === "Running") {
-          stored.node.status = "Interrupted";
-          this.touch(stored);
-        }
-      }
-      for (const stored of this.requests.values()) {
-        if (stored.request.status === "Running") {
-          stored.request.status = "Interrupted";
-          this.dirtyRequests.add(stored.request.id);
-        }
-      }
-      this.lastContext = [...this.contexts.keys()].at(-1) ?? null;
-      this.flush();
+      }, () => { this.readWarning = "轨迹文件部分记录无法读取；已保留可恢复内容。"; });
+    } catch (error) {
+      this.scanFailed = true;
+      this.readWarning = `轨迹读取失败：${String(error)}`;
     }
+    this.rebuildLinks();
+    for (const { meta: { node } } of this.nodes.entries.values()) {
+      this.sequence = Math.max(this.sequence, node.sequence);
+      this.turn = Math.max(this.turn, node.turn);
+      this.version = Math.max(this.version, node.version);
+    }
+    for (const { meta: { node } } of this.nodes.entries.values()) {
+      if (node.status !== "Running") continue;
+      node.status = "Interrupted";
+      node.version = ++this.version;
+      this.dirtyNodes.add(node.id);
+    }
+    for (const { meta: { request } } of this.requests.entries.values()) {
+      if (request.status !== "Running") continue;
+      request.status = "Interrupted";
+      this.dirtyRequests.add(request.id);
+    }
+    this.flush();
   }
 
-  snapshot(): TraceSnapshot {
+  get needsHistory(): boolean {
+    return !this.scanFailed && !this.hasReset && this.nodes.size === 0 && this.requests.size === 0;
+  }
+  get saveWarning(): string | null {
+    return this.writeWarning ?? (this.flushing && this.hasDirtyRecords ? "轨迹保存失败：仍有轨迹待写入。" : null);
+  }
+  private get warning(): string | null { return this.writeWarning ?? this.readWarning ?? this.captureWarning; }
+
+  usageSnapshot(): TraceSnapshot {
     return {
       version: this.version,
-      nodes: [...this.nodes.values()]
-        .map((s) => ({ ...s.node }))
-        .sort((a, b) => a.sequence - b.sequence),
-      requests: [...this.requests.values()].map((s) => clone(s.request)),
-      summaries: [...this.summaries.values()].map((s) => clone(s)),
-      agentRequests: [...this.agentRequests.values()].map((s) => clone(s)),
+      nodes: [],
+      requests: Array.from(this.requests.entries.values(), ({ meta }) => clone(meta.request)),
+      summaries: Array.from(this.summaries.values(), clone),
+      agentRequests: Array.from(this.agentRequests.values(), clone),
       warning: this.warning,
+    };
+  }
+  snapshot(): TraceSnapshot {
+    return {
+      ...this.usageSnapshot(),
+      nodes: Array.from(this.nodes.entries.values(), ({ meta }) => clone(meta.node))
+        .sort((a, b) => a.sequence - b.sequence),
     };
   }
   details(id: string): TraceDetails | null {
@@ -192,7 +218,8 @@ export class TraceRecorder {
     if (!s) return null;
     const r = s.node.requestId ? this.requests.get(s.node.requestId) : null;
     const contextId = r?.request.contextId ?? s.contextId;
-    const call = s.node.toolCallId ? this.findCall(s.node.toolCallId) : null;
+    const callId = s.node.toolCallId ? this.calls.get(s.node.toolCallId) : null;
+    const call = callId === id ? s : callId ? this.nodes.get(callId) : null;
     const node =
       s.node.kind === "tool-result" && call
         ? {
@@ -215,6 +242,7 @@ export class TraceRecorder {
   }
   /** Records a standalone model request (for example a thinking summary) in this conversation. */
   recordSummary(entry: Omit<TraceSummaryRequest, "id">): void {
+    this.assertWritable();
     const id = `summary-${this.summaries.size + 1}`;
     this.summaries.set(id, { id, ...entry });
     this.dirtySummaries.add(id);
@@ -233,6 +261,7 @@ export class TraceRecorder {
 
   /** Records a model request made by a subagent so its tokens and cost count toward usage. */
   recordAgentRequest(agentPath: string, message: AssistantMessage, agentId?: string): void {
+    this.assertWritable();
     const id = `agent-${this.agentRequests.size + 1}`;
     this.agentRequests.set(id, {
       id,
@@ -256,7 +285,7 @@ export class TraceRecorder {
     time: number | null,
     requestId: string | null = this.currentRequest,
   ): StoredNode {
-    const request = requestId ? this.requests.get(requestId)?.request : null;
+    const request = requestId ? this.requests.entries.get(requestId)?.meta.request : null;
     const s: StoredNode = {
       node: {
         id,
@@ -264,9 +293,7 @@ export class TraceRecorder {
         kind,
         turn: this.turn,
         step: request
-          ? [...this.requests.values()].filter(
-              (r) => r.request.turn === this.turn,
-            ).length
+          ? (this.requestsPerTurn.get(this.turn) ?? 0)
           : 0,
         requestId,
         toolCallId: null,
@@ -287,15 +314,46 @@ export class TraceRecorder {
       result: null,
       contextId: null,
     };
-    this.nodes.set(id, s);
+    this.linkNode(s.node);
     this.touch(s);
     return s;
   }
   private touch(s: StoredNode) {
-    s.node.version = ++this.version;
     s.node.summary = summary(s.content);
-    this.dirtyNodes.add(s.node.id);
+    this.nodes.set(s.node.id, s);
+    this.touchMetadata(s.node);
+  }
+  private touchMetadata(node: TraceNode) {
+    node.version = ++this.version;
+    this.dirtyNodes.add(node.id);
     this.schedule();
+  }
+  private countRequest(request: TraceRequest) {
+    this.requestsPerTurn.set(request.turn, (this.requestsPerTurn.get(request.turn) ?? 0) + 1);
+  }
+  private setRequest(id: string, value: StoredRequest) {
+    if (!this.requests.entries.has(id)) this.countRequest(value.request);
+    this.requests.set(id, value);
+    this.dirtyRequests.add(id);
+  }
+  private linkNode(node: TraceNode) {
+    if (node.kind === "tool-call" && node.toolCallId) this.calls.set(node.toolCallId, node.id);
+    if (!node.requestId) return;
+    let ids = this.nodesPerRequest.get(node.requestId);
+    if (!ids) this.nodesPerRequest.set(node.requestId, ids = new Set());
+    ids.add(node.id);
+  }
+  private rebuildLinks() {
+    this.calls.clear();
+    this.nodesPerRequest.clear();
+    this.requestsPerTurn.clear();
+    for (const { meta: { node } } of this.nodes.entries.values()) this.linkNode(node);
+    for (const { meta: { request } } of this.requests.entries.values()) this.countRequest(request);
+    this.lastContext = null;
+    for (const id of this.contexts.entries.keys()) this.lastContext = id;
+  }
+  private assertWritable() {
+    if (this.retired) throw new Error("Trace recorder is retired");
   }
   private schedule() {
     if (!this.timer) this.timer = setTimeout(() => this.flush(), 100);
@@ -305,10 +363,11 @@ export class TraceRecorder {
     return nodeId ? this.nodes.get(nodeId) : undefined;
   }
   capture(action: () => void) {
+    if (this.retired) return;
     try {
       action();
     } catch (error) {
-      this.warning = `轨迹采集异常：${String(error)}`;
+      this.captureWarning = `轨迹采集异常：${String(error)}`;
       this.emit({
         type: "trace",
         conversationId: this.conversationId,
@@ -360,7 +419,7 @@ export class TraceRecorder {
   /** Called immediately before the real stream function, after final context conversion. */
   wrapStream(original: StreamFn): StreamFn {
     return (model, context, options) => {
-      if (!this.requestPending) return original(model, context, options);
+      if (this.retired || !this.requestPending) return original(model, context, options);
       this.requestPending = false;
       let id: string | null = null;
       this.capture(() => {
@@ -379,6 +438,7 @@ export class TraceRecorder {
     };
   }
   beginRequest(messages: AgentMessage[], model: string): string {
+    this.assertWritable();
     const contextId = this.context(messages, true);
     const id = `request-${this.requests.size + 1}`;
     const request: TraceRequest = {
@@ -395,10 +455,9 @@ export class TraceRecorder {
       generationMs: null,
       usage: null,
     };
-    this.requests.set(id, { request, blocks: [] });
+    this.setRequest(id, { request, blocks: [] });
     this.currentRequest = id;
     this.requestClock.set(id, { start: this.clock.mono(), first: null });
-    this.dirtyRequests.add(id);
     this.create(
       "assistant",
       `${id}-block-0`,
@@ -430,27 +489,23 @@ export class TraceRecorder {
       r.blocks = clone(message.content);
       r.request.usage = usageOf(message);
     }
-    for (const s of this.nodes.values()) {
-      if (s.node.requestId !== id) continue;
-      if (s.node.kind !== "tool-call" || status !== "Completed") {
-        if (s.node.status === "Running") s.node.status = status;
-        if (s.node.completedAt === null)
-          s.node.completedAt = r.request.completedAt;
-        if (s.node.id.endsWith("-block-0"))
-          s.node.durationMs = r.request.durationMs;
-        else if (s.node.startedAt !== null && s.node.completedAt !== null)
-          s.node.durationMs = Math.max(
-            0,
-            s.node.completedAt - s.node.startedAt,
-          );
+    for (const nodeId of this.nodesPerRequest.get(id) ?? []) {
+      const { meta: { node } } = this.nodes.entries.get(nodeId)!;
+      if (node.kind !== "tool-call" || status !== "Completed") {
+        if (node.status === "Running") node.status = status;
+        if (node.completedAt === null) node.completedAt = r.request.completedAt;
+        if (node.id.endsWith("-block-0")) node.durationMs = r.request.durationMs;
+        else if (node.startedAt !== null && node.completedAt !== null)
+          node.durationMs = Math.max(0, node.completedAt - node.startedAt);
       }
-      this.touch(s);
+      this.touchMetadata(node);
     }
-    this.dirtyRequests.add(id);
+    this.setRequest(id, r);
     this.requestClock.delete(id);
     this.flush();
   }
   handle(event: AgentSessionEvent): void {
+    this.assertWritable();
     if (event.type === "turn_start") this.requestPending = true;
     if (
       event.type === "compaction_start" ||
@@ -558,7 +613,7 @@ export class TraceRecorder {
       } else s.content = part.type === "thinking" ? part.thinking : part.text;
       s.raw = clone(part);
       r.blocks[u.contentIndex] = clone(part);
-      this.dirtyRequests.add(r.request.id);
+      this.setRequest(r.request.id, r);
       if (u.type === "text_end" || u.type === "thinking_end") {
         s.node.status = "Completed";
         s.node.completedAt = this.clock.wall();
@@ -674,6 +729,7 @@ export class TraceRecorder {
   }
   /** Metadata only: hook stdin, commands and arbitrary output never enter the trace. */
   recordHook(record: import("../../shared/src/hooks").HookRunRecord): void {
+    this.assertWritable();
     const id = `hook-${record.id}`;
     const text = `Hook · ${record.event} · ${record.scope}/${record.hookId}${record.agentId ? ` · ${record.agentId}` : ""} · ${record.code}`;
     const stored = this.nodes.get(id) ?? this.create("state", id, text, record.startedAt, null);
@@ -686,7 +742,9 @@ export class TraceRecorder {
   }
 
   fail(message: string) {
-    if ([...this.nodes.values()].at(-1)?.content === message) return;
+    this.assertWritable();
+    const previous = Array.from(this.nodes.entries.values()).at(-1);
+    if (previous?.meta.node.summary === summary(message) && this.nodes.load(previous).content === message) return;
     const s = this.create(
       "error",
       `error-${this.sequence + 1}`,
@@ -698,23 +756,29 @@ export class TraceRecorder {
     this.flush();
   }
   settle(status: TraceStatus) {
-    for (const r of this.requests.values())
-      if (r.request.status === "Running")
-        this.finishRequest(r.request.id, status);
-    for (const s of this.nodes.values())
-      if (s.node.status === "Running") {
-        s.node.status = status === "Completed" ? "Interrupted" : status;
-        s.node.completedAt = this.clock.wall();
-        this.touch(s);
+    this.assertWritable();
+    for (const { meta: { request } } of this.requests.entries.values())
+      if (request.status === "Running") this.finishRequest(request.id, status);
+    for (const { meta: { node } } of this.nodes.entries.values())
+      if (node.status === "Running") {
+        node.status = status === "Completed" ? "Interrupted" : status;
+        node.completedAt = this.clock.wall();
+        this.touchMetadata(node);
       }
     this.flush();
   }
   /** Raw branch entries preserve pre-compaction history and historical content order. */
   restoreHistory(entries: SessionEntry[]) {
-    if (this.nodes.size) return;
+    this.assertWritable();
+    if (!this.needsHistory) return;
     const messages: AgentMessage[] = [];
     let requestId: string | null = null;
+    let batched = false;
     for (const entry of entries) {
+      if (this.dirtyNodes.size >= 16 && !this.writeWarning) {
+        this.flush(false);
+        batched = true;
+      }
       if (entry.type !== "message") continue;
       const message = entry.message;
       messages.push(message as AgentMessage);
@@ -754,7 +818,7 @@ export class TraceRecorder {
             : message.stopReason === "aborted"
               ? "Interrupted"
               : "Completed";
-        this.requests.set(requestId, {
+        this.setRequest(requestId, {
           request: {
             id: requestId,
             number: this.requests.size + 1,
@@ -771,7 +835,6 @@ export class TraceRecorder {
           },
           blocks: clone(message.content),
         });
-        this.dirtyRequests.add(requestId);
         message.content.forEach((part, index) => {
           const s = this.create(
             part.type === "toolCall"
@@ -824,136 +887,171 @@ export class TraceRecorder {
         this.touch(s);
       }
     }
-    this.flush();
+    this.flush(!batched);
+    if (batched) this.emitReplacement();
   }
-  /** Remove the abandoned turns from both the live view and persisted trace. */
+  /** Remove abandoned turns only after the replacement file is committed. */
   rewindTo(turnIndex: number) {
-    this.flush();
-    for (const [id, stored] of this.nodes) if (stored.node.turn > turnIndex) this.nodes.delete(id);
-    for (const [id, stored] of this.requests) if (stored.request.turn > turnIndex) this.requests.delete(id);
-    const needed = new Set([...this.requests.values()].map(stored => stored.request.contextId));
-    for (const stored of this.nodes.values()) if (stored.contextId) needed.add(stored.contextId);
-    for (const id of this.contexts.keys()) if (!needed.has(id)) this.contexts.delete(id);
-    this.calls.clear();
-    for (const stored of this.nodes.values()) if (stored.node.kind === "tool-call" && stored.node.toolCallId) this.calls.set(stored.node.toolCallId, stored.node.id);
-    this.turn = turnIndex;
+    this.assertWritable();
+    const nodes = new PayloadIndex("node", ({ node, contextId }) => ({ node, contextId }));
+    const requests = new PayloadIndex("request", ({ request }) => ({ request }));
+    const contexts = new PayloadIndex("context", ({ id }) => ({ id }));
+    const needed = new Set<string>();
+    for (const [id, entry] of this.nodes.entries) {
+      if (entry.meta.node.turn > turnIndex) continue;
+      nodes.entries.set(id, entry);
+      if (entry.meta.contextId) needed.add(entry.meta.contextId);
+    }
+    for (const [id, entry] of this.requests.entries) {
+      if (entry.meta.request.turn > turnIndex) continue;
+      requests.entries.set(id, entry);
+      needed.add(entry.meta.request.contextId);
+    }
+    for (const [id, entry] of this.contexts.entries) if (needed.has(id)) contexts.entries.set(id, entry);
+    this.replaceTrace(nodes, requests, contexts, this.dirtyNodes, this.dirtyRequests, {
+      turn: turnIndex, version: this.version + 1, sequence: this.sequence,
+    });
+  }
+
+  forkTo(target: TraceRecorder, turnIndex: number) {
+    target.assertWritable();
+    const nodes = new PayloadIndex("node", ({ node, contextId }) => ({ node, contextId }));
+    const requests = new PayloadIndex("request", ({ request }) => ({ request }));
+    const contexts = new PayloadIndex("context", ({ id }) => ({ id }));
+    for (const [id, entry] of target.nodes.entries) nodes.entries.set(id, entry);
+    for (const [id, entry] of target.requests.entries) requests.entries.set(id, entry);
+    for (const [id, entry] of target.contexts.entries) contexts.entries.set(id, entry);
+    const dirtyNodes = new Set(target.dirtyNodes);
+    const dirtyRequests = new Set(target.dirtyRequests);
+    let { turn, sequence, version } = target;
+    for (const [id, entry] of this.nodes.entries) {
+      const { node } = entry.meta;
+      if (node.turn > turnIndex + 1) continue;
+      nodes.entries.set(id, { ...entry, meta: clone(entry.meta) });
+      if (this.dirtyNodes.has(id)) dirtyNodes.add(id);
+      turn = Math.max(turn, node.turn);
+      sequence = Math.max(sequence, node.sequence);
+      version = Math.max(version, node.version);
+    }
+    for (const [id, entry] of this.requests.entries) {
+      if (entry.meta.request.turn > turnIndex + 1) continue;
+      requests.entries.set(id, { ...entry, meta: clone(entry.meta) });
+      if (this.dirtyRequests.has(id)) dirtyRequests.add(id);
+    }
+    const needed = new Set(Array.from(requests.entries.values(), ({ meta }) => meta.request.contextId));
+    for (const { meta } of nodes.entries.values()) if (meta.contextId) needed.add(meta.contextId);
+    for (const [id, entry] of this.contexts.entries) if (needed.has(id)) contexts.entries.set(id, { ...entry });
+    target.replaceTrace(nodes, requests, contexts, dirtyNodes, dirtyRequests, { turn, sequence, version: version + 1 });
+  }
+
+  private replaceTrace(
+    nodes: TraceRecorder["nodes"],
+    requests: TraceRecorder["requests"],
+    contexts: TraceRecorder["contexts"],
+    dirtyNodes: ReadonlySet<string>,
+    dirtyRequests: ReadonlySet<string>,
+    counters: Extract<RecordEntry, { type: "reset" }>["value"],
+  ) {
+    const recorder = this;
+    function* records(): IterableIterator<TraceWrite> {
+      yield { data: { type: "reset", value: counters } };
+      for (const entry of contexts.entries.values()) yield contexts.write(entry, true);
+      for (const [id, entry] of nodes.entries) yield nodes.write(entry, !dirtyNodes.has(id));
+      for (const [id, entry] of requests.entries) yield requests.write(entry, !dirtyRequests.has(id));
+      for (const value of recorder.summaries.values()) yield { data: { type: "summary", value } };
+      for (const value of recorder.agentRequests.values()) yield { data: { type: "agentRequest", value } };
+    }
+    try { this.log.replace(records()); }
+    catch (error) { this.setWriteWarning(error); throw error; }
+    this.nodes = nodes;
+    this.requests = requests;
+    this.contexts = contexts;
+    this.version = counters.version;
+    this.sequence = counters.sequence;
+    this.turn = counters.turn;
+    this.hasReset = true;
     this.currentRequest = null;
     this.requestClock.clear();
     this.toolClock.clear();
     this.requestPending = false;
     this.operation = null;
-    this.lastContext = [...this.contexts.keys()].at(-1) ?? null;
-    this.version++;
-    const records: RecordEntry[] = [
-      { type: "reset", value: { version: this.version, turn: this.turn, sequence: this.sequence } },
-      ...[...this.contexts.values()].map(value => ({ type: "context" as const, value })),
-      ...[...this.nodes.values()].map(value => ({ type: "node" as const, value })),
-      ...[...this.requests.values()].map(value => ({ type: "request" as const, value })),
-      ...[...this.summaries.values()].map(value => ({ type: "summary" as const, value })),
-      ...[...this.agentRequests.values()].map(value => ({ type: "agentRequest" as const, value })),
-    ];
-    mkdirSync(dirname(this.file), { recursive: true });
-    writeFileSync(`${this.file}.tmp`, records.map(record => JSON.stringify(record)).join("\n") + "\n");
-    renameSync(`${this.file}.tmp`, this.file);
-    this.needsSeparator = false;
-    this.emit({ type: "trace", conversationId: this.conversationId, ...this.snapshot(), reset: true });
-  }
-  forkTo(target: TraceRecorder, turnIndex: number) {
-    for (const [id, s] of this.nodes)
-      if (s.node.turn <= turnIndex + 1) {
-        target.nodes.set(id, clone(s));
-        target.dirtyNodes.add(id);
-        target.sequence = Math.max(target.sequence, s.node.sequence);
-        target.turn = Math.max(target.turn, s.node.turn);
-        target.version = Math.max(target.version, s.node.version);
-      }
-    for (const [id, r] of this.requests)
-      if (r.request.turn <= turnIndex + 1) {
-        target.requests.set(id, clone(r));
-        target.dirtyRequests.add(id);
-      }
-    const needed = new Set(
-      [...target.requests.values()].map((r) => r.request.contextId),
-    );
-    for (const s of target.nodes.values())
-      if (s.contextId) needed.add(s.contextId);
-    for (const [id, c] of this.contexts)
-      if (needed.has(id)) {
-        target.contexts.set(id, clone(c));
-        target.dirtyContexts.add(id);
-        target.lastContext = id;
-      }
-    for (const s of target.nodes.values())
-      if (s.node.kind === "tool-call" && s.node.toolCallId)
-        target.calls.set(s.node.toolCallId, s.node.id);
-    target.flush();
-  }
-  flush() {
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
-    if (
-      !this.dirtyNodes.size &&
-      !this.dirtyRequests.size &&
-      !this.dirtyContexts.size &&
-      !this.dirtySummaries.size &&
-      !this.dirtyAgentRequests.size
-    )
-      return;
-    const changed = [...this.dirtyNodes].map((id) => this.nodes.get(id)!);
-    const requests = [...this.dirtyRequests].map(
-      (id) => this.requests.get(id)!,
-    );
-    const summaries = [...this.dirtySummaries].map(
-      (id) => this.summaries.get(id)!,
-    );
-    const agentRequests = [...this.dirtyAgentRequests].map(
-      (id) => this.agentRequests.get(id)!,
-    );
-    const records: RecordEntry[] = [
-      ...[...this.dirtyContexts].map((id) => ({
-        type: "context" as const,
-        value: this.contexts.get(id)!,
-      })),
-      ...changed.map((value) => ({ type: "node" as const, value })),
-      ...requests.map((value) => ({ type: "request" as const, value })),
-      ...summaries.map((value) => ({ type: "summary" as const, value })),
-      ...agentRequests.map((value) => ({ type: "agentRequest" as const, value })),
-    ];
+    this.rebuildLinks();
     this.dirtyNodes.clear();
     this.dirtyRequests.clear();
     this.dirtyContexts.clear();
     this.dirtySummaries.clear();
     this.dirtyAgentRequests.clear();
+    this.clearTimer();
+    this.writeWarning = null;
+    this.emitReplacement();
+  }
+
+  private emitReplacement() {
+    this.emit({ type: "trace", conversationId: this.conversationId, ...this.snapshot(), reset: true });
+  }
+  private clearTimer() {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+  private setWriteWarning(error: unknown) {
+    this.writeWarning = `轨迹保存失败：${error instanceof Error ? error.message : String(error)}`;
+  }
+  private get hasDirtyRecords() {
+    return Boolean(this.dirtyNodes.size || this.dirtyRequests.size || this.dirtyContexts.size ||
+      this.dirtySummaries.size || this.dirtyAgentRequests.size);
+  }
+  private *pendingRecords(): IterableIterator<TraceWrite> {
+    const indexed = <Type extends PayloadType, Meta extends object>(index: PayloadIndex<Type, Meta>, id: string, dirty: Set<string>): TraceWrite => {
+      const { data, commit } = index.write(index.entries.get(id)!);
+      return { data, commit: span => { commit?.(span); dirty.delete(id); } };
+    };
+    for (const id of this.dirtyContexts) yield indexed(this.contexts, id, this.dirtyContexts);
+    for (const id of this.dirtyNodes) yield indexed(this.nodes, id, this.dirtyNodes);
+    for (const id of this.dirtyRequests) yield indexed(this.requests, id, this.dirtyRequests);
+    for (const id of this.dirtySummaries) yield {
+      data: { type: "summary", value: this.summaries.get(id)! }, commit: () => { this.dirtySummaries.delete(id); },
+    };
+    for (const id of this.dirtyAgentRequests) yield {
+      data: { type: "agentRequest", value: this.agentRequests.get(id)! }, commit: () => { this.dirtyAgentRequests.delete(id); },
+    };
+  }
+  flush(notify = true) {
+    if (this.flushing || this.retired) return;
+    this.clearTimer();
+    if (!this.hasDirtyRecords) return;
+    this.flushing = true;
+    const version = this.version;
     try {
-      mkdirSync(dirname(this.file), { recursive: true });
-      appendFileSync(
-        this.file,
-        (this.needsSeparator ? "\n" : "") +
-          records.map((r) => JSON.stringify(r)).join("\n") +
-          "\n",
-      );
-      this.needsSeparator = false;
-      if (this.warning?.startsWith("轨迹保存失败：")) this.warning = null;
-    } catch (error) {
-      this.warning = `轨迹保存失败：${error instanceof Error ? error.message : String(error)}`;
-      changed.forEach((s) => this.dirtyNodes.add(s.node.id));
-      requests.forEach((r) => this.dirtyRequests.add(r.request.id));
-      summaries.forEach((s) => this.dirtySummaries.add(s.id));
-      agentRequests.forEach((r) => this.dirtyAgentRequests.add(r.id));
-      records.forEach((r) => {
-        if (r.type === "context") this.dirtyContexts.add(r.value.id);
+      const changed = notify ? Array.from(this.dirtyNodes, id => this.nodes.entries.get(id)!.meta.node) : [];
+      const requests = notify ? Array.from(this.dirtyRequests, id => this.requests.entries.get(id)!.meta.request) : [];
+      const summaries = notify ? Array.from(this.dirtySummaries, id => this.summaries.get(id)!) : [];
+      const agentRequests = notify ? Array.from(this.dirtyAgentRequests, id => this.agentRequests.get(id)!) : [];
+      try {
+        this.log.append(this.pendingRecords());
+        this.writeWarning = null;
+      } catch (error) { this.setWriteWarning(error); }
+      if (notify) this.emit({
+        type: "trace",
+        conversationId: this.conversationId,
+        version: this.version,
+        nodes: changed.map(clone),
+        requests: requests.map(clone),
+        summaries: summaries.map(clone),
+        agentRequests: agentRequests.map(clone),
+        warning: this.warning,
       });
+    } finally {
+      this.flushing = false;
+      if (this.hasDirtyRecords && (!this.writeWarning || this.version !== version)) this.schedule();
     }
-    this.emit({
-      type: "trace",
-      conversationId: this.conversationId,
-      version: this.version,
-      nodes: changed.map((s) => ({ ...s.node })),
-      requests: requests.map((r) => clone(r.request)),
-      summaries: summaries.map((s) => clone(s)),
-      agentRequests: agentRequests.map((r) => clone(r)),
-      warning: this.warning,
-    });
+  }
+  /** Dirty data stays owned until it is saved; once retired, this instance cannot write again. */
+  tryEvict(canRetire = () => true): boolean {
+    if (this.flushing) return false;
+    this.flush();
+    if (this.hasDirtyRecords || this.writeWarning || !canRetire()) return false;
+    this.retired = true;
+    return true;
   }
   dispose() {
     this.flush();

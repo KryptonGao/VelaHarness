@@ -1321,7 +1321,7 @@ export class AgentRuntime {
       await sourceCheckpoints.copyTo(this.checkpoints(entry),
         points.filter(point => point.userEntryId && kept.has(point.userEntryId) && (point.leaf === null || kept.has(point.leaf))),
         metadata => ({ ...metadata, executionPlans: [], activeExecutionPlanId: null, goal: null, agents: [], agentLeaves: {} }));
-      this.trace(source.id).forkTo(this.trace(entry.id, false), turnIndex);
+      this.traces.fork(source.id, entry.id, turnIndex);
       this.store.update(entry.id, countTranscriptActivity(branchedSources));
       return this.startInternal(entry);
     });
@@ -1516,7 +1516,7 @@ export class AgentRuntime {
       this.syncPlanState(entry);
       const retainedTraceTurns = branch.slice(0, position).filter(item => item.type === "message" && item.message.role === "user" &&
         isVisibleTranscriptMessage(item.message as AgentMessage) && !isGoalContinuePrompt(userMessageText(item.message as AgentMessage))).length;
-      this.trace(entry.id).rewindTo(retainedTraceTurns);
+      this.traces.withRecorder(entry.id, recorder => recorder.rewindTo(retainedTraceTurns));
       this.store.update(entry.id, countTranscriptActivity(transcriptSourcesFromProjection(manager.buildSessionProjection())));
       this.persistEntry(entry);
       this.store.flushSync();
@@ -2298,8 +2298,8 @@ export class AgentRuntime {
     });
   }
 
-  private trace(conversationId: string, restoreHistory = true): TraceRecorder {
-    return this.traces.get(conversationId, restoreHistory);
+  private trace(conversationId: string): TraceRecorder {
+    return this.traces.get(conversationId);
   }
 
   getTrace(conversationId: string) {
@@ -2310,31 +2310,35 @@ export class AgentRuntime {
   /**
    * 使用统计只要模型请求和用量。轨迹文件可能有几百 MB（节点里带完整内容），
    * 所以没载入内存的对话直接流式扫描文件，不创建记录器，也不把节点发给渲染层。
-   * 没有轨迹文件的老对话仍走 getTrace，由会话历史重建。
+   * 没有轨迹文件的老对话仍从会话历史重建。
    */
   async getTraceUsage(conversationId: string): Promise<TraceSnapshot> {
     if (!this.conversations.has(conversationId)) throw new Error("对话不存在或已结束");
-    const live = () => {
-      const { version, requests, summaries, agentRequests, warning } = this.getTrace(conversationId);
-      return { version, nodes: [], requests, summaries, agentRequests, warning };
-    };
+    const live = () => this.redactTraceForConversation(conversationId, this.trace(conversationId).usageSnapshot());
     if (this.traces.has(conversationId)) return live();
     const file = this.traces.file(conversationId);
     const info = await stat(file).catch(() => null);
-    if (!info || info.size === 0) return live();
-    const key = `${info.size}:${info.mtimeMs}`;
+    if (this.traces.has(conversationId) || !info?.size) return live();
+    const key = `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}`;
     let cached = this.usageCache.get(conversationId);
     if (cached?.key !== key) {
-      const records = await readTraceUsage(file);
-      cached = { key, records };
-      this.usageCache.set(conversationId, cached);
+      try { cached = { key, records: await readTraceUsage(file) }; }
+      catch (error) {
+        if (this.traces.has(conversationId)) return live();
+        throw error;
+      }
+      if (this.traces.has(conversationId)) return live();
     }
-    // 扫描期间记录器可能已被对话本身创建（并写入了新记录），以内存里的为准。
-    if (this.traces.has(conversationId)) return live();
-    const { records } = cached;
+    this.usageCache.delete(conversationId);
+    this.usageCache.set(conversationId, cached);
+    if (this.usageCache.size > 8) {
+      const oldest = this.usageCache.keys().next();
+      if (!oldest.done) this.usageCache.delete(oldest.value);
+    }
+    const { requests, summaries, agentRequests, damaged } = cached.records;
     return {
-      version: 0, nodes: [], requests: records.requests, summaries: records.summaries, agentRequests: records.agentRequests,
-      warning: records.damaged ? "轨迹文件部分记录无法读取；已保留可恢复内容。" : null,
+      version: 0, nodes: [], requests, summaries, agentRequests,
+      warning: damaged ? "轨迹文件部分记录无法读取；已保留可恢复内容。" : null,
     };
   }
 
@@ -3038,7 +3042,7 @@ export class AgentRuntime {
     this.handoffPacks.dispose();
     this.memoryDistiller.dispose();
     this.recipeGenerator.dispose();
-    this.traces.dispose();
+    this.usageCache.clear();
     this.directory?.cancelLogin();
     this.questions.cancelAll();
     this.stopBackgroundShells?.();
@@ -3062,7 +3066,7 @@ export class AgentRuntime {
     this.memoryLoads.clear();
     this.activeId = null;
     this.store.flushSync();
-    return Promise.allSettled(closing).then(() => undefined);
+    return Promise.allSettled(closing).then(() => { this.traces.dispose(); });
   }
 
   private async initialize(): Promise<void> {
@@ -3651,7 +3655,7 @@ export class AgentRuntime {
     entry.session = session;
     entry.sessionManager = sessionManager;
     entry.sessionFile = sessionManager.getSessionFile() ?? entry.sessionFile;
-    entry.unsubscribe = subscribeTracedSession(session, this.trace(entry.id), (event) => this.handlePiEvent(entry.id, event));
+    entry.unsubscribe = subscribeTracedSession(session, this.traces.acquire(entry.id), event => this.handlePiEvent(entry.id, event));
   }
 
   private async detachEntry(entry: Conversation): Promise<void> {
@@ -4018,8 +4022,9 @@ export class AgentRuntime {
   }
 
   private failPrompt(entry: Conversation, message: string): void {
-    const recorder = this.trace(entry.id);
-    recorder.capture(() => { recorder.fail(message); recorder.settle("Failed"); });
+    this.traces.withRecorder(entry.id, recorder => {
+      recorder.capture(() => { recorder.fail(message); recorder.settle("Failed"); });
+    });
     this.emit({ type: "error", conversationId: entry.id, message });
     this.patchEntry(entry, { status: "ready", error: null });
   }

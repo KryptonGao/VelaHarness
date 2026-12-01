@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { mkdtempSync, rmSync, readFileSync, appendFileSync } from "node:fs";
+import fs, { mkdtempSync, rmSync, readFileSync, appendFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -403,6 +404,131 @@ describe("trace recovery and branching", () => {
     assert.equal(restored.snapshot().requests.length, 2);
   });
 });
+describe("disk-backed payloads", () => {
+  it("pages in exact UTF-8 details across flushes, reopen, fork and rewind", () => {
+    const fixtureData = fixture();
+    const { r: recorder, file, handle } = fixtureData;
+    const prompt = "提示🪼".repeat(90_000);
+    const result = { content: [{ type: "text", text: "结果🎐\n".repeat(80_000) }] };
+    const block = { type: "toolCall", id: "indexed-call", name: "bash", arguments: { command: "echo 🐚" } };
+    handle({ type: "message_start", message: user });
+    recorder.beginRequest([{ ...system, content: prompt }, user] as AgentMessage[], "test/test-model");
+    update(fixtureData, "toolcall_end", 0, [block]);
+    recorder.flush();
+    handle({ type: "message_end", message: message([block]) });
+    handle({ type: "tool_execution_start", toolCallId: block.id, toolName: block.name, args: block.arguments });
+    handle({ type: "tool_execution_update", toolCallId: block.id, toolName: block.name, partialResult: result });
+    const call = recorder.snapshot().nodes.find(node => node.kind === "tool-call")!;
+    assert.deepEqual(recorder.details(call.id)?.result, result);
+    recorder.flush();
+    fixtureData.advance(52);
+    handle({ type: "tool_execution_end", toolCallId: block.id, toolName: block.name, result, isError: false });
+    recorder.settle("Completed");
+    fixtureData.begin();
+    recorder.settle("Completed");
+    const assertDetails = (source: TraceRecorder) => {
+      const detail = source.details(call.id);
+      assert.deepEqual(detail?.arguments, block.arguments);
+      assert.deepEqual(detail?.result, result);
+      assert.deepEqual(detail?.responseBlocks, [block]);
+      assert.equal(detail?.context?.systemPrompt, prompt);
+      assert.equal(detail?.request?.usage?.totalTokens, usage.totalTokens);
+      assert.equal(source.details(`result-${block.id}`)?.node.durationMs, 52);
+    };
+    assertDetails(recorder);
+    const reopened = new TraceRecorder("conv", file, () => {});
+    const target = new TraceRecorder("fork", join(dirnameFor(file), "fork-indexed.jsonl"), () => {});
+    recorders.push(reopened, target);
+    assertDetails(reopened);
+    reopened.forkTo(target, 0);
+    reopened.rewindTo(1);
+    assert.equal(reopened.snapshot().requests.length, 1);
+    assertDetails(reopened);
+    assertDetails(target);
+  });
+
+  it("preserves the live and on-disk views after a failed rewrite and keeps malformed rows on retry", () => {
+    const { r: recorder, file, begin, events } = fixture();
+    begin();
+    recorder.settle("Completed");
+    begin();
+    recorder.settle("Completed");
+    const malformed = '{"type":"request","value":';
+    appendFileSync(file, malformed);
+    const reopened = new TraceRecorder("conv", file, event => events.push(event));
+    recorders.push(reopened);
+    const original = readFileSync(file);
+    const backup = `${file}.unavailable`;
+    renameSync(file, backup);
+    mkdirSync(file);
+    assert.throws(() => reopened.rewindTo(1));
+    assert.match(reopened.saveWarning ?? "", /保存失败/);
+    assert.equal(reopened.snapshot().requests.length, 2);
+    assert.equal(events.at(-1)?.reset, undefined);
+    assert.deepEqual(readFileSync(backup), original);
+    rmSync(file, { recursive: true });
+    renameSync(backup, file);
+    reopened.rewindTo(1);
+    assert.equal(reopened.saveWarning, null);
+    assert.equal(events.at(-1)?.reset, true);
+    assert.ok(readFileSync(file, "utf8").includes(malformed + "\n"));
+    const final = new TraceRecorder("conv", file, () => {});
+    assert.equal(final.snapshot().requests.length, 1);
+    assert.match(final.snapshot().warning ?? "", /无法读取/);
+  });
+
+  it("separates a short write from a retried row without losing earlier or pending values", t => {
+    const { r: recorder, file, handle } = fixture();
+    handle({ type: "message_start", message: { ...user, content: "first" } });
+    const originalWrite = fs.writeSync;
+    let calls = 0;
+    const stub = t.mock.method(fs, "writeSync", (fd: number, bytes: Buffer, offset: number, length: number) => {
+      if (++calls === 1) return originalWrite(fd, bytes, offset, Math.floor(length / 2));
+      throw new Error("synthetic disk full");
+    });
+    syncBuiltinESMExports();
+    try {
+      handle({ type: "message_start", message: { ...user, content: "pending 🎐" } });
+      assert.match(recorder.saveWarning ?? "", /synthetic disk full/);
+      const [first, pending] = recorder.snapshot().nodes;
+      assert.equal(recorder.details(first!.id)?.content, "first");
+      assert.equal(recorder.details(pending!.id)?.content, "pending 🎐");
+    } finally {
+      stub.mock.restore();
+      syncBuiltinESMExports();
+    }
+    recorder.flush();
+    const reopened = new TraceRecorder("conv", file, () => {});
+    assert.deepEqual(reopened.snapshot().nodes.map(node => reopened.details(node.id)?.content), ["first", "pending 🎐"]);
+    assert.match(reopened.snapshot().warning ?? "", /无法读取/);
+  });
+
+  it("keeps unflushed payloads readable after an append failure and persists them on retry", () => {
+    const folder = mkdtempSync(join(tmpdir(), "vela-trace-retry-"));
+    dirs.push(folder);
+    const parent = join(folder, "traces");
+    const file = join(parent, "test.jsonl");
+    writeFileSync(parent, "blocked");
+    const recorder = new TraceRecorder("conv", file, () => {});
+    recorders.push(recorder);
+    const text = "仍可读取🎐".repeat(40_000);
+    recorder.handle({ type: "message_start", message: { ...user, content: text } } as AgentSessionEvent);
+    const id = recorder.snapshot().nodes[0]!.id;
+    assert.match(recorder.saveWarning ?? "", /保存失败/);
+    assert.equal(recorder.tryEvict(), false);
+    assert.equal(recorder.details(id)?.content, text);
+    rmSync(parent);
+    recorder.flush();
+    assert.equal(recorder.saveWarning, null);
+    assert.equal(recorder.tryEvict(), true);
+    const original = readFileSync(file);
+    assert.throws(() => recorder.beginRequest([system] as AgentMessage[], "stale"), /retired/);
+    assert.deepEqual(readFileSync(file), original);
+    const reopened = new TraceRecorder("conv", file, () => {});
+    assert.equal(reopened.details(id)?.content, text);
+  });
+});
+
 function dirnameFor(file: string) {
   return join(file, "..");
 }

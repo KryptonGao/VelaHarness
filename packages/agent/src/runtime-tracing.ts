@@ -8,64 +8,184 @@ export interface ConversationTracesOptions {
   emit: (event: TraceUpdate) => void;
   /** 懒创建的记录器从这个会话历史恢复已有轨迹；没有历史时返回 null。 */
   history: (conversationId: string) => SessionManager | null;
+  coldLimit?: number;
 }
 
-/** 每个对话一个 TraceRecorder，首次访问时创建，落盘到 `<agentDir>/traces/<id>.jsonl`。 */
-export class ConversationTraces {
-  private readonly recorders = new Map<string, TraceRecorder>();
+interface RecorderEntry {
+  recorder: TraceRecorder;
+  leases: number;
+}
 
-  constructor(private readonly options: ConversationTracesOptions) {}
+interface TraceLease {
+  recorder: TraceRecorder;
+  release: () => void;
+}
+
+/** 已挂接的会话持有租约，其余记录器仅保留在有界 LRU 中。写盘失败的记录器留待重试。 */
+export class ConversationTraces {
+  private readonly recorders = new Map<string, RecorderEntry>();
+  private readonly cold = new Map<string, RecorderEntry>();
+  private readonly coldLimit: number;
+  private trimming = false;
+  private trimQueued = false;
+  private closed = false;
+
+  constructor(private readonly options: ConversationTracesOptions) {
+    this.coldLimit = options.coldLimit ?? 8;
+  }
 
   file(conversationId: string): string {
     return join(this.options.agentDir, "traces", `${conversationId}.jsonl`);
   }
 
-  /** 记录器是否已经载入内存；没载入的对话不要为了读用量而去创建它。 */
+  /** 仍由此运行时持有的轨迹不能被磁盘清理移除。 */
   has(conversationId: string): boolean {
     return this.recorders.has(conversationId);
   }
 
-  get(conversationId: string, restoreHistory = true): TraceRecorder {
-    let recorder = this.recorders.get(conversationId);
-    if (recorder) return recorder;
-    const file = this.file(conversationId);
-    recorder = new TraceRecorder(conversationId, file, this.options.emit);
-    this.recorders.set(conversationId, recorder);
-    const manager = restoreHistory ? this.options.history(conversationId) : null;
-    if (manager) recorder.restoreHistory(manager.getBranch());
-    return recorder;
+  get(conversationId: string): TraceRecorder {
+    const entry = this.pin(conversationId, true);
+    this.release(conversationId, entry, conversationId);
+    if (this.coldLimit === 0 && this.cold.has(conversationId) && !this.trimQueued) {
+      this.trimQueued = true;
+      queueMicrotask(() => {
+        this.trimQueued = false;
+        this.trimCold();
+      });
+    }
+    return entry.recorder;
+  }
+
+  acquire(conversationId: string, restoreHistory = true): TraceLease {
+    let entry: RecorderEntry | null = this.pin(conversationId, restoreHistory);
+    return {
+      recorder: entry.recorder,
+      release: () => {
+        if (!entry) return;
+        const pinned = entry;
+        entry = null;
+        this.release(conversationId, pinned);
+      },
+    };
+  }
+
+  withRecorder<T>(conversationId: string, action: (recorder: TraceRecorder) => T): T {
+    const lease = this.acquire(conversationId);
+    try { return action(lease.recorder); }
+    finally { lease.release(); }
+  }
+
+  fork(sourceId: string, targetId: string, turnIndex: number): void {
+    this.withRecorder(sourceId, source => {
+      const target = this.acquire(targetId, false);
+      try { source.forkTo(target.recorder, turnIndex); }
+      finally { target.release(); }
+    });
+  }
+
+  private pin(conversationId: string, restoreHistory: boolean): RecorderEntry {
+    if (this.closed) throw new Error("Conversation traces are closed");
+    const loaded = this.recorders.get(conversationId);
+    if (loaded) {
+      loaded.leases++;
+      this.cold.delete(conversationId);
+      return loaded;
+    }
+    let openingEvents: TraceUpdate[] | null = [];
+    const recorder = new TraceRecorder(conversationId, this.file(conversationId), event => {
+      if (openingEvents) openingEvents.push(event);
+      else this.options.emit(event);
+    });
+    const entry = { recorder, leases: 1 };
+    this.recorders.set(conversationId, entry);
+    const events = openingEvents;
+    openingEvents = null;
+    try {
+      for (const event of events) this.options.emit(event);
+      if (restoreHistory && recorder.needsHistory) {
+        const manager = this.options.history(conversationId);
+        if (manager) recorder.restoreHistory(manager.getBranch());
+      }
+      return entry;
+    } catch (error) {
+      this.release(conversationId, entry);
+      throw error;
+    }
+  }
+
+  private release(conversationId: string, entry: RecorderEntry, keep?: string): void {
+    if (--entry.leases === 0) this.cold.set(conversationId, entry);
+    this.trimCold(keep);
+  }
+
+  private trimCold(keep?: string): void {
+    const limit = this.closed ? 0 : this.coldLimit;
+    if (this.trimming || this.cold.size <= limit) return;
+    this.trimming = true;
+    try {
+      for (const [id, entry] of [...this.cold]) {
+        if (this.cold.size <= limit) break;
+        if (id === keep || entry.leases > 0) continue;
+        if (!entry.recorder.tryEvict(() => entry.leases === 0 && this.recorders.get(id) === entry)) continue;
+        this.cold.delete(id);
+        this.recorders.delete(id);
+      }
+    } finally {
+      this.trimming = false;
+    }
   }
 
   dispose(): void {
-    for (const recorder of this.recorders.values()) recorder.dispose();
+    this.closed = true;
+    for (const entry of this.recorders.values()) {
+      if (entry.leases > 0) entry.recorder.dispose();
+    }
+    this.trimCold();
   }
 
-  /** 把全部轨迹写盘；记录器把写盘失败记成 warning，这里把它变成异常。 */
+  /** 严格写盘不需要构造完整轨迹快照。 */
   flushStrict(): void {
-    for (const recorder of this.recorders.values()) {
+    let warning: string | null = null;
+    for (const { recorder } of [...this.recorders.values()]) {
       recorder.flush();
-      const warning = recorder.snapshot().warning;
-      if (warning?.startsWith("轨迹保存失败：")) throw new Error(warning);
+      warning ??= recorder.saveWarning;
     }
+    if (warning) throw new Error(warning);
+    this.trimCold();
   }
 }
 
-/**
- * 让主会话的模型请求经过 TraceRecorder，并把会话事件转给 onEvent；返回取消订阅函数。
- * Pi 用 stream function 的引用判断摘要请求的认证方式，所以 compaction 期间换回原函数，
- * compaction 结束后再恢复主代理追踪。
- */
+/** Compaction 使用原始 stream function 引用判断认证方式，结束后恢复主代理追踪。 */
 export function subscribeTracedSession(
   session: AgentSession,
-  recorder: TraceRecorder,
+  { recorder, release }: TraceLease,
   onEvent: (event: AgentSessionEvent) => void,
 ): () => void {
   const originalStream = session.agent.streamFunction;
-  const tracedStream = recorder.wrapStream(originalStream);
+  let activeStream: typeof originalStream | null = recorder.wrapStream(originalStream);
+  const tracedStream: typeof originalStream = (model, context, options) => (activeStream ?? originalStream)(model, context, options);
   session.agent.streamFunction = tracedStream;
-  return session.subscribe((event) => {
-    if (event.type === "compaction_start") session.agent.streamFunction = originalStream;
-    if (event.type === "compaction_end") session.agent.streamFunction = tracedStream;
-    onEvent(event);
-  });
+  let unsubscribe: (() => void) | null = null;
+  const detach = () => {
+    if (!activeStream) return;
+    activeStream = null;
+    if (session.agent.streamFunction === tracedStream) session.agent.streamFunction = originalStream;
+    try { unsubscribe?.(); }
+    finally {
+      unsubscribe = null;
+      release();
+    }
+  };
+  try {
+    unsubscribe = session.subscribe(event => {
+      if (!activeStream) return;
+      if (event.type === "compaction_start") session.agent.streamFunction = originalStream;
+      if (event.type === "compaction_end") session.agent.streamFunction = tracedStream;
+      onEvent(event);
+    });
+  } catch (error) {
+    detach();
+    throw error;
+  }
+  return detach;
 }
