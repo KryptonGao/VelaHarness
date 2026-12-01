@@ -38,6 +38,7 @@ const suites = {
     { name: "plan-status-icon-ui", runner: "node" },
     { name: "chat-actions-ui", runner: "node" },
     { name: "workbench-chat-ui", runner: "node" },
+    { name: "browser-native-view-ui", runner: "node" },
     { name: "workbench-split-ui", runner: "node" },
     { name: "workbench-sidebar-ui", runner: "node" },
     { name: "nav-history-ui", runner: "node" },

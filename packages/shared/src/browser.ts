@@ -19,6 +19,7 @@ export interface BrowserTabState {
   conversationId: string | null;
   url: string;
   title: string;
+  nativeView?: boolean;
   /** 页面声明的网站图标（http(s) 或 data:image 地址）；没有或还没取到时缺省。 */
   favicon?: string;
   loading: boolean;
@@ -37,9 +38,10 @@ export interface BrowserWindowState {
   selected: Record<string, string>;
   activeConversationId: string | null;
   operating: string[];
-  /** Incremented only for a foreground Agent open/select request. */
+  /** Incremented when a foreground browser request should focus a tab. */
   focusRequest: { tabId: string; nonce: number } | null;
 }
+export interface BrowserNativeBounds { x: number; y: number; width: number; height: number }
 export type BrowserUiCommand =
   | { type: 'state' }
   | { type: 'activate'; conversationId: string | null }
@@ -48,6 +50,7 @@ export type BrowserUiCommand =
   | { type: 'select' | 'close' | 'back' | 'forward' | 'reload' | 'stop'; tabId: string }
   | { type: 'goto'; tabId: string; url: string }
   | { type: 'viewport'; tabId: string; width: number; height: number }
+  | { type: 'place-native'; tabId: string; bounds: BrowserNativeBounds | null }
   | { type: 'annotate-mode'; tabId: string; enabled: boolean }
   | { type: 'annotate-refine'; tabId: string; pickId: string; direction: 'parent' | 'child' }
   | { type: 'annotate-cancel'; tabId: string }

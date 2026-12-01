@@ -1,5 +1,5 @@
 import type { WebContents, Session } from 'electron';
-import type { BrowserAgentAction, BrowserAnnotationImages, BrowserUiCommand, BrowserWindowState } from '../../../../packages/shared/src/browser';
+import type { BrowserAgentAction, BrowserAnnotationImages, BrowserNativeBounds, BrowserUiCommand, BrowserWindowState } from '../../../../packages/shared/src/browser';
 import type { AgentAnnotationListing, AgentAnnotationReview } from '../../../../packages/shared/src/browser-annotation';
 import { isFaviconUrl, isUiBrowserUrl } from '../browser-policy';
 import { BrowserAnnotations, type AnnotationBackend } from './browser-annotations';
@@ -13,12 +13,24 @@ interface WindowEntry {
   embedder: WebContents; conversationId: string | null; selected: Record<string, string>;
   viewport: {width: number; height: number}; focusRequest: BrowserWindowState['focusRequest']; nonce: number;
 }
-interface GuestEntry { guest: WebContents; windowId: number; tabId: string | null; dispose?: () => void; automation?: Automation }
+interface NativeSurface {
+  openerTabId: string;
+  openerGuestId: number;
+  place: (bounds: BrowserNativeBounds | null) => void;
+  placement: BrowserNativeBounds | null;
+  focused: boolean;
+}
+interface GuestEntry {
+  guest: WebContents; windowId: number; tabId: string | null; native?: NativeSurface; dispose?: () => void; automation?: Automation;
+}
+const maxNativeTabsPerWindow = 8;
+const maxPlacementDip = 16384;
 /** Shared guest ownership, UI state and revocable invocation capabilities. */
 export class BrowserHost {
   readonly registry = new BrowserSessionRegistry();
   private readonly windows = new Map<number, WindowEntry>();
   private readonly guests = new Map<number, GuestEntry>();
+  private readonly liveNativeChildren = new Map<WebContents, number>();
   private readonly tabSignals = new Map<string, AbortController>();
   private readonly navigationEpoch = new Map<string, number>();
   private readonly invocations = new Map<string, { context: BrowserInvocation; abort: AbortController }>();
@@ -48,17 +60,37 @@ export class BrowserHost {
   }
   registerGuest(windowId: number, guest: WebContents): void {
     const win = this.window(windowId);
-    if (guest.hostWebContents !== win.embedder || guest.session !== this.browserSession)
+    if (guest.isDestroyed() || guest.hostWebContents !== win.embedder || guest.session !== this.browserSession)
       throw new BrowserHostError('invalid-guest', 'Guest embedder or partition is invalid');
-    if (this.guests.has(guest.id)) throw new BrowserHostError('duplicate-guest', 'Guest already registered');
-    const entry: GuestEntry = { guest, windowId, tabId: null }; this.guests.set(guest.id, entry);
-    guest.once('destroyed', () => {
-      if (entry.tabId) {
-        const tab = this.registry.list(windowId).find(t => t.id === entry.tabId);
-        if (tab) this.closeTab(tab);
-      }
-      entry.dispose?.(); entry.automation?.dispose(); this.guests.delete(guest.id);
-    });
+    if (this.guests.has(guest.id) || this.liveNativeChildren.has(guest)) throw new BrowserHostError('duplicate-guest', 'Guest already registered');
+    this.trackGuest({ guest, windowId, tabId: null });
+  }
+  canOpenChildTab(opener: WebContents): boolean {
+    const source = this.childTabSource(opener);
+    return !!source && this.hasNativeCapacity(source.windowId);
+  }
+  adoptChildTab(opener: WebContents, child: WebContents, foreground: boolean, place: NativeSurface['place']): void {
+    const source = this.childTabSource(opener);
+    if (!source) throw new BrowserHostError('invalid-opener', 'The browser opener is not bound to a live tab');
+    if (!this.hasNativeCapacity(source.windowId)) throw new BrowserHostError('native-tab-limit', 'Too many browser-created tabs in this window');
+    if (child.isDestroyed() || child.session !== this.browserSession || this.guests.has(child.id) || this.liveNativeChildren.has(child) ||
+      [...this.windows.values()].some(win => win.embedder === child)) {
+      throw new BrowserHostError('invalid-child', 'The browser child is already owned or has an invalid partition');
+    }
+    const win = this.window(source.windowId);
+    place(null);
+    const tab = this.registry.create(source.windowId, source.conversationId, undefined, undefined, win.viewport);
+    tab.nativeView = true;
+    this.tabSignals.set(tab.id, new AbortController());
+    this.liveNativeChildren.set(child, tab.windowId);
+    const entry: GuestEntry = {
+      guest: child, windowId: tab.windowId, tabId: null,
+      native: { openerTabId: source.id, openerGuestId: opener.id, place, placement: null, focused: false },
+    };
+    this.trackGuest(entry);
+    this.bindGuest(tab, entry);
+    if (foreground && win.conversationId === tab.conversationId) this.selectAndRequestFocus(win, tab);
+    this.publish(tab.windowId);
   }
   state(windowId: number): BrowserWindowState {
     const win = this.window(windowId);
@@ -87,13 +119,21 @@ export class BrowserHost {
     if (!input || typeof input !== 'object' || typeof input.type !== 'string') throw new BrowserHostError('invalid-command', 'Invalid browser command');
     if (input.type === 'activate') {
       if (input.conversationId !== null && (typeof input.conversationId !== 'string' || !input.conversationId)) throw new BrowserHostError('invalid-conversation', 'Invalid conversation');
-      if (win.conversationId !== input.conversationId) this.annotations.stopWhere(this.registry.list(windowId), () => true);
-      win.conversationId = input.conversationId;
+      if (win.conversationId !== input.conversationId) {
+        win.conversationId = input.conversationId;
+        for (const entry of this.guests.values()) {
+          if (entry.windowId === windowId && entry.native?.placement) this.setNativePlacement(entry.native, null);
+        }
+        this.annotations.stopWhere(this.registry.list(windowId), () => true);
+      }
+    } else if (input.type === 'place-native') {
+      this.placeNative(windowId, win, input);
+      return this.state(windowId);
     } else if (input.type === 'open') {
       this.open(windowId, win.conversationId, input.url ?? 'about:blank', input.id);
     } else if (input.type !== 'state') {
       const owner = input.type === 'bind' || input.type === 'viewport' ? this.registry.list(windowId).find(t => t.id === input.tabId)?.conversationId ?? null : win.conversationId;
-      const tab = this.registry.get(input.tabId, windowId, owner, true);
+      const tab = this.getTab(input.tabId, windowId, owner);
       if (input.type === 'bind') this.bind(tab, input.guestId);
       else if (input.type === 'viewport') {
         if (![input.width,input.height].every(v => Number.isFinite(v) && v > 0 && v <= 16384)) throw new BrowserHostError('invalid-viewport', 'Invalid viewport size');
@@ -137,20 +177,24 @@ export class BrowserHost {
     const guard = () => { if (entry.abort.signal.aborted || !this.invocations.has(context.invocationId)) throw new BrowserHostError('invocation-ended', 'Browser invocation stopped'); };
     const execute = async () => {
       guard();
-      if (method === 'tabs.list') return this.registry.list(context.windowId).filter(t => t.conversationId === context.conversationId || t.conversationId === null).map(t => ({id:t.id,url:t.url,title:t.title}));
+      if (method === 'tabs.list') return this.registry.list(context.windowId)
+        .filter(tab => tab.conversationId === context.conversationId || (tab.conversationId === null && !tab.nativeView))
+        .map(({ id, url, title }) => ({ id, url, title }));
       if (method === 'tabs.open') {
         const tab = this.open(context.windowId,context.conversationId,String(args[0] ?? 'about:blank'));
         this.focus(context,tab); return {id:tab.id};
       }
       if (method === 'tabs.selected') {
-        const id = win.selected[context.conversationId] ?? win.selected[''];
+        const fallback = win.selected[''];
+        const id = win.selected[context.conversationId] ??
+          (this.registry.list(context.windowId).some(tab => tab.id === fallback && tab.nativeView) ? undefined : fallback);
         if (!id) return null;
-        const selected = this.registry.get(id,context.windowId,context.conversationId,true);
+        const selected = this.getTab(id, context.windowId, context.conversationId);
         win.selected[context.conversationId]=selected.id;
         this.publish(context.windowId);
         return {id:selected.id};
       }
-      const tab = this.registry.get(tabId ?? String(args[0] ?? ''),context.windowId,context.conversationId,true);
+      const tab = this.getTab(tabId ?? String(args[0] ?? ''), context.windowId, context.conversationId);
       if (method === 'tabs.get') { this.publish(context.windowId); return {id:tab.id}; }
       if (method === 'tabs.select') { win.selected[context.conversationId] = tab.id; this.focus(context,tab); return {id:tab.id}; }
       if (method === 'tabs.close') { this.closeTab(tab); return; }
@@ -215,16 +259,76 @@ export class BrowserHost {
     const win = this.window(windowId);
     if (typeof tabId !== 'string' || !Array.isArray(annotationIds) || annotationIds.length > 50 || !annotationIds.every(id => typeof id === 'string' && id.length <= 100))
       throw new BrowserHostError('invalid-command', 'Invalid annotation image request');
-    const tab = this.registry.get(tabId, windowId, win.conversationId, true);
+    const tab = this.getTab(tabId, windowId, win.conversationId);
     return this.annotations.images(tab, annotationIds);
   }
   closeWindow(windowId: number): void {
+    this.windows.delete(windowId);
     for (const entry of this.invocations.values()) if (entry.context.windowId===windowId) { entry.abort.abort(); this.invocations.delete(entry.context.invocationId); }
     for (const tab of this.registry.list(windowId)) this.closeTab(tab);
-    for (const [id,g] of this.guests) if(g.windowId===windowId) {g.dispose?.();g.automation?.dispose();this.guests.delete(id);}
-    this.windows.delete(windowId);
+    for (const [id,entry] of this.guests) if (entry.windowId === windowId) this.releaseGuest(id, entry);
   }
   dispose(): void { for(const id of [...this.windows.keys()]) this.closeWindow(id); this.listeners.clear(); this.annotations.dispose(); }
+  private childTabSource(opener: WebContents): BrowserRecord | undefined {
+    if (opener.isDestroyed()) return;
+    const entry = this.guests.get(opener.id);
+    if (!entry || entry.guest !== opener || entry.tabId === null) return;
+    const win = this.windows.get(entry.windowId);
+    if (!win || win.embedder.isDestroyed()) return;
+    return this.registry.list(entry.windowId).find(tab => tab.id === entry.tabId && tab.guestId === opener.id);
+  }
+  private hasNativeCapacity(windowId: number): boolean {
+    let count = 0;
+    for (const [child, owner] of this.liveNativeChildren) {
+      if (owner === windowId && !child.isDestroyed() && ++count >= maxNativeTabsPerWindow) return false;
+    }
+    return true;
+  }
+  private trackGuest(entry: GuestEntry): void {
+    const id = entry.guest.id;
+    this.guests.set(id, entry);
+    entry.guest.once('destroyed', () => {
+      if (entry.native) this.liveNativeChildren.delete(entry.guest);
+      if (this.guests.get(id) !== entry) return;
+      const tab = this.registry.list(entry.windowId).find(tab => tab.id === entry.tabId);
+      if (tab) this.closeTab(tab);
+      else this.releaseGuest(id, entry);
+    });
+  }
+  private releaseGuest(id: number, entry: GuestEntry): void {
+    this.guests.delete(id);
+    entry.dispose?.();
+    entry.automation?.dispose();
+    if (entry.native) {
+      try { entry.native.place(null); }
+      catch {}
+      if (!entry.guest.isDestroyed()) entry.guest.close();
+    }
+  }
+  private getTab(tabId: string, windowId: number, conversationId: string | null): BrowserRecord {
+    const native = this.registry.list(windowId, null).some(tab => tab.id === tabId && tab.nativeView);
+    return this.registry.get(tabId, windowId, conversationId, !native);
+  }
+  private placeNative(windowId: number, win: WindowEntry, { tabId, bounds }: Extract<BrowserUiCommand, { type: 'place-native' }>): void {
+    const tab = this.registry.list(windowId).find(tab => tab.id === tabId);
+    if (!tab && bounds === null) return;
+    if (!tab?.nativeView) throw new BrowserHostError('invalid-native-tab', 'Tab is not a native view owned by this window');
+    if (tab.conversationId !== win.conversationId || tab.guestId === null) return;
+    const entry = this.guests.get(tab.guestId);
+    if (!entry?.native || entry.guest.isDestroyed()) return;
+    this.setNativePlacement(entry.native, bounds === null ? null : coerceNativeBounds(bounds));
+  }
+  private setNativePlacement(native: NativeSurface, bounds: BrowserNativeBounds | null): void {
+    if (sameBounds(native.placement, bounds)) return;
+    native.placement = bounds;
+    if (!bounds) native.focused = false;
+    native.place(bounds);
+  }
+  private selectAndRequestFocus(win: WindowEntry, tab: BrowserRecord): void {
+    win.selected[tab.conversationId ?? ''] = tab.id;
+    win.focusRequest = { tabId: tab.id, nonce: ++win.nonce };
+    this.annotations.stopWhere(this.registry.list(tab.windowId), other => other !== tab);
+  }
   private window(id: number): WindowEntry { const w=this.windows.get(id); if(!w) throw new BrowserHostError('window-closed','Browser window closed'); return w; }
   private publish(id: number): void { if(this.windows.has(id)) for(const listener of this.listeners) listener(id,this.state(id)); }
   private clearCursor(tab: BrowserRecord): void {
@@ -258,18 +362,24 @@ export class BrowserHost {
   private bind(tab: BrowserRecord, guestId: number): void {
     const entry=this.guests.get(guestId);
     if(!entry||entry.windowId!==tab.windowId||entry.guest.isDestroyed()) throw new BrowserHostError('invalid-guest','Guest is not registered to this window');
+    if (tab.nativeView || entry.native) throw new BrowserHostError('invalid-guest', 'Native tabs are bound by the host');
     if(tab.guestId!==null||entry.tabId!==null) {
       if(tab.guestId===guestId&&entry.tabId===tab.id) return;
       throw new BrowserHostError('duplicate-binding','Page is already bound');
     }
-    entry.tabId=tab.id; tab.guestId=guestId;
+    const pendingUrl = tab.url;
+    this.bindGuest(tab, entry);
+    this.publish(tab.windowId);
+    if(pendingUrl!=='about:blank'&&entry.guest.getURL()!==pendingUrl)void this.navigation(tab,'goto',pendingUrl).catch(()=>undefined);
+  }
+  private bindGuest(tab: BrowserRecord, entry: GuestEntry): void {
     const guest=entry.guest;
-    const sync=()=>{
-      if(guest.isDestroyed())return;
+    entry.tabId=tab.id; tab.guestId=guest.id;
+    const readState=()=>{
       tab.url=guest.getURL()||tab.url;tab.title=guest.getTitle();tab.loading=guest.isLoading();
       tab.canGoBack=guest.navigationHistory.canGoBack();tab.canGoForward=guest.navigationHistory.canGoForward();
-      this.publish(tab.windowId);
     };
+    const sync=()=>{if(!guest.isDestroyed()){readState();this.publish(tab.windowId);}};
     const navigate=()=>{tab.generation++;tab.error=null;tab.favicon=undefined;this.settleCursor(tab);this.annotations.navigated(tab);sync();};
     const icon=(_event:unknown,favicons:string[])=>{const next=favicons.find(isFaviconUrl);if(next!==tab.favicon){tab.favicon=next;this.publish(tab.windowId);}};
     const ready=()=>{tab.ready=true;sync();};
@@ -281,12 +391,21 @@ export class BrowserHost {
       event.preventDefault();void this.annotations.stop(tab);
     };
     const listeners: [string,(...args:any[])=>void][]=[['dom-ready',ready],['did-start-loading',sync],['did-stop-loading',sync],['did-navigate',navigate],['did-navigate-in-page',sync],['page-title-updated',sync],['page-favicon-updated',icon],['did-fail-load',failed],['render-process-gone',gone]];
+    const native = entry.native;
+    if (native) {
+      listeners.push(['focus', () => {
+        const win = this.windows.get(tab.windowId);
+        if (!native.placement || native.focused || !win || win.conversationId !== tab.conversationId || guest.isDestroyed()) return;
+        native.focused = true;
+        this.selectAndRequestFocus(win, tab);
+        this.publish(tab.windowId);
+      }], ['blur', () => { native.focused = false; }]);
+    }
     for(const [event,fn] of listeners)guest.on(event as any,fn);
     guest.on('before-input-event' as any,escape as any);
     entry.dispose=()=>{for(const [event,fn] of listeners)guest.removeListener(event as any,fn);guest.removeListener('before-input-event' as any,escape as any);};
     tab.ready=true;
-    const pendingUrl=tab.url;sync();
-    if(pendingUrl!=='about:blank'&&guest.getURL()!==pendingUrl)void this.navigation(tab,'goto',pendingUrl).catch(()=>undefined);
+    readState();
   }
   private async navigation(tab: BrowserRecord,method:string,url?:string):Promise<void>{
     if(method==='goto'&&(typeof url!=='string'||!isUiBrowserUrl(url)))throw new BrowserHostError('invalid-address','Only HTTP(S) URLs are accepted');
@@ -311,13 +430,32 @@ export class BrowserHost {
     }
   }
   private closeTab(tab:BrowserRecord):void{
+    const conversationKey = tab.conversationId ?? '';
+    const wasSelected = this.windows.get(tab.windowId)?.selected[conversationKey] === tab.id;
     this.clearCursor(tab);
     this.annotations.close(tab);
     tab.generation++;this.tabSignals.get(tab.id)?.abort();this.tabSignals.delete(tab.id);this.navigationEpoch.delete(tab.id);this.registry.remove(tab.id);
     const guest=tab.guestId===null?null:this.guests.get(tab.guestId);
-    guest?.dispose?.();guest?.automation?.dispose();
-    if(guest){guest.tabId=null;this.guests.delete(guest.guest.id);if(!guest.guest.isDestroyed())guest.guest.close();}
-    const win=this.windows.get(tab.windowId);if(win){for(const [key,id]of Object.entries(win.selected))if(id===tab.id)delete win.selected[key];this.publish(tab.windowId);}
+    if (guest && tab.guestId !== null) {
+      this.releaseGuest(tab.guestId, guest);
+      if (!guest.native && !guest.guest.isDestroyed()) guest.guest.close();
+    }
+    const win = this.windows.get(tab.windowId);
+    if (win) {
+      for (const [key,id] of Object.entries(win.selected)) if (id === tab.id) delete win.selected[key];
+      if (tab.nativeView && win.focusRequest?.tabId === tab.id) win.focusRequest = null;
+      const native = guest?.native;
+      if (wasSelected && native) {
+        const opener = this.registry.list(tab.windowId, tab.conversationId).find(candidate =>
+          candidate.id === native.openerTabId && candidate.guestId === native.openerGuestId);
+        const boundOpener = this.guests.get(native.openerGuestId);
+        if (opener && boundOpener?.tabId === opener.id && !boundOpener.guest.isDestroyed()) {
+          if (win.conversationId === tab.conversationId) this.selectAndRequestFocus(win, opener);
+          else win.selected[conversationKey] = opener.id;
+        }
+      }
+      this.publish(tab.windowId);
+    }
   }
   private async waitGuest(tab:BrowserRecord,signal:AbortSignal):Promise<GuestEntry>{
     const start=Date.now();
@@ -336,6 +474,21 @@ export class BrowserHost {
       promise.then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort));
     });
   }
+}
+
+function sameBounds(left: BrowserNativeBounds | null, right: BrowserNativeBounds | null): boolean {
+  return left === right || (!!left && !!right && left.x === right.x && left.y === right.y &&
+    left.width === right.width && left.height === right.height);
+}
+
+function coerceNativeBounds(bounds: BrowserNativeBounds): BrowserNativeBounds {
+  if (!bounds || typeof bounds !== 'object') throw new BrowserHostError('invalid-placement', 'Invalid native view bounds');
+  const { x, y, width, height } = bounds;
+  if (![x, y, width, height].every(Number.isFinite) || Math.abs(x) > maxPlacementDip || Math.abs(y) > maxPlacementDip ||
+    width <= 0 || height <= 0 || width > maxPlacementDip || height > maxPlacementDip) {
+    throw new BrowserHostError('invalid-placement', 'Invalid native view bounds');
+  }
+  return { x: Math.round(x), y: Math.round(y), width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(height)) };
 }
 
 function isAnnotationCommand(input: BrowserUiCommand): input is Extract<BrowserUiCommand, { type: `annotate-${string}` }> {

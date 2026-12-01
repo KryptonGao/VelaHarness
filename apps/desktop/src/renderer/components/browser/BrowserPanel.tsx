@@ -21,7 +21,9 @@ function favoriteLabel(favorite: BrowserFavorite): string {
 }
 
 /** Presentation and DOM binding only. Guest events/navigation live in BrowserController. */
-export function BrowserPanel({ controller, tabId, operating, onAbort }: { controller: BrowserController; tabId: string; operating?: boolean; onAbort?: () => void }) {
+export function BrowserPanel({ controller, tabId, nativeView, operating, onAbort }: {
+  controller: BrowserController; tabId: string; nativeView?: boolean; operating?: boolean; onAbort?: () => void;
+}) {
   const state = useSyncExternalStore(controller.store.subscribe, controller.store.getSnapshot);
   const addressError = state.error?.code === "invalid-address"
     ? tr("请输入有效的 HTTP 或 HTTPS 网址", "Enter a valid HTTP or HTTPS address") : null;
@@ -72,7 +74,7 @@ export function BrowserPanel({ controller, tabId, operating, onAbort }: { contro
         onClick={() => browserFavorites.toggle({ url: state.url, title: state.title, ...(state.favicon ? { favicon: state.favicon } : {}) })}>
         <Icon name="star" size={14} filled={favorited} />
       </button>
-      {controller.supportsAnnotation && <button type="button" className="browser-nav browser-annotate" aria-label={annotateLabel}
+      {!nativeView && controller.supportsAnnotation && <button type="button" className="browser-nav browser-annotate" aria-label={annotateLabel}
         title={operating ? tr("Agent 正在操作浏览器", "The Agent is using the browser") : annotateLabel}
         aria-pressed={state.annotating} disabled={annotateDisabled && !state.annotating}
         onClick={() => controller.setAnnotating(!state.annotating)}>
@@ -105,7 +107,7 @@ export function BrowserPanel({ controller, tabId, operating, onAbort }: { contro
           <Icon name="refresh" size={14} />{tr("重试", "Try again")}
         </button>
       </div>}
-      {state.url === UI_BROWSER_BLANK_URL && !state.loading && !state.error && <div className="browser-empty">
+      {!nativeView && blank && !state.loading && !state.error && <div className="browser-empty">
         <span aria-hidden="true"><Icon name="globe" size={28} /></span>
         <h2>{tr("打开网页", "Open a web page")}</h2>
         <p>{tr("在地址栏输入网址，开始浏览", "Enter a URL in the address bar to start browsing")}</p>

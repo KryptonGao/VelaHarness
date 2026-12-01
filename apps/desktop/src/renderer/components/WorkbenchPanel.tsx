@@ -60,7 +60,7 @@ export type WorkbenchTab =
   | { id: string; kind: "agent"; label: string; title: string; agent: AgentInfo }
   | { id: string; kind: "start"; label: string; title?: string }
   | { id: string; kind: "files"; label: string; title?: string }
-  | { id: string; kind: "browser"; label: string; title?: string; controller: BrowserController }
+  | { id: string; kind: "browser"; label: string; title?: string; controller: BrowserController; nativeView?: boolean }
   | { id: string; kind: "terminal"; label: string; title?: string; sessionId: string };
 
 interface WorkbenchPanelProps {
@@ -326,7 +326,14 @@ function WorkbenchPanelContent(props: WorkbenchPanelProps & { closing: boolean; 
     const nextId = owner?.tabs[index + 1] ?? owner?.tabs[index - 1];
     const complete = () => { if (tab.kind === "file") preview?.closeTab(tab.path); props.onCloseTab(tab); };
     if (tabs.length === 1 && tab.kind !== "browser") onLastTabClose(tab, complete);
-    else { complete(); if (!showingChat && owner?.selected === tab.id && nextId) { const next = tabs.find(t => t.id === nextId); if (next) activateTab(next); } }
+    else {
+      complete();
+      const hostRestoresOpener = tab.kind === "browser" && tab.nativeView;
+      if (!hostRestoresOpener && !showingChat && owner?.selected === tab.id && nextId) {
+        const next = tabs.find(candidate => candidate.id === nextId);
+        if (next) activateTab(next);
+      }
+    }
   }
   const splitEdge = (edge: WorkbenchDropEdge) => edge === "left" || edge === "right" || edge === "top" || edge === "bottom";
   /** 拆分后会有窗口小于最小尺寸时视为不可用:不给预览,松手也不生效。 */
@@ -453,7 +460,7 @@ function WorkbenchPanelContent(props: WorkbenchPanelProps & { closing: boolean; 
       case "micro-app": return <MicroAppPanel dock={tab.dock} />;
       case "chat": return props.renderChat?.(tab, visible && !collapsed);
       case "side-chat": return props.renderSideChat?.(tab, visible && !collapsed);
-      case "browser": return <BrowserPanel controller={tab.controller} tabId={tab.id} operating={props.browserOperating}
+      case "browser": return <BrowserPanel controller={tab.controller} tabId={tab.id} nativeView={tab.nativeView} operating={props.browserOperating}
         onAbort={() => { if (props.conversationId) void window.vela?.abort(props.conversationId); }} />;
       case "file": return preview ? (
         <FilePreviewScope path={tab.path} visible={visible && !collapsed}>

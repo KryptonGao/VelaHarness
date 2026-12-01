@@ -11,7 +11,7 @@ class Page extends EventEmitter {
   url = "about:blank";
   handler: any;
   loads: { url: string; options: unknown }[] = [];
-  setWindowOpenHandler(handler: any) { this.handler = handler; }
+  setWindowOpenHandler(handler: any) { this.handler = (details: object) => handler({ disposition: "new-window", ...details }); }
   async loadURL(url: string, options?: unknown) { this.loads.push({ url, options }); }
   isDestroyed() { return this.destroyed; }
   getURL() { return this.url; }
@@ -111,28 +111,46 @@ describe("manual browser main-process isolation", () => {
     guest.destroy(); assert.equal(child.isDestroyed(), true); assert.equal(nested.isDestroyed(), true);
     assert.equal(isUiBrowserContents(child), false);
   });
-  it("loads every deferred disposition with inherited HTML sandbox, referrer and POST data", async () => {
+  it("routes tab dispositions separately from windows and preserves deferred sandbox, referrer and POST data", async () => {
     const embedder = new EventEmitter(); const guest = new Page(); const popups: Popup[] = [];
+    const tabs: { page: Popup; foreground: boolean }[] = [];
     registerUiBrowserSecurity(embedder as unknown as WebContents, undefined, options => {
       const popup = new Popup(options); popups.push(popup); return popup as unknown as BrowserWindow;
+    }, {
+      canOpen: opener => opener === (guest as unknown as WebContents),
+      create: (opener, options, foreground) => {
+        assert.equal(opener, guest);
+        const page = new Popup(options); tabs.push({ page, foreground }); return page.webContents as unknown as WebContents;
+      },
     });
     embedder.emit("did-attach-webview", {}, guest);
     const referrer = { url: "https://example.com/login", policy: "strict-origin-when-cross-origin" };
     const data = [{ type: "rawData", bytes: Buffer.from("state=proof") }];
     for (const disposition of ["background-tab", "foreground-tab", "new-window"]) {
-      const child = guest.handler({ url: "https://provider.example/auth", disposition, referrer,
-        postBody: { contentType: "application/x-www-form-urlencoded", data } }).createWindow({
+      const response = guest.handler({ url: "https://provider.example/auth", disposition, referrer,
+        postBody: { contentType: "application/x-www-form-urlencoded", data } });
+      assert.equal(response.outlivesOpener, disposition !== "new-window");
+      const child = response.createWindow({
         webPreferences: { openerSandboxFlags: 42, preload: "/evil.js", nodeIntegration: true },
       });
       await Promise.resolve();
       assert.deepEqual(child.loads, [{ url: "https://provider.example/auth", options: {
         httpReferrer: referrer, postData: data, extraHeaders: "Content-Type: application/x-www-form-urlencoded",
       } }]);
-      assert.equal(popups.at(-1)!.options.webPreferences!.preload, undefined);
-      assert.equal((popups.at(-1)!.options.webPreferences as { openerSandboxFlags?: number }).openerSandboxFlags, 42);
-      popups.at(-1)!.destroy();
+      const page = disposition === "new-window" ? popups.at(-1)! : tabs.at(-1)!.page;
+      assert.equal(page.webContents, child);
+      assert.equal(page.options.webPreferences!.preload, undefined);
+      assert.equal((page.options.webPreferences as { openerSandboxFlags?: number }).openerSandboxFlags, 42);
+      page.destroy();
     }
+    assert.deepEqual(tabs.map(tab => tab.foreground), [false, true]);
+    assert.equal(popups.length, 1);
+    const nativeChild = new Page();
+    assert.equal(guest.handler({ url: "about:blank", disposition: "foreground-tab" }).createWindow({ webContents: nativeChild }), nativeChild);
+    assert.deepEqual(nativeChild.loads, []);
+    assert.equal(guest.handler({ url: "file:///blocked", disposition: "background-tab" }).action, "deny");
     guest.destroy();
+    assert.equal(nativeChild.isDestroyed(), false);
   });
   it("bounds each popup tree and releases slots on closure; embedder closure cleans up", () => {
     const embedder = new EventEmitter(); const guest = new Page(); const popups: Popup[] = [];

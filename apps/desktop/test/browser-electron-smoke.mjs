@@ -226,7 +226,11 @@ async function run() {
       await pause(20);
       await evaluate("document.querySelector('.workbench-tabpanel:not(.is-inactive) .start-address-form').requestSubmit()");
     };
-    await until(() => evaluate("!!document.querySelector('[aria-label=\"Expand workbench\"]')"), "main renderer");
+    await until(() => evaluate(`(async () => {
+      if (!document.querySelector('[aria-label="Expand workbench"]')) return false;
+      const conversationId = (await window.vela.getState()).activeConversationId;
+      return !!conversationId && (await window.vela.browser.command({ type: 'state' })).activeConversationId === conversationId;
+    })()`), "workbench attached to the initial conversation");
     await evaluate("document.querySelector('[aria-label=\"Expand workbench\"]').click()");
     await until(() => evaluate("!!document.querySelector('.start-option')"), "start tab");
     await openBrowserFromStart("/one");
@@ -382,14 +386,45 @@ async function run() {
     await until(() => requests.get("/two") > reloadRequests, "reload request"); await loaded("/two", "Page Two");
     await guest.executeJavaScript("history.pushState({},'', '/spa');document.title='SPA title'");
     await loaded("/spa", "SPA title");
-    await guest.executeJavaScript("document.querySelector('#popup').click()", true);
-    await until(() => BrowserWindow.getAllWindows().some(w => w !== win && w.webContents.getURL() === base + "/two"), "separate popup");
-    const popup = BrowserWindow.getAllWindows().find(w => w !== win);
-    assert.equal(popup.webContents.session, guest.session);
-    await loaded("/spa", "SPA title");
-    popup.destroy();
+    const closeActive = () => evaluate(`(() => {
+      const tabs = Array.from(document.querySelectorAll('.workbench-tab'));
+      document.querySelectorAll('.workbench-tab-close')[tabs.findIndex(tab => tab.getAttribute('aria-selected') === 'true')].click();
+    })()`);
+    const windowsBeforeLink = BrowserWindow.getAllWindows().map(item => item.id);
+    const requestsBeforeLink = requests.get('/two');
+    await guest.executeJavaScript("window.openerMarker = 'retained'; document.querySelector('#popup').click()", true);
+    await loaded("/two", "Page Two");
+    const childView = win.contentView.children.find(view => view.webContents?.getURL() === base + '/two');
+    assert.ok(childView, 'the original Chromium child is attached to the application window');
+    await until(() => childView.getVisible() && childView.getBounds().width > 0, 'selected child tab on screen');
+    assert.deepEqual(BrowserWindow.getAllWindows().map(item => item.id), windowsBeforeLink);
+    assert.equal(requests.get('/two'), requestsBeforeLink + 1);
+    assert.equal(childView.webContents.session, guest.session);
+    assert.equal(await childView.webContents.executeJavaScript("document.cookie.includes('manualLogin=present')"), true);
+    await evaluate("Array.from(document.querySelectorAll('.workbench-tab')).find(tab => tab.textContent.includes('SPA title')).click()");
+    await loaded('/spa', 'SPA title');
+    await until(() => !childView.getVisible(), 'child tab hidden while its opener is selected');
+    assert.equal(await guest.executeJavaScript('window.openerMarker'), 'retained');
+    await evaluate("Array.from(document.querySelectorAll('.workbench-tab')).find(tab => tab.textContent.includes('Page Two')).click()");
+    await loaded('/two', 'Page Two');
+    const childContents = childView.webContents;
+    await closeActive(); await until(() => childContents.isDestroyed(), 'close child tab');
+    await loaded('/spa', 'SPA title');
+    const point = await guest.executeJavaScript(`(() => { const link = document.querySelector('#popup'); link.scrollIntoView();
+      const rect = link.getBoundingClientRect(); return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) }; })()`);
+    for (const type of ['mouseDown', 'mouseUp']) guest.sendInputEvent({ type, ...point, button: 'middle', clickCount: 1 });
+    const backgroundView = () => win.contentView.children.find(view => view.webContents?.getURL() === base + '/two');
+    await until(() => !!backgroundView(), 'middle-click created a background tab');
+    await loaded('/spa', 'SPA title');
+    assert.equal(backgroundView().getVisible(), false);
+    assert.deepEqual(BrowserWindow.getAllWindows().map(item => item.id), windowsBeforeLink);
+    const backgroundContents = backgroundView().webContents;
+    await evaluate("Array.from(document.querySelectorAll('.workbench-tab')).find(tab => tab.textContent.includes('Page Two')).click()");
+    await loaded('/two', 'Page Two');
+    await closeActive(); await until(() => backgroundContents.isDestroyed(), 'close middle-clicked tab');
+    await loaded('/spa', 'SPA title');
     await navigate("/two"); await loaded("/two", "Page Two");
-    console.log("PASS redirects, back/forward, reload, SPA navigation and popup links");
+    console.log("PASS redirects, history and target=_blank workbench selection, placement, session and independent closure");
 
     await navigate("/slow");
     await until(() => evaluate("document.querySelector('.browser-load-status').textContent === 'Loading…'"), "loading indicator");
@@ -422,10 +457,6 @@ async function run() {
     await until(() => evaluate("document.querySelector('.workbench-tabpanel:not(.is-inactive) [aria-label=\"Reload\"]')?.disabled === false"), "second guest ready");
     await navigate("/two"); await loaded("/two", "Page Two");
     assert.equal(guest.getURL(), base + "/one");
-    const closeActive = () => evaluate(`(() => {
-      const tabs = Array.from(document.querySelectorAll('.workbench-tab'));
-      document.querySelectorAll('.workbench-tab-close')[tabs.findIndex(tab => tab.getAttribute('aria-selected') === 'true')].click();
-    })()`);
     await closeActive(); await until(() => secondGuest.isDestroyed(), "second guest closed");
     assert.equal(guest.isDestroyed(), false); await loaded("/one", "Page One");
     console.log("PASS multiple browser tabs keep independent guests and close independently");

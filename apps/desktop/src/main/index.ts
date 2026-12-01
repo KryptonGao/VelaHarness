@@ -72,6 +72,7 @@ import { globalPromptPreferenceKey, parseGlobalPrompt, readPromptAssemblyPrefere
 import { SideChatHost } from "./side-chat-host";
 import { SideChatStore } from "./side-chat-store";
 import { registerUiBrowserSecurity } from "./browser-security";
+import { browserChildTabs, windowForBrowserPage } from "./browser-child-tabs";
 import { configureBrowserPlatformAuthenticator, readWebAuthnAccessGroup, registerBrowserWebAuthn } from "./browser-webauthn";
 import { BrowserHost } from "./browser-host";
 import { registerBrowserDataImport } from "./browser-data-import";
@@ -193,7 +194,7 @@ function createWindow(): BrowserWindow {
 
   browserHost?.registerWindow(win.id, win.webContents);
   registerUiBrowserSecurity(win.webContents, (guest) => browserHost?.registerGuest(win.id, guest),
-    (options) => new BrowserWindow({ ...options, parent: win }));
+    (options) => new BrowserWindow({ ...options, parent: win }), browserHost ? browserChildTabs(win, browserHost) : undefined);
   win.once("closed", () => { browserRepl?.closeWindow(win.id); browserHost?.closeWindow(win.id); });
 
   win.once("ready-to-show", () => {
@@ -305,7 +306,7 @@ async function start(): Promise<void> {
   }
   const disposeWebAuthn = registerBrowserWebAuthn(browserSession, {
     contentsFromFrame: (frame) => webContents.fromFrame(frame),
-    parentForContents: (contents) => BrowserWindow.fromWebContents(contents.hostWebContents ?? contents),
+    parentForContents: windowForBrowserPage,
     showMessageBox: (parent, options) => dialog.showMessageBox(parent, options),
   });
   app.once("will-quit", disposeWebAuthn);

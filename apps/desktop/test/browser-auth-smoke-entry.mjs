@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { app, BrowserWindow, session, webContents } from "electron";
 import { registerUiBrowserSecurity } from "../src/main/browser-security.ts";
+import { browserChildTabs, windowForBrowserPage } from "../src/main/browser-child-tabs.ts";
 import { registerBrowserWebAuthn } from "../src/main/browser-webauthn.ts";
 
 const temporary = process.env.VELA_AUTH_SMOKE_TEMP ?? mkdtempSync(join(tmpdir(), "vela-browser-auth-"));
@@ -64,7 +65,7 @@ async function run() {
     const disposeWebAuthn = registerBrowserWebAuthn(browserSession, {
       selectionTimeoutMs: 300,
       contentsFromFrame: frame => webContents.fromFrame(frame),
-      parentForContents: contents => BrowserWindow.fromWebContents(contents.hostWebContents ?? contents),
+      parentForContents: windowForBrowserPage,
       showMessageBox: async (parent, options) => {
         assert.equal(parent, win); accountPrompts.push(options);
         if (holdAccount) return new Promise(resolve => options.signal.addEventListener("abort",
@@ -72,10 +73,16 @@ async function run() {
         return { response: 1, checkboxChecked: false };
       },
     });
-    const popups = [];
+    const popups = [], children = [];
     registerUiBrowserSecurity(win.webContents, undefined, options => {
-      const popup = new BrowserWindow({ ...options, show: false, parent: win }); popups.push(popup); return popup;
-    });
+      const popup = new BrowserWindow({ ...options, show: false, parent: win });
+      popups.push(popup); children.push({ kind: 'new-window', webContents: popup.webContents, destroy: () => popup.destroy() });
+      return popup;
+    }, browserChildTabs(win, {
+      canOpenChildTab: () => true,
+      adoptChildTab: (_opener, contents, foreground) => children.push({ kind: foreground ? 'foreground-tab' : 'background-tab',
+        webContents: contents, destroy: () => contents.close() }),
+    }));
     const renderer = join(temporary, "fixture.html");
     writeFileSync(renderer, '<webview partition="persist:vela-ui-browser" src="about:blank" allowpopups style="width:800px;height:600px"></webview>');
     await win.loadFile(renderer);
@@ -122,8 +129,20 @@ async function run() {
     await guest.executeJavaScript(`(()=>{const f=document.createElement('form');f.method='POST';f.target='_blank';f.action=${JSON.stringify(providerBase + "/post")};const i=document.createElement('input');i.name='state';i.value='oauth-proof';f.append(i);document.body.append(f);f.submit()})()`, true);
     await until(() => posts.length === 1, "popup POST body");
     assert.equal(posts[0], "state=oauth-proof");
-    const postWindow = popups.at(-1); postWindow.destroy();
-    console.log("PASS target=_blank form POST retains authentication request body");
+    const postTab = children.at(-1);
+    assert.equal(postTab.kind, 'foreground-tab'); assert.equal(windowForBrowserPage(postTab.webContents), win);
+    postTab.destroy();
+    const windowsBefore = popups.length, countBefore = children.length;
+    await guest.executeJavaScript(`window.tabLogin=window.open(${JSON.stringify(providerBase)},'_blank');true`, true);
+    await until(() => children.length > countBefore, 'script-opened tab');
+    const loginTab = children.at(-1);
+    assert.equal(loginTab.kind, 'foreground-tab'); assert.equal(popups.length, windowsBefore);
+    await until(() => loginTab.webContents.getURL() === providerBase + '/' && !loginTab.webContents.isLoading(), 'tab loaded');
+    assert.equal(await loginTab.webContents.executeJavaScript('!!opener'), true);
+    await loginTab.webContents.executeJavaScript(`location.href=${JSON.stringify(providerBase + '/authorize')}`);
+    await until(() => guest.executeJavaScript("received.filter(e=>e.data.type==='authenticated').length === 2 && tabLogin.closed"), 'tab login callback and self-close');
+    assert.equal(loginTab.webContents.isDestroyed(), true);
+    console.log("PASS target=_blank form POST and script-opened tab preserve request body, opener messaging and close");
 
     const guarded = await open(base + "/guard", "guarded");
     await guarded.webContents.executeJavaScript("location.href='file:///tmp/private'"); await pause(200);
@@ -141,11 +160,12 @@ async function run() {
         const r=link.getBoundingClientRect();const f=${inFrame ? "iframe.getBoundingClientRect()" : "{left:0,top:0}"};
         return {x:Math.round(f.left+r.left+r.width/2+${inFrame ? 2 : 0}),y:Math.round(f.top+r.top+r.height/2+${inFrame ? 2 : 0})};
       })()`);
-      const count = popups.length;
+      const count = children.length;
       guest.sendInputEvent({ type: "mouseDown", ...point, button: "left", clickCount: 1, modifiers });
       guest.sendInputEvent({ type: "mouseUp", ...point, button: "left", clickCount: 1, modifiers });
-      await until(() => popups.length > count, "modified-link popup");
-      const child = popups.at(-1);
+      await until(() => children.length > count, "modified link destination");
+      const child = children.at(-1);
+      assert.equal(child.kind, modifiers.length === 1 ? (modifiers[0] === 'shift' ? 'new-window' : 'background-tab') : 'foreground-tab');
       await until(() => !child.webContents.isLoading() && !!child.webContents.getURL(), "deferred popup navigation");
       return child;
     };
@@ -208,7 +228,7 @@ async function run() {
 
     const retained = await open(providerBase, "retained");
     const popupCount = popups.length;
-    await retained.webContents.executeJavaScript(`window.child=window.open(${JSON.stringify(base)},'nested');true`, true);
+    await retained.webContents.executeJavaScript(`window.child=window.open(${JSON.stringify(base)},'nested','popup,width=500,height=700');true`, true);
     await until(() => popups.length > popupCount, "nested popup");
     const nested = popups.at(-1);
     await win.webContents.executeJavaScript("document.querySelector('webview').remove()");

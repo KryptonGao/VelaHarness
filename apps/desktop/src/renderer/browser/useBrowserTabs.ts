@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { BrowserAgentCursor, BrowserPanelApi, BrowserTabAnnotation, BrowserUiCommand, BrowserWindowState } from "@vela/shared";
 import { BrowserController } from "./browser-controller";
 import { createLogger } from "../logger";
@@ -6,7 +6,7 @@ import { replyStore } from "./reply-store";
 
 const log = createLogger("browser");
 
-export interface RendererBrowserTab { id: string; conversationId: string | null; controller: BrowserController; width?: number; height?: number; agentCursor?: BrowserAgentCursor | null; annotation?: BrowserTabAnnotation }
+export interface RendererBrowserTab { id: string; conversationId: string | null; controller: BrowserController; nativeView?: boolean; ownerActive?: boolean; width?: number; height?: number; agentCursor?: BrowserAgentCursor | null; annotation?: BrowserTabAnnotation }
 const empty: BrowserWindowState = { tabs: [], selected: {}, activeConversationId: null, operating: [], focusRequest: null };
 export function useBrowserTabs(conversationId: string | null = null) {
   const api: BrowserPanelApi | undefined = window.vela?.browser;
@@ -46,7 +46,7 @@ export function useBrowserTabs(conversationId: string | null = null) {
         let controller = controllers.current.get(tab.id);
         if (!controller) { controller = new BrowserController({ tabId: tab.id, command }); controllers.current.set(tab.id, controller); }
         controller.project(tab);
-        return { ...tab, controller };
+        return { ...tab, controller, ...(tab.nativeView ? { ownerActive: tab.conversationId === next.activeConversationId } : {}) };
       }));
       for (const id of controllers.current.keys()) if (!next.tabs.some(tab => tab.id === id)) { controllers.current.delete(id); replyStore.dropTab(id); }
       for (const tab of next.tabs) replyStore.setTracking(tab.id, tab.annotation?.items ?? []);
@@ -57,7 +57,7 @@ export function useBrowserTabs(conversationId: string | null = null) {
     return () => { live = false; unsubscribe(); };
   }, [api, command, reconcile]);
   // Commands share the IPC channel: activation is sent before subsequent user opens.
-  useEffect(() => { command({ type: "activate", conversationId }); }, [command, conversationId]);
+  useLayoutEffect(() => { command({ type: "activate", conversationId }); }, [command, conversationId]);
   const open = useCallback(async (id: string, url?: string) => {
     if (api) { await api.command({ type: "open", id, url }); return; }
     const controller = new BrowserController();

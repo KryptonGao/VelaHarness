@@ -2,23 +2,30 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 import type { WebContents, Session } from 'electron';
-import { BrowserHost } from '../src/main/browser-host.ts';
+import { BrowserHost, type BrowserInvocation } from '../src/main/browser-host.ts';
 import { BrowserSessionRegistry } from '../src/main/browser-session-registry.ts';
-import type { BrowserAgentAction } from '../../../packages/shared/src/browser.ts';
+import type { BrowserAgentAction, BrowserNativeBounds } from '../../../packages/shared/src/browser.ts';
 const asGuest = (v: unknown) => v as WebContents;
+function makePage(id: number, session: Session, hostWebContents?: EventEmitter) {
+  let closed = false;
+  const navigate = (url: string) => { page.url = url; page.emit('did-navigate'); };
+  const page = Object.assign(new EventEmitter(), { id, hostWebContents, session,
+    url: 'about:blank', loading: false, loads: [] as string[], navigate,
+    isDestroyed: () => closed, getURL: () => page.url, getTitle: (): string => page.url === 'about:blank' ? '' : 'Fixture', isLoading: () => page.loading,
+    navigationHistory: {canGoBack:()=>false,canGoForward:()=>false,goBack(){},goForward(){}},
+    loadURL: async (url: string) => { page.loads.push(url); navigate(url); },
+    close: () => { closed = true; page.emit('destroyed'); }, reload(){}, stop(){} });
+  return page;
+}
 function fixture() {
   const session = {} as Session;
-  const embedder = Object.assign(new EventEmitter(), {id:1});
-  let closed = false, url='about:blank';
-  const guest = Object.assign(new EventEmitter(), {id:2,hostWebContents:embedder,session,
-    isDestroyed:()=>closed,getURL:()=>url,getTitle:()=>url==='about:blank'?'':'Fixture',isLoading:()=>false,
-    navigationHistory:{canGoBack:()=>false,canGoForward:()=>false,goBack(){},goForward(){}},
-    loadURL:async(value:string)=>{url=value;guest.emit('did-navigate');},close:()=>{closed=true;guest.emit('destroyed');},reload(){},stop(){}});
+  const embedder = makePage(1, {} as Session);
+  const guest = makePage(2, session, embedder);
   const host = new BrowserHost(()=>({call:async()=>({result:true}),dispose(){}}),session);
   host.registerWindow(10,asGuest(embedder));host.registerGuest(10,asGuest(guest));
   const command = (input: any) => host.command(10,asGuest(embedder),true,input);
-  const context = {windowId:10,conversationId:'one',agentId:'root',turnId:'turn',invocationId:'call'};
-  return {host,guest,embedder,command,context};
+  const context: BrowserInvocation = {windowId:10,conversationId:'one',agentId:'root',turnId:'turn',invocationId:'call'};
+  return {host,guest,embedder,command,context,session};
 }
 test('registry validates window, conversation and first-reference binding',()=>{
   const registry=new BrowserSessionRegistry();registry.create(1,null,'tab');
@@ -53,6 +60,312 @@ test('background open keeps foreground selection and focus, hidden guests can bi
   await command({type:'activate',conversationId:'one'});await host.invoke(context,'tabs.select',tab.id);
   state=await command({type:'state'});assert.equal(state.focusRequest?.tabId,tab.id);revoke();host.dispose();
 });
+test('foreground native tabs inherit the bound opener and use its Chromium child without navigating again', async () => {
+  const { host, guest, command, context, session } = fixture();
+  await command({ type: 'activate', conversationId: 'one' });
+  await command({ type: 'open', id: 'opener' });
+  await command({ type: 'bind', tabId: 'opener', guestId: guest.id });
+  const child = makePage(3, session);
+  child.url = 'https://example.com/result';
+  child.loading = true;
+  host.adoptChildTab(asGuest(guest), asGuest(child), true, () => {});
+  const state = host.state(10);
+  const tab = state.tabs.find(tab => tab.nativeView)!;
+  assert.equal(state.tabs[0].nativeView, undefined);
+  assert.equal(tab.conversationId, 'one');
+  assert.equal(tab.ready, true);
+  assert.equal(tab.title, 'Fixture');
+  assert.equal(tab.url, child.url);
+  assert.equal(tab.loading, true);
+  assert.equal(state.selected.one, tab.id);
+  assert.deepEqual(state.focusRequest, { tabId: tab.id, nonce: 1 });
+
+  const background = makePage(4, session);
+  host.adoptChildTab(asGuest(child), asGuest(background), false, () => {});
+  assert.equal(host.state(10).tabs.at(-1)?.conversationId, 'one');
+  assert.equal(host.state(10).selected.one, tab.id);
+  assert.deepEqual(host.state(10).focusRequest, state.focusRequest);
+  const blank = host.state(10).tabs.at(-1)!;
+  assert.equal(blank.url, 'about:blank');
+  background.navigate('https://example.com/later');
+  assert.equal(host.state(10).tabs.at(-1)?.url, background.url);
+  assert.deepEqual(background.loads, []);
+
+  child.navigate('https://example.com/redirect');
+  child.loading = false;
+  child.getTitle = () => 'Redirected';
+  child.emit('page-title-updated');
+  child.emit('did-stop-loading');
+  (host as any).automationFactory = (contents: WebContents) => ({ call: async () => contents.id, dispose() {} });
+  const revoke = host.beginInvocation(context);
+  assert.equal(await host.invoke(context, 'snapshot', tab.id), child.id);
+  assert.equal(await host.invoke(context, 'url', tab.id), child.url);
+  assert.equal(await host.invoke(context, 'title', tab.id), 'Redirected');
+  assert.equal(host.state(10).tabs.find(row => row.id === tab.id)?.loading, false);
+  assert.deepEqual(child.loads, []);
+  revoke();
+  host.dispose();
+});
+
+test('foreign-conversation foreground children do not steal selection, and switching hides native views', async () => {
+  const { host, guest, command, session } = fixture();
+  await command({ type: 'activate', conversationId: 'one' });
+  await command({ type: 'open', id: 'opener' });
+  await command({ type: 'bind', tabId: 'opener', guestId: guest.id });
+  await command({ type: 'activate', conversationId: 'two' });
+  await command({ type: 'open', id: 'current' });
+  const child = makePage(3, session);
+  const placements: (BrowserNativeBounds | null)[] = [];
+  host.adoptChildTab(asGuest(guest), asGuest(child), true, bounds => placements.push(bounds));
+  const state = host.state(10);
+  const tabId = state.tabs.find(tab => tab.nativeView)!.id;
+  assert.equal(state.activeConversationId, 'two');
+  assert.deepEqual(state.selected, { one: 'opener', two: 'current' });
+  assert.equal(state.focusRequest, null);
+  const bounds = { x: 30, y: 60, width: 800, height: 600 };
+  await command({ type: 'place-native', tabId, bounds });
+  assert.deepEqual(placements, [null]);
+  await command({ type: 'activate', conversationId: 'one' });
+  await command({ type: 'select', tabId });
+  await command({ type: 'place-native', tabId, bounds });
+  await command({ type: 'activate', conversationId: 'two' });
+  await command({ type: 'place-native', tabId, bounds });
+  await command({ type: 'activate', conversationId: 'one' });
+  assert.deepEqual(placements, [null, bounds, null]);
+  assert.equal(host.state(10).selected.one, tabId);
+  host.dispose();
+});
+
+test('focus follows actual native focus in visible split panes, not hidden or background children', async () => {
+  const { host, guest, command, session } = fixture();
+  await command({ type: 'activate', conversationId: 'one' });
+  await command({ type: 'open', id: 'opener' });
+  await command({ type: 'bind', tabId: 'opener', guestId: guest.id });
+  const first = makePage(3, session);
+  const second = makePage(4, session);
+  const firstPlacements: (BrowserNativeBounds | null)[] = [];
+  const secondPlacements: (BrowserNativeBounds | null)[] = [];
+  host.adoptChildTab(asGuest(guest), asGuest(first), true, bounds => firstPlacements.push(bounds));
+  host.adoptChildTab(asGuest(guest), asGuest(second), false, bounds => secondPlacements.push(bounds));
+  const [firstId, secondId] = host.state(10).tabs.filter(tab => tab.nativeView).map(tab => tab.id);
+  second.emit('focus');
+  assert.equal(host.state(10).selected.one, firstId);
+  assert.deepEqual(host.state(10).focusRequest, { tabId: firstId, nonce: 1 });
+
+  const left = { x: 0, y: 60, width: 400, height: 600 };
+  const right = { ...left, x: 400 };
+  await command({ type: 'place-native', tabId: firstId, bounds: left });
+  await command({ type: 'place-native', tabId: secondId, bounds: right });
+  assert.deepEqual(firstPlacements, [null, left]);
+  assert.deepEqual(secondPlacements, [null, right]);
+  assert.equal(host.state(10).selected.one, firstId);
+
+  second.emit('focus');
+  second.emit('focus');
+  assert.equal(host.state(10).selected.one, secondId);
+  assert.deepEqual(host.state(10).focusRequest, { tabId: secondId, nonce: 2 });
+  second.emit('blur');
+  second.emit('focus');
+  assert.deepEqual(host.state(10).focusRequest, { tabId: secondId, nonce: 3 });
+  await command({ type: 'place-native', tabId: secondId, bounds: null });
+  second.emit('focus');
+  assert.deepEqual(host.state(10).focusRequest, { tabId: secondId, nonce: 3 });
+  await command({ type: 'activate', conversationId: 'two' });
+  first.emit('focus');
+  assert.equal(host.state(10).selected.two, undefined);
+  assert.deepEqual(host.state(10).focusRequest, { tabId: secondId, nonce: 3 });
+  host.dispose();
+});
+
+test('native placement requires the owning UI and validates and rounds viewport bounds', async () => {
+  const { host, guest, embedder, command, session } = fixture();
+  await command({ type: 'open', id: 'opener' });
+  await command({ type: 'bind', tabId: 'opener', guestId: guest.id });
+  const other = makePage(8, {} as Session);
+  host.registerWindow(20, asGuest(other));
+  const child = makePage(3, session);
+  const placements: (BrowserNativeBounds | null)[] = [];
+  host.adoptChildTab(asGuest(guest), asGuest(child), true, bounds => placements.push(bounds));
+  const tabId = host.state(10).selected[''];
+  const bounds = { x: -10.3, y: 49.7, width: 200.3, height: 150.9 };
+  const placement = { type: 'place-native' as const, tabId, bounds };
+  await assert.rejects(host.command(10, asGuest(child), true, placement), { code: 'invalid-sender' });
+  await assert.rejects(host.command(10, asGuest(embedder), false, placement), { code: 'invalid-sender' });
+  await assert.rejects(host.command(20, asGuest(other), true, placement), { code: 'invalid-native-tab' });
+  await assert.rejects(command({ ...placement, tabId: 'opener' }), { code: 'invalid-native-tab' });
+  for (const invalid of [undefined, { ...bounds, x: Infinity }, { ...bounds, y: '50' }, { ...bounds, width: 0 }, { ...bounds, height: 100000 }]) {
+    await assert.rejects(command({ ...placement, bounds: invalid }), { code: 'invalid-placement' });
+  }
+  assert.deepEqual(placements, [null]);
+  await command(placement);
+  await command(placement);
+  await command({ ...placement, bounds: null });
+  assert.deepEqual(placements, [null, { x: -10, y: 50, width: 200, height: 151 }, null]);
+  host.dispose();
+});
+
+test('native tabs reject forged adoption and binding, including a move from the null conversation', async () => {
+  const { host, guest, embedder, command, context, session } = fixture();
+  const child = makePage(3, session);
+  const place = () => {};
+  assert.equal(host.canOpenChildTab(asGuest(embedder)), false);
+  assert.equal(host.canOpenChildTab(asGuest(guest)), false);
+  assert.throws(() => host.adoptChildTab(asGuest(guest), asGuest(child), true, place), { code: 'invalid-opener' });
+  await command({ type: 'open', id: 'opener' });
+  await command({ type: 'bind', tabId: 'opener', guestId: guest.id });
+  assert.equal(host.canOpenChildTab(asGuest(makePage(guest.id, session))), false);
+  assert.throws(() => host.adoptChildTab(asGuest(guest), asGuest(makePage(4, {} as Session)), true, place), { code: 'invalid-child' });
+  assert.throws(() => host.adoptChildTab(asGuest(guest), asGuest(guest), true, place), { code: 'invalid-child' });
+  host.adoptChildTab(asGuest(guest), asGuest(child), true, place);
+  const tabId = host.state(10).selected[''];
+  assert.throws(() => host.adoptChildTab(asGuest(guest), asGuest(child), true, place), { code: 'invalid-child' });
+  await assert.rejects(command({ type: 'bind', tabId, guestId: guest.id }), { code: 'invalid-guest' });
+  await assert.rejects(command({ type: 'bind', tabId: 'opener', guestId: child.id }), { code: 'invalid-guest' });
+  await command({ type: 'activate', conversationId: 'one' });
+  await assert.rejects(command({ type: 'select', tabId }), { code: 'wrong-conversation' });
+  const revoke = host.beginInvocation(context);
+  assert.equal(await host.invoke(context, 'tabs.selected'), null);
+  assert.deepEqual((await host.invoke(context, 'tabs.list') as { id: string }[]).map(tab => tab.id), ['opener']);
+  await assert.rejects(host.invoke(context, 'tabs.get', tabId), { code: 'wrong-conversation' });
+  assert.equal(host.state(10).tabs.find(tab => tab.id === tabId)?.conversationId, null);
+  revoke();
+  host.dispose();
+  assert.equal(host.canOpenChildTab(asGuest(child)), false);
+});
+
+test('closing a selected native child restores the original opener and its state', async () => {
+  const { host, guest, command, session } = fixture();
+  await command({ type: 'activate', conversationId: 'one' });
+  await command({ type: 'open', id: 'opener' });
+  await command({ type: 'bind', tabId: 'opener', guestId: guest.id });
+  guest.navigate('https://example.com/source');
+  await command({ type: 'open', id: 'neighbor' });
+  const child = makePage(3, session);
+  const background = makePage(4, session);
+  host.adoptChildTab(asGuest(guest), asGuest(child), true, () => {});
+  host.adoptChildTab(asGuest(guest), asGuest(background), false, () => {});
+  const [childId, backgroundId] = host.state(10).tabs.filter(tab => tab.nativeView).map(tab => tab.id);
+  await command({ type: 'select', tabId: 'opener' });
+  await command({ type: 'select', tabId: childId });
+  const backgroundClosed = await command({ type: 'close', tabId: backgroundId });
+  assert.equal(backgroundClosed.selected.one, childId);
+  assert.deepEqual(backgroundClosed.focusRequest, { tabId: childId, nonce: 1 });
+
+  const projected: ReturnType<BrowserHost['state']>[] = [];
+  const unsubscribe = host.subscribe((_windowId, state) => projected.push(state));
+  const restored = await command({ type: 'close', tabId: childId });
+  unsubscribe();
+  assert.equal(restored.selected.one, 'opener');
+  assert.deepEqual(restored.focusRequest, { tabId: 'opener', nonce: 2 });
+  assert.deepEqual(projected.at(-1)?.focusRequest, restored.focusRequest);
+  assert.equal(projected.at(-1)?.selected.one, 'opener');
+  assert.equal(restored.tabs.find(tab => tab.id === 'opener')?.url, 'https://example.com/source');
+  assert.equal(guest.isDestroyed(), false);
+  assert.deepEqual(guest.loads, []);
+  host.dispose();
+});
+
+test('closing an inactive native child restores its opener without requesting focus', async () => {
+  const { host, guest, command, session } = fixture();
+  await command({ type: 'activate', conversationId: 'one' });
+  await command({ type: 'open', id: 'opener' });
+  await command({ type: 'bind', tabId: 'opener', guestId: guest.id });
+  const child = makePage(3, session);
+  host.adoptChildTab(asGuest(guest), asGuest(child), true, () => {});
+  await command({ type: 'activate', conversationId: 'two' });
+  await command({ type: 'open', id: 'current' });
+  child.close();
+
+  const state = host.state(10);
+  assert.equal(state.activeConversationId, 'two');
+  assert.deepEqual(state.selected, { one: 'opener', two: 'current' });
+  assert.equal(state.focusRequest, null);
+  host.dispose();
+});
+
+test('closing a native child does not restore an opener that moved to another conversation', async () => {
+  const { host, guest, command, context, session } = fixture();
+  await command({ type: 'open', id: 'opener' });
+  await command({ type: 'bind', tabId: 'opener', guestId: guest.id });
+  const child = makePage(3, session);
+  host.adoptChildTab(asGuest(guest), asGuest(child), true, () => {});
+  const childId = host.state(10).selected[''];
+  const revoke = host.beginInvocation(context);
+  await host.invoke(context, 'tabs.select', 'opener');
+  assert.equal(host.state(10).tabs.find(tab => tab.id === 'opener')?.conversationId, 'one');
+
+  const state = await command({ type: 'close', tabId: childId });
+  assert.equal(state.activeConversationId, null);
+  assert.deepEqual(state.selected, { one: 'opener' });
+  assert.equal(state.focusRequest, null);
+  revoke();
+  host.dispose();
+});
+
+test('native children survive opener close and release their surfaces on tab, guest and window close', async () => {
+  const { host, guest, embedder, command, session } = fixture();
+  await command({ type: 'activate', conversationId: 'one' });
+  await command({ type: 'open', id: 'opener' });
+  await command({ type: 'bind', tabId: 'opener', guestId: guest.id });
+  const tabs = [3, 4, 5].map(id => ({ child: makePage(id, session), placements: [] as (BrowserNativeBounds | null)[] }));
+  for (const { child, placements } of tabs) host.adoptChildTab(asGuest(guest), asGuest(child), true, bounds => placements.push(bounds));
+  const ids = host.state(10).tabs.filter(tab => tab.nativeView).map(tab => tab.id);
+  assert.deepEqual(host.state(10).focusRequest, { tabId: ids[2], nonce: 3 });
+  await command({ type: 'close', tabId: 'opener' });
+  assert.equal(guest.isDestroyed(), true);
+  assert.equal(host.canOpenChildTab(asGuest(guest)), false);
+  assert.deepEqual(host.state(10).tabs.map(tab => tab.id), ids);
+  assert.ok(tabs.every(({ child }) => !child.isDestroyed()));
+
+  const bounds = { x: 30, y: 60, width: 800, height: 600 };
+  for (const tabId of ids) await command({ type: 'place-native', tabId, bounds });
+  await command({ type: 'close', tabId: ids[0] });
+  tabs[2].child.close();
+  assert.deepEqual(host.state(10).tabs.map(tab => tab.id), [ids[1]]);
+  assert.equal(host.state(10).focusRequest, null);
+  assert.equal(host.state(10).selected.one, undefined);
+  embedder.close();
+  assert.equal(host.registry.list(10).length, 0);
+  for (const { child, placements } of tabs) {
+    assert.equal(child.isDestroyed(), true);
+    assert.deepEqual(placements, [null, bounds, null]);
+  }
+  host.dispose();
+});
+
+test('admission caps live native children at eight per window, including descendants and children still closing', async () => {
+  const { host, guest, command, session } = fixture();
+  await command({ type: 'open', id: 'opener' });
+  await command({ type: 'bind', tabId: 'opener', guestId: guest.id });
+  const pages = Array.from({ length: 9 }, (_, index) => makePage(index + 3, session));
+  const place = () => {};
+  for (let index = 0; index < 8; index++) {
+    const opener = asGuest(index === 0 ? guest : pages[index - 1]);
+    assert.equal(host.canOpenChildTab(opener), true);
+    host.adoptChildTab(opener, asGuest(pages[index]), false, place);
+  }
+  assert.equal(host.canOpenChildTab(asGuest(guest)), false);
+  assert.equal(host.canOpenChildTab(asGuest(pages[7])), false);
+  assert.throws(() => host.adoptChildTab(asGuest(pages[7]), asGuest(pages[8]), false, place), { code: 'native-tab-limit' });
+  const secondWindow = makePage(20, {} as Session);
+  const secondOpener = makePage(21, session, secondWindow);
+  host.registerWindow(20, asGuest(secondWindow));
+  host.registerGuest(20, asGuest(secondOpener));
+  await host.command(20, asGuest(secondWindow), true, { type: 'open', id: 'other' });
+  await host.command(20, asGuest(secondWindow), true, { type: 'bind', tabId: 'other', guestId: secondOpener.id });
+  assert.equal(host.canOpenChildTab(asGuest(secondOpener)), true);
+
+  const finishClosing = pages[0].close;
+  pages[0].close = () => {};
+  await command({ type: 'close', tabId: host.state(10).tabs.find(tab => tab.nativeView)!.id });
+  assert.equal(host.canOpenChildTab(asGuest(guest)), false);
+  finishClosing();
+  assert.equal(host.canOpenChildTab(asGuest(guest)), true);
+  host.adoptChildTab(asGuest(pages[7]), asGuest(pages[8]), false, place);
+  assert.equal(host.canOpenChildTab(asGuest(guest)), false);
+  host.dispose();
+});
+
 test('cross conversation invocation and invocation forgery are denied',async()=>{
   const {host,command,context}=fixture();await command({type:'activate',conversationId:'two'});await command({type:'open',id:'tab'});
   const revoke=host.beginInvocation(context);

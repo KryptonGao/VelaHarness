@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { BrowserUiCommand } from "@vela/shared";
 import type { RendererBrowserTab } from "../../browser/useBrowserTabs";
 import type { BrowserView } from "../../browser/browser-controller";
+import { sameNativeBounds, trackNativeViewPlacement, type NativeViewBounds } from "../../browser/native-view-placement";
 import { UI_BROWSER_BLANK_URL, UI_BROWSER_PARTITION } from "../../../browser-policy";
 import { BrowserAgentPointer } from "./BrowserAgentPointer";
 import { BrowserAnnotationLayer } from "./BrowserAnnotationLayer";
@@ -12,8 +13,29 @@ export function BrowserViewHost({ tabs, activeTabId, visibleTabIds, visible, hos
   tabs: RendererBrowserTab[]; activeTabId: string | null; visibleTabIds?: readonly string[]; visible: boolean; hosted: boolean;
   command: (command: BrowserUiCommand) => void; onFocusTab?: (id: string) => void;
 }) {
-  return <div className="browser-view-host">{tabs.map(tab => <PersistentGuest key={tab.id}
-    tab={tab} visible={visible && (visibleTabIds ? visibleTabIds.includes(tab.id) : tab.id === activeTabId)} hosted={hosted} command={command} onFocusTab={onFocusTab} />)}</div>;
+  return <div className="browser-view-host">{tabs.map(tab => {
+    const shown = visible && (visibleTabIds ? visibleTabIds.includes(tab.id) : tab.id === activeTabId);
+    return tab.nativeView
+      ? <NativeGuest key={tab.id} tab={tab} visible={shown && tab.ownerActive === true} command={command} />
+      : <PersistentGuest key={tab.id} tab={tab} visible={shown} hosted={hosted} command={command} onFocusTab={onFocusTab} />;
+  })}</div>;
+}
+function NativeGuest({ tab, visible, command }: {
+  tab: RendererBrowserTab; visible: boolean; command: (command: BrowserUiCommand) => void;
+}) {
+  const { error } = useSyncExternalStore(tab.controller.store.subscribe, tab.controller.store.getSnapshot);
+  const failed = !!error && error.code !== "invalid-address";
+  const lastBounds = useRef<NativeViewBounds | null | undefined>(undefined);
+  const place = useCallback((bounds: NativeViewBounds | null) => {
+    if (sameNativeBounds(lastBounds.current, bounds)) return;
+    lastBounds.current = bounds;
+    command({ type: "place-native", tabId: tab.id, bounds });
+  }, [tab.id, command]);
+  useLayoutEffect(() => {
+    if (!visible || failed) { place(null); return; }
+    return trackNativeViewPlacement(tab.id, place);
+  }, [visible, failed, tab.id, place]);
+  return null;
 }
 function PersistentGuest({ tab, visible, hosted, command, onFocusTab }: {
   tab: RendererBrowserTab; visible: boolean; hosted: boolean; command: (command: BrowserUiCommand) => void; onFocusTab?: (id: string) => void;

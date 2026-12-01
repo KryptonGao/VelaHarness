@@ -173,16 +173,20 @@ and return model image content, with previews retained in tool cards/history.
 REPL evaluator errors carry structured metadata and mark failed tool results.
 
 Guest security retains sandboxing, context isolation, web security, disabled
-Node integration, no Vela preload and HTTP(S) navigation. Popup destinations
-open in separate native browser windows, with the same session and isolation.
-Chromium's original child WebContents is retained, preserving `window.opener`,
-`postMessage`, form POST bodies, named windows and `window.close()`. Blank
-popups may navigate later; child navigation and redirects retain the HTTP(S)
-policy. Nested popups inherit these protections, and closing a tab/window
-destroys its popup tree. Each tab can hold up to eight popups. Popup titles show
-the current origin. Popups are user-operated windows, not Browser Use logical
-tabs. Arbitrary CDP forwarding and a remote debugging port are not exposed.
-Native view migration and upload/download orchestration remain outside this release.
+Node integration, no Vela preload and HTTP(S) navigation. Links and buttons that
+request a new tab open in the source conversation's workbench. A background
+request (such as a middle-click or Cmd/Ctrl-click) leaves the selected tab alone.
+Explicit popup requests, including sized sign-in windows, still use a separate
+window showing the current origin. Both use the same isolated browser session.
+
+New tabs embed Chromium's child WebContents in a native view so that opener
+messaging, form POSTs, inherited HTML sandbox restrictions and `window.close()`
+survive. They are regular Browser Use logical tabs and can outlive their opener.
+The app's DOM annotation overlay is available on webview-backed tabs, not native
+child views. Up to eight page-created tabs can be open per app window. Explicit
+popup trees remain limited to eight per tab and close with their opener.
+Arbitrary CDP forwarding, a remote debugging port and upload/download
+orchestration are not exposed.
 
 ## Passkeys and native authentication
 
