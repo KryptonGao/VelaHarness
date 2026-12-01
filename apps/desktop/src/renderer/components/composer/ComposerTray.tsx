@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
 /** Collapse only as much as the rendered controls need, independent of locale or UI scale. */
-const COLLAPSE_ORDER = ["total", "speed", "cache", "percent", "permission", "context", "reasoning", "model-arrow", "quota"];
+const COLLAPSE_ORDER = ["total", "speed", "cache", "percent", "permission", "context", "reasoning", "model-arrow"];
 
 export function ComposerTray({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -46,7 +46,6 @@ export function ComposerTray({ children }: { children: ReactNode }) {
       }
       delete tray.dataset.measuring;
     };
-    // React can replace or add controls asynchronously (for example the quota ring).
     const mutations = new MutationObserver(schedule);
     mutations.observe(tray, { childList: true, characterData: true, subtree: true });
     fit();

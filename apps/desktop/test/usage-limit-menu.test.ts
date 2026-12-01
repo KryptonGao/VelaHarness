@@ -1,15 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { defaultUsageRingPrefs, normalizeUsageRingPrefs } from "../src/renderer/hooks/useUsageRingPrefs.ts";
-import { peakUsedPercent, remainingPercent, remainingTone, resetText, usageRingArcs, usageRingLayout, windowLabel } from "../src/renderer/components/usage-limit-format.ts";
+import { remainingPercent, remainingTone, resetText, usageRingArcs, usageRingLayout, windowLabel } from "../src/renderer/components/usage-limit-format.ts";
 
 describe("usage limit menu helpers", () => {
-  it("shows the highest used percentage across windows", () => {
-    const window = (usedPercent: number, windowMinutes: number) => ({ usedPercent, windowMinutes, resetsAt: null });
-    assert.equal(peakUsedPercent({ provider: "p", plan: null, fetchedAt: 0, windows: [window(4, 300), window(25, 10080)] }), 25);
-    assert.equal(peakUsedPercent({ provider: "p", plan: null, fetchedAt: 0, windows: [window(25, 10080)] }), 25);
-  });
-
   it("names windows by their length", () => {
     assert.equal(windowLabel(300), "5 小時額度");
     assert.equal(windowLabel(10080), "每週額度");

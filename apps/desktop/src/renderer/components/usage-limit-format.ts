@@ -2,18 +2,6 @@ import type { UsageLimits, UsageLimitWindow } from "@vela/shared";
 import type { PlusUsageWindow } from "../hooks/useUsageRingPrefs";
 import { activeIntlLocale, tr, trf } from "../locale";
 
-const warnPercent = 75;
-const dangerPercent = 90;
-
-/** 圆环上显示的值：各窗口里已用百分比最高的那个。 */
-export function peakUsedPercent(limits: UsageLimits): number {
-  return Math.max(0, ...limits.windows.map((window) => window.usedPercent));
-}
-
-export function usageTone(percent: number): "ok" | "warn" | "danger" {
-  return percent >= dangerPercent ? "danger" : percent >= warnPercent ? "warn" : "ok";
-}
-
 export function percentText(percent: number): string {
   // 不足 1% 但有用量时显示 <1%，避免进度条已经有一点宽度却写着 0%。
   return percent > 0 && percent < 1 ? "<1%" : `${Math.round(percent)}%`;

@@ -235,7 +235,7 @@ if (!process.versions.electron) {
       app.exit(0);
       return;
     }
-    await win.loadURL(`${process.env.VELA_INFO_CARDS_URL}?reset=1&quota&agents`);
+    await win.loadURL(`${process.env.VELA_INFO_CARDS_URL}?reset=1&agents`);
     await until("!!document.querySelector('.info-card-stack .info-card')", "全 App 内存 IPC fixture 挂载");
     await evaluate("window.__infoRoot = document.querySelector('.info-card-stack'); true");
     await settled(false);
@@ -330,7 +330,6 @@ if (!process.versions.electron) {
     assert.ok(baseline.length > 0, 'Expected a painted card stack');
     for (const [trigger, menu] of [
       ['.model-pill', '.model-popover, .combined-model-popover'],
-      ['.usage-ring-button', '.usage-popover'],
       ['.mode-combined', '.mode-popover'],
     ]) {
       const click = () => evaluate(`document.querySelector('.chat-dock-wrapper ${trigger}').click(); true`);

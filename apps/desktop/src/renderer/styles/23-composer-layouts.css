@@ -91,7 +91,7 @@
 .composer-tray .composer-stats-row { margin: 0; padding: 0; font-size: calc(12.5px * var(--ui-scale)); }
 .composer-tray .composer-stats-row:empty { display: none; }
 .composer-tray-right .composer-stats-row { column-gap: 10px; }
-/* Measure actual content before collapsing: total → speed → cache hit → percentage → permission → context → reasoning → model arrow → quota. */
+/* Measure actual content before collapsing: total → speed → cache hit → percentage → permission → context → reasoning → model arrow. */
 .composer-tray { contain: inline-size; flex-wrap: nowrap; }
 .composer-tray[data-measuring] .model-controls { flex-shrink: 0; }
 .composer-tray-left { flex: 0 0 auto; }
@@ -111,7 +111,6 @@
 .composer-tray[data-collapsed~="reasoning"] .model-choice-pill:has(.thinking-glyph) :is(.thinking-label-text, .thinking-chevron) { display: none; }
 .composer-tray[data-collapsed~="reasoning"] .combined-effort-label { display: none; }
 .composer-tray[data-collapsed~="model-arrow"] .model-pill > svg { display: none; }
-.composer-tray[data-collapsed~="quota"] .model-controls .usage-menu { display: none; }
 
 /* 「上下文」标签页 */
 .ctx-summary { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }

@@ -328,7 +328,7 @@
 /* 输入框周围可点控件的 hover 规则，只有两条：
    1. 带文字的控件（状态栏 chip、模式、权限、思考强度、模型）：文字变 --text-primary，不加底色、不改透明度；
       带色状态（计划/自动/目标/完全访问）保持自己的色相，向 --text-primary 加深一档。
-   2. 纯图标的圆形按钮（加号、额度圆环）：圆形底色变 --bg-hover，图标颜色不变。 */
+   2. 纯图标的圆形按钮（加号）：圆形底色变 --bg-hover，图标颜色不变。 */
 :is(.composer-chip, .model-choice-pill, .mode-pill, .sandbox-pill):hover:not(:disabled) { color: var(--text-primary); }
 :is(.mode-pill.mode-plan, .mode-pill.mode-auto, .sandbox-pill.sandbox-smart):hover:not(:disabled) {
   color: color-mix(in srgb, var(--accent-blue) 70%, var(--text-primary));

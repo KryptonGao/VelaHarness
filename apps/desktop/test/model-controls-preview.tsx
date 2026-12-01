@@ -1,7 +1,7 @@
-/** GPT usage ring beside the model name. ?plan=plus|pro (pro is weekly only), ?high=1, ?theme=dark, ?en, ?provider=anthropic. */
+/** Model picker, reasoning and Codex speed controls. ?combined, ?speed=ultrafast, ?childSpeed=ultrafast, ?theme=dark, ?en. */
 import React from "react";
 import { createRoot } from "react-dom/client";
-import type { CodexSpeed, UsageLimits } from "@vela/shared";
+import type { CodexSpeed } from "@vela/shared";
 import { ModelControls } from "../src/renderer/components/ModelControls";
 import { setCombinedModelPicker } from "../src/renderer/hooks/useCombinedModelPicker";
 import { AppLocaleProvider, setActiveLocale } from "../src/renderer/locale";
@@ -12,20 +12,7 @@ const locale = params.has("en") ? "en" : "zh-CN";
 setActiveLocale(locale);
 document.documentElement.dataset.scheme = params.get("theme") ?? "light";
 
-const pro = params.get("plan") === "pro";
-const high = params.has("high");
-const hour = 3600_000;
-const limits: UsageLimits = {
-  provider: "openai-codex",
-  plan: pro ? "pro" : "plus",
-  fetchedAt: Date.now(),
-  windows: [
-    ...(pro ? [] : [{ windowMinutes: 300, usedPercent: high ? 93 : 4, resetsAt: Date.now() + 3 * hour }]),
-    { windowMinutes: 10080, usedPercent: high ? 78 : 25, resetsAt: Date.now() + 80 * hour },
-  ],
-};
 (window as unknown as { vela: unknown }).vela = {
-  getUsageLimits: async () => limits,
   getSubagentCodexSpeedTiers: async () => params.get("childSpeed") === "ultrafast" ? ["priority", "ultrafast"] : params.has("childSpeed") ? ["priority"] : [],
   getCodexSpeedTiers: async () => params.get("speed") === "ultrafast" ? ["priority", "ultrafast"] : params.has("speed") ? ["priority"] : [],
 };

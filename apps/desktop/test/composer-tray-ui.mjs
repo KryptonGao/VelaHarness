@@ -26,13 +26,16 @@ if (!process.versions.electron) {
         import { setCombinedModelPicker } from './apps/desktop/src/renderer/hooks/useCombinedModelPicker';
         import { AppLocaleProvider, setActiveLocale } from './apps/desktop/src/renderer/locale';
         const hour = 3600000;
-        window.vela = { getUsageLimits: async () => ({
-          provider: 'openai-codex', plan: 'plus', fetchedAt: Date.now(),
-          windows: [{windowMinutes: 300, usedPercent: 40, resetsAt: Date.now() + hour}, {windowMinutes: 10080, usedPercent: 25, resetsAt: Date.now() + 80 * hour}],
-        }) };
+        window.quotaRequests = 0;
+        window.vela = { getUsageLimits: async () => {
+          window.quotaRequests += 1;
+          return {
+            provider: 'openai-codex', plan: 'plus', fetchedAt: Date.now(),
+            windows: [{windowMinutes: 300, usedPercent: 40, resetsAt: Date.now() + hour}, {windowMinutes: 10080, usedPercent: 25, resetsAt: Date.now() + 80 * hour}],
+          };
+        } };
         const noop = async () => undefined;
-        // Exercise the individual reasoning dial and model button as the tray narrows.
-        setCombinedModelPicker(false);
+        window.setCombinedModelPicker = setCombinedModelPicker;
         const root = createRoot(document.getElementById('root'));
         const usage = {tokens: 52000, contextWindow: 200000, percent: 26, outputSpeed: 241, sessionTokens: 257000, cacheHitRate: 0.97};
         function TrayModePicker({ initialSandbox, locked }) {
@@ -85,7 +88,7 @@ if (!process.versions.electron) {
           const tray = document.querySelector('.composer-tray');
           const style = getComputedStyle(tray);
           const bounds = tray.getBoundingClientRect();
-          const controls = [...tray.querySelectorAll('.mode-pill, .composer-stats-row, .model-choice-pill, .usage-ring-button')]
+          const controls = [...tray.querySelectorAll('.mode-pill, .composer-stats-row, .model-choice-pill')]
             .filter(visible)
             .map(el => ({name: el.className.toString().split(' ').slice(0, 2).join(' '), ...rect(el)}));
           const label = document.querySelector('.model-pill-label');
@@ -125,7 +128,7 @@ if (!process.versions.electron) {
       loader: { ".svg": "dataurl", ".png": "dataurl", ".woff2": "dataurl", ".ttf": "dataurl", ".css": "text" },
       define: { "process.env.NODE_ENV": '"development"', "import.meta.env.DEV": "false" }, logLevel: "error",
     });
-    const styles = readStyles(join(here, "../src/renderer/styles.css")) + readStyles(join(here, "../src/renderer/usage-limit.css"));
+    const styles = readStyles(join(here, "../src/renderer/styles.css"));
     writeFileSync(join(temporary, "index.html"), `<!doctype html><html><head><meta charset="utf-8"><style>${styles}</style></head><body style="overflow:auto"><div id="root"></div><script src="ui.js"></script></body></html>`);
     const env = { ...process.env, VELA_COMPOSER_TRAY_UI_TEMP: temporary };
     delete env.ELECTRON_RUN_AS_NODE;
@@ -149,6 +152,13 @@ if (!process.versions.electron) {
     if (shots) mkdirSync(shots, { recursive: true });
     try {
       await win.loadFile(join(process.env.VELA_COMPOSER_TRAY_UI_TEMP, "index.html"));
+      for (const combined of [true, false]) {
+        await evaluate(`window.setCombinedModelPicker(${combined}); window.mount('en', 'high', 'full', 800)`);
+        await settle();
+        assert.equal(await evaluate("Boolean(document.querySelector('.combined-model-pill'))"), combined);
+        assert.equal(await evaluate("Boolean(document.querySelector('.model-controls .usage-ring-button'))"), false, "The composer must not show a quota ring for a Codex subscription");
+        assert.equal(await evaluate("window.quotaRequests"), 0, "The composer must not fetch subscription quota");
+      }
       const failures = [];
       const checkLayout = (m, tag) => {
         const ordered = [...m.controls].sort((a, b) => a.left - b.left);
@@ -163,9 +173,6 @@ if (!process.versions.electron) {
       const widths = [800, 760, 700, 640, 560, 520, 480, 440, 400, 360, 340, 318, 300, 280, 260, 240, 400, 640, 760, 800];
       for (const [locale, sandbox, level] of [["zh-CN", "full", "high"], ["en", "ask", "medium"], ["en", "smart", "xhigh"], ["zh-TW", "full", "high"], ["ja", "ask", "medium"], ["ko", "ask", "xhigh"]]) {
         await evaluate(`window.mount(${JSON.stringify(locale)}, ${JSON.stringify(level)}, ${JSON.stringify(sandbox)}, 800); window.setWidth(800)`);
-        // 用量环是异步拉取的，等它出现后再量，否则看不到最挤的情况。
-        const deadline = Date.now() + 3000;
-        while (Date.now() < deadline && !(await evaluate("Boolean(document.querySelector('.usage-ring-button'))"))) await new Promise(done => setTimeout(done, 20));
         for (const width of widths) {
           await evaluate(`window.setWidth(${width})`);
           await settle();
@@ -217,7 +224,7 @@ if (!process.versions.electron) {
       assert.match(await evaluate("document.querySelector('.model-choice-pill').title"), /高/, "思考强度提示需要包含当前档位");
       // 输入框周围可点控件的 hover 只有两条规则：
       // 带文字的控件只把文字变成 --text-primary，不加底色、不降低不透明度；带色状态保持色相、向 --text-primary 加深；
-      // 纯图标的圆形按钮（加号、额度圆环）圆形底色变 --bg-hover，图标颜色不变。
+      // 纯图标的圆形按钮（加号）圆形底色变 --bg-hover，图标颜色不变。
       const readStyle = selector => evaluate(`(() => { const s = getComputedStyle(document.querySelector(${JSON.stringify(selector)})); return {bg: s.backgroundColor, color: s.color, opacity: s.opacity}; })()`);
       const hoverState = async selector => {
         const rect = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()`);
@@ -244,13 +251,12 @@ if (!process.versions.electron) {
       assert.notEqual(tinted.color, tintedRest.color, "带色状态 hover 文字应加深");
       assert.notEqual(tinted.color, resolved.color, "带色状态 hover 文字应保持自己的色相");
       assert.equal(tinted.bg, tintedRest.bg, "带色状态 hover 不应改变底色");
-      for (const selector of ["#hover-probe .attach-btn", ".usage-ring-button"]) {
-        const rest = await restState(selector);
-        const state = await hoverState(selector);
-        assert.notEqual(rest.bg, resolved.bg, `${selector} 静止时不应已有 hover 底色`);
-        assert.equal(state.bg, resolved.bg, `${selector} hover 圆形底色应为 --bg-hover`);
-        assert.equal(state.color, rest.color, `${selector} hover 图标颜色不变`);
-      }
+      const attachSelector = "#hover-probe .attach-btn";
+      const attachRest = await restState(attachSelector);
+      const attachHover = await hoverState(attachSelector);
+      assert.notEqual(attachRest.bg, resolved.bg, "加号静止时不应已有 hover 底色");
+      assert.equal(attachHover.bg, resolved.bg, "加号 hover 圆形底色应为 --bg-hover");
+      assert.equal(attachHover.color, attachRest.color, "加号 hover 图标颜色不变");
       win.webContents.sendInputEvent({ type: "mouseMove", x: 2, y: 2 });
       // 只剩图标时仍然打得开菜单。
       await evaluate("window.setWidth(240)");

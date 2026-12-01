@@ -13,10 +13,9 @@ import { useEscapeKey } from "../hooks/useDismissable";
 import { useReducedMotion } from "../hooks/useMotionPresence";
 import type { LoginState } from "../hooks/useModels";
 import { modelKey } from "../hooks/usePreferences";
-import { quotaProviderId, useUsageLimits } from "../hooks/useUsageLimits";
+import { quotaProviderId } from "../hooks/useUsageLimits";
 import { PopoverPresence } from "./MotionPresence";
 import { SheetPresence } from "./Presence";
-import { UsageLimitMenu } from "./UsageLimitMenu";
 import { localizeError, tr, trf } from "../locale";
 import { Icon } from "./icons";
 import { LiquidGlassSlider } from "./liquid-glass";
@@ -142,7 +141,7 @@ function ThinkingGlyph({ choices, level }: { choices: ThinkingLevel[]; level: Th
 export function ModelControls(props: ModelControlsProps) {
   const combined = useCombinedModelPicker();
   const reducedMotion = useReducedMotion();
-  const [menu, setMenu] = useState<"model" | "thinking" | "usage" | null>(null);
+  const [menu, setMenu] = useState<"model" | "thinking" | null>(null);
   const [modelSelection, setModelSelection] = useState<{ provider: string; id: string } | null>(null);
   const [sliderLevel, setSliderLevel] = useState(props.thinkingLevel);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -173,15 +172,6 @@ export function ModelControls(props: ModelControlsProps) {
   const subagentTiers = useSubagentCodexSpeedTiers(Boolean(props.onSubagentSpeed), menu === "thinking", props.catalog);
   const showSubagentSpeed = subagentTiers.length > 0;
   const activeSpeedGlyph = speed !== "standard" && <SpeedGlyph speed={speed} />;
-  const usage = useUsageLimits(props.modelProvider);
-  const refreshUsage = usage.refresh;
-
-  // 一轮对话结束（输入框从禁用变回可用）后，额度已经变化，补读一次。
-  const wasDisabledRef = useRef(props.disabled);
-  useEffect(() => {
-    if (wasDisabledRef.current && !props.disabled) refreshUsage();
-    wasDisabledRef.current = props.disabled;
-  }, [props.disabled, refreshUsage]);
 
   useEffect(() => {
     if (menu !== "thinking" || !ultraSelected) {
@@ -519,17 +509,6 @@ export function ModelControls(props: ModelControlsProps) {
           </div>
         </>
       )}
-
-      {usage.limits ? (
-        <UsageLimitMenu
-          limits={usage.limits}
-          open={menu === "usage"}
-          onToggle={() => {
-            if (menu !== "usage") refreshUsage();
-            setMenu((current) => (current === "usage" ? null : "usage"));
-          }}
-        />
-      ) : null}
 
       <SheetPresence present={props.login.active}>
         <LoginDialog

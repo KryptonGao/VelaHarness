@@ -8,15 +8,15 @@ export function quotaProviderId(id: string | null | undefined): string | null {
   return id === usageLimitProvider || id?.startsWith(`${usageLimitProvider}@`) ? id : null;
 }
 
-/** 后台自动刷新的间隔；打开弹窗和一轮对话结束时另外刷新。 */
+/** 后台自动刷新的间隔。 */
 const refreshIntervalMs = 5 * 60_000;
 /** 读取失败后的重试间隔。 */
 const retryIntervalMs = 45_000;
-/** 两次请求之间的最短间隔，避免对话结束、打开弹窗连续触发。 */
+/** 两次请求之间的最短间隔。 */
 const minGapMs = 20_000;
 
 /**
- * 读取 GPT 订阅额度。当前模型不是 GPT 或没有登录时返回 null，界面据此隐藏圆环；
+ * 读取 Codex 订阅额度。没有指定账号或没有登录时返回 null，界面据此隐藏圆环；
  * 网络等临时失败保留上一次的数值，并稍后重试，圆环不会因为一次失败消失。
  */
 export function useUsageLimits(provider: string | null): { limits: UsageLimits | null; refresh: () => void } {
