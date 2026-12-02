@@ -1,4 +1,4 @@
-import type { ToolTrace } from "@vela/shared";
+import type { ToolActivity, ToolTrace } from "@vela/shared";
 import type { UiMessage } from "../hooks/useSession";
 
 export interface TurnFileChange {
@@ -49,14 +49,28 @@ export function isCompletedFileEdit(tool: ToolTrace & { resultRecorded?: boolean
   return tool.resultRecorded !== false && tool.status === "done" && (tool.name === "edit" || tool.name === "write");
 }
 
-export function summarizeTurnChanges(tools: ToolTrace[], workspaceRoot: string | null): TurnChanges | null {
-  const files = new Map<string, TurnFileChange>();
+type FileEdit = Pick<ToolActivity, "path" | "diff">;
+
+function completedEdits(tools: readonly ToolTrace[]): FileEdit[] {
+  const edits: FileEdit[] = [];
   for (const tool of tools) {
-    if (!isCompletedFileEdit(tool)) continue;
-    const path = tool.activity?.path && displayPath(tool.activity.path, workspaceRoot);
+    if (isCompletedFileEdit(tool) && tool.activity?.path) edits.push(tool.activity);
+    if (tool.delegatedEdits) for (const edit of tool.delegatedEdits) edits.push(edit);
+  }
+  return edits;
+}
+
+export function summarizeTurnChanges(tools: ToolTrace[], workspaceRoot: string | null): TurnChanges | null {
+  return summarizeEdits(completedEdits(tools), workspaceRoot);
+}
+
+function summarizeEdits(edits: FileEdit[], workspaceRoot: string | null): TurnChanges | null {
+  const files = new Map<string, TurnFileChange>();
+  for (const edit of edits) {
+    const path = edit.path && displayPath(edit.path, workspaceRoot);
     if (!path) continue;
     const file = files.get(path) ?? { path, added: 0, removed: 0, diffs: [] };
-    const diff = tool.activity?.diff;
+    const diff = edit.diff;
     if (diff) {
       const stat = diffLines(diff);
       file.added += stat.added;
@@ -76,15 +90,15 @@ export function summarizeTurnChanges(tools: ToolTrace[], workspaceRoot: string |
 
 /** Text deltas and tool previews should not reparse saved diffs or refresh an open review. */
 export function createLiveChangesSelector() {
-  let previous: ToolTrace[] = [];
+  let previous: FileEdit[] = [];
   let root: string | null = null;
   let changes: TurnChanges | null = null;
   return (assistants: readonly Pick<UiMessage, "tools">[], workspaceRoot: string | null) => {
-    const edits = assistants.flatMap(message => message.tools.filter(isCompletedFileEdit));
+    const edits = assistants.flatMap(message => completedEdits(message.tools));
     if (root !== workspaceRoot || edits.length !== previous.length || edits.some((edit, i) => edit !== previous[i])) {
       previous = edits;
       root = workspaceRoot;
-      changes = summarizeTurnChanges(edits, root);
+      changes = summarizeEdits(edits, root);
     }
     return changes;
   };
@@ -114,7 +128,7 @@ export function createTurnCardSelector(root: string | null) {
       }
       if (latest) {
         cards.set(last.id, latest);
-        finalByTurn.set(segments[0]!, last.id);
+        for (const segment of segments) finalByTurn.set(segment, last.id);
       }
       segments = [];
     }

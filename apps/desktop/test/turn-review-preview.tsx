@@ -31,6 +31,8 @@ window.vela = {
 } as unknown as VelaApi;
 const models = { catalog: { models: [], providers: [] }, login: { active: false }, select: noop, setThinking: noop } as unknown as ReturnType<typeof useModels>;
 const edit = (id: string, path: string, diff?: string): ToolTrace => ({ id, name: "edit", status: "done", activity: { path, diff } });
+const dispatch: ToolTrace = { id: "spawn", name: "spawn_agent", status: "done", activity: { agentId: "child" },
+  delegatedEdits: [{ agentId: "child", toolCallId: "f", path: "docs/next.md", diff: "+1 # Second turn\n+2 \n+3 Saved independently." }] };
 const sourceMessages: UiMessage[] = [
   { id: "u1", role: "user", text: "更新桌面客户端版本，并补充审查说明。", thinking: "", tools: [] },
   { id: "r1", role: "assistant", text: "版本已更新，文件变更如下。", thinking: "", tools: [
@@ -41,7 +43,7 @@ const sourceMessages: UiMessage[] = [
     edit("e", "README.md"),
   ] },
   { id: "u2", role: "user", text: "再新增一份说明。", thinking: "", tools: [] },
-  { id: "r2", role: "assistant", text: "已新增说明。", thinking: "", tools: [edit("f", "docs/next.md", "+1 # Second turn\n+2 \n+3 Saved independently.")] },
+  { id: "r2", role: "assistant", text: "已新增说明。", thinking: "", tools: [dispatch] },
 ];
 
 const laterEdit: UiMessage = {
@@ -91,7 +93,10 @@ function Fixture() {
   } as unknown as AppState;
   let messages = noReply ? sourceMessages.map(message => message.role === "assistant" ? { ...message, text: "" } : message) : sourceMessages;
   if (liveStep === 1) messages = messages.slice(0, -1);
+  if (liveStep === 5) messages = messages.map(message => message.id === "r2" ? { ...message, tools: [{ ...dispatch,
+    delegatedEdits: [...dispatch.delegatedEdits!, { agentId: "child", toolCallId: "late", path: "late.md", diff: "+1 Late child edit" }] }] } : message);
   if (liveStep >= 3) messages = [...messages, laterEdit];
+  if (liveStep === 5) messages = [...messages, { id: "woken", role: "assistant", text: "子代理已完成。", thinking: "", tools: [] }];
   return <>
     <div className="fixture-controls">
       <button onClick={() => setChat(current => current === "a" ? "b" : "a")}>Chat {chat}</button>
@@ -107,7 +112,7 @@ function Fixture() {
           onMode={async () => {}} getQuestion={() => null} onReplyQuestion={noop} onBranch={noop}
           showNewTab={false} onNewTab={noop} onOpenChanges={noop}
           showChangeSummary={showSummary}
-          liveReviewId={review.review?.live ? review.review.turnId : undefined} onRefreshReview={review.refresh}
+          reviewTurnId={review.review?.turnId} onRefreshReview={review.refresh}
           onReviewTurn={request => { review.open(request); setActive(review.tabId); }} />
         <WorkbenchPanel tabs={tabs} activeTabId={active} contextOpen={false} leftOpen={false}
           resize={{ widths: { left: 250, right: 340, workbench: width }, startResize: noop, nudge: noop, reset: noop }}
@@ -159,7 +164,11 @@ async function run() {
     assert(view()?.querySelectorAll(".turn-review-file").length === 2, "Open review follows later edits");
     flushSync(() => controls.liveStep(4)); await wait();
     assert(!badge() && view()?.querySelectorAll(".turn-review-file").length === 2, "Review retains the final changes after the badge disappears");
-    pass("running-turn badge and review follow saved edits until completion");
+    flushSync(() => controls.liveStep(5)); await wait();
+    assert(view()?.textContent?.includes("Late child edit") && view()?.querySelectorAll(".turn-review-file").length === 3,
+      "Review opened before the root finished still receives later edits from its child");
+    assert(document.querySelectorAll(".turn-changes")[1]?.querySelectorAll(".turn-changes-file").length === 3, "Card and review agree on the late child edit");
+    pass("running badge, final card and open review include delegated edits, even after completion");
     flushSync(() => controls.liveStep(0)); await wait();
     assert(cards().length === 2, "One card per completed turn");
     await clickReview();

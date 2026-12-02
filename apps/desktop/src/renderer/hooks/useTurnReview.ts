@@ -9,8 +9,8 @@ export function useTurnReview(workspace: string, conversation: string) {
   const open = useCallback((request: TurnReviewRequest) => {
     setReviews(current => openTurnReview(current, scope, request));
   }, [scope]);
-  const refresh = useCallback((liveId: string, request: TurnReviewRequest) => {
-    setReviews(current => current[scope]?.live && current[scope].turnId === liveId
+  const refresh = useCallback((reviewId: string, request: TurnReviewRequest) => {
+    setReviews(current => current[scope]?.turnId === reviewId
       ? openTurnReview(current, scope, request)
       : current);
   }, [scope]);

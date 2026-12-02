@@ -435,7 +435,7 @@ export function App() {
   }, [showAcceptance, acceptanceTabId, focusWorkbenchTab]);
   const onAcceptanceDiff = useCallback((request: AcceptanceRequest, path: string, diffToolId?: string) => {
     if (!request.changes?.files.some(file => file.path === path)) return;
-    showTurnReview({ turnId: request.turnId, changes: request.changes });
+    showTurnReview({ turnId: `acceptance:${request.turnId}`, changes: request.changes });
     setReviewTargets(current => ({ ...current, [turnReviewTabId]: { path, diffToolId, requestKey: (current[turnReviewTabId]?.requestKey ?? 0) + 1 } }));
     focusWorkbenchTab(turnReviewTabId);
   }, [showTurnReview, turnReviewTabId, focusWorkbenchTab]);
@@ -1282,7 +1282,7 @@ export function App() {
                           onOpenWebLink={openConversationLink}
                           onOpenChanges={openAllChanges}
                           onReviewTurn={onReviewTurn}
-                          liveReviewId={turnReview?.live && !turnReview.subagent ? turnReview.turnId : undefined}
+                          reviewTurnId={turnReview?.subagent ? undefined : turnReview?.turnId}
                           onRefreshReview={refreshTurnReview}
                           onOpenAcceptance={onOpenAcceptance}
                           planDraft={session.planDraft}

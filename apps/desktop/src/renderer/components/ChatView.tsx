@@ -309,7 +309,7 @@ export interface ChatViewProps {
   onNewTab: () => void;
   onOpenChanges: () => void;
   onReviewTurn?: (request: TurnReviewRequest) => void;
-  liveReviewId?: string;
+  reviewTurnId?: string;
   onRefreshReview?: (liveId: string, request: TurnReviewRequest) => void;
   onOpenAcceptance?: (request: AcceptanceRequest) => void;
   planDraft?: import("../plan-draft").PlanDraft | null;
@@ -371,7 +371,7 @@ export function ChatView({
   onNewTab,
   onOpenChanges,
   onReviewTurn,
-  liveReviewId,
+  reviewTurnId,
   onRefreshReview,
   onOpenAcceptance,
   planDraft = null,
@@ -1021,16 +1021,19 @@ export function ChatView({
   const liveReview = useMemo<TurnReviewRequest | null>(() => currentTurnId && liveChanges
     ? { turnId: currentTurnId, changes: liveChanges, live: true } : null, [currentTurnId, liveChanges]);
 
-  const reviewTurn = liveReviewId && liveReviewId !== currentTurnId ? turns.find(turn => turn.id === liveReviewId) : undefined;
-  const finalReviewId = reviewTurn && finalByTurn.get(reviewTurn);
+  const cardId = reviewTurnId && turnChanges.has(reviewTurnId) ? reviewTurnId : undefined;
+  const reviewTurn = reviewTurnId && !cardId && liveReview?.turnId !== reviewTurnId
+    ? turns.find(turn => turn.id === reviewTurnId || turn.assistants.some(message => message.id === reviewTurnId)) : undefined;
+  const selectedLiveReview = liveReview?.turnId === reviewTurnId || (reviewTurn && pending.includes(reviewTurn)) ? liveReview : null;
+  const finalReviewId = cardId ?? (reviewTurn && finalByTurn.get(reviewTurn));
   const finalReviewChanges = finalReviewId && turnChanges.get(finalReviewId);
   useEffect(() => {
-    if (!liveReviewId || !onRefreshReview) return;
-    if (liveReview?.turnId === liveReviewId) onRefreshReview(liveReviewId, liveReview);
+    if (!reviewTurnId || !onRefreshReview) return;
+    if (selectedLiveReview) onRefreshReview(reviewTurnId, selectedLiveReview);
     else if (finalReviewId && finalReviewChanges) {
-      onRefreshReview(liveReviewId, { turnId: finalReviewId, changes: finalReviewChanges });
+      onRefreshReview(reviewTurnId, { turnId: finalReviewId, changes: finalReviewChanges });
     }
-  }, [liveReviewId, onRefreshReview, liveReview, finalReviewId, finalReviewChanges]);
+  }, [reviewTurnId, onRefreshReview, selectedLiveReview, finalReviewId, finalReviewChanges]);
 
   const outcomeCache = useRef(new Map<MessageTurn, { root: string | null; request: AcceptanceRequest | null }>());
   const turnOutcomes = useMemo(() => {

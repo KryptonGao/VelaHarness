@@ -1130,21 +1130,26 @@ export interface ToolActivity {
   streaming?: { added: number; removed: number };
 }
 
+export interface DelegatedFileEdit {
+  agentId: string;
+  toolCallId: string;
+  path: string;
+  diff?: string;
+}
+
 export interface ToolTrace {
   id: string;
   name: string;
   status: "running" | "done" | "error";
   activity: ToolActivity;
+  delegatedEdits?: DelegatedFileEdit[];
 }
 
 /** 持久化会话恢复出的历史消息,结构与渲染层 UiMessage 对齐。 */
-export interface TranscriptTool {
+export interface TranscriptTool extends ToolTrace {
   /** Present on owned trace reads: a call without a toolResult is not a result. */
   resultRecorded?: boolean;
-  id: string;
-  name: string;
   status: "done" | "error";
-  activity: ToolActivity;
 }
 
 export interface TranscriptMessage {
@@ -1152,6 +1157,7 @@ export interface TranscriptMessage {
   sourceTimestamp?: number;
   /** Sender of an attributed subagent input: "user" or the sending agent's absolute path. */
   inputSender?: string;
+  rootToolCallId?: string;
   id: string;
   /** Session entry the message was read from; absent for messages that were never persisted. */
   entryId?: string;
@@ -1295,14 +1301,14 @@ export type AgentStreamEvent =
 
 /** 子代理会话的实时事件；形状与主对话一致，只是用 agentId 代替 conversationId。 */
 export type AgentRuntimeStreamEvent =
-  | { type: "user_message"; text: string; inputSender?: string; sourceTimestamp?: number }
+  | { type: "user_message"; text: string; inputSender?: string; sourceTimestamp?: number; rootToolCallId?: string }
   | { type: "assistant_start"; model?: string; provider?: string; sourceTimestamp?: number }
   | { type: "assistant_update" | "assistant_end"; model?: string; provider?: string; sourceTimestamp?: number }
   | { type: "text_delta"; delta: string }
   | { type: "thinking_delta"; delta: string }
   | { type: "tool_start"; toolCallId: string; toolName: string; activity: ToolActivity }
   | { type: "tool_output"; toolCallId: string; activity: ToolActivity }
-  | { type: "tool_end"; toolCallId: string; toolName: string; isError: boolean; activity: ToolActivity }
+  | { type: "tool_end"; toolCallId: string; toolName: string; isError: boolean; activity: ToolActivity; rootToolCallId?: string }
   | { type: "error"; message: string };
 
 // ---------- Workspace ----------

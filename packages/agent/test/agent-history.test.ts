@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { lastAssistantModel, legacyAgentTranscript, normalizeStoredAgents, recoverLegacyAgents, type StoredAgent } from "../src/agent-history.ts";
 import { ConversationStore } from "../src/conversation-store.ts";
 import { createPersistedSession } from "../src/session-persistence.ts";
@@ -70,6 +71,32 @@ describe("SDK assistant 来源事件", () => {
       ]);
     });
   }
+});
+
+it("only attributes successful child edit and write tool ends in the live stream", () => {
+  const emitted: RuntimeEvent[] = [];
+  const runtime = Object.assign(Object.create(AgentRuntime.prototype), {
+    conversations: new Map(), agentToolArgs: new Map(),
+    emit: (event: RuntimeEvent) => emitted.push(event),
+  }) as { handleAgentPiEvent(id: string, agentId: string, event: AgentSessionEvent, rootToolCallId?: string): void };
+  const calls = [
+    { toolName: "edit", isError: false, rootToolCallId: "root-first" },
+    { toolName: "write", isError: false, rootToolCallId: "root-next" },
+    { toolName: "write", isError: true, rootToolCallId: "root-first" },
+    { toolName: "read", isError: false, rootToolCallId: "root-next" },
+    { toolName: "edit", isError: false },
+  ];
+  for (const [index, { toolName, isError, rootToolCallId }] of calls.entries()) {
+    runtime.handleAgentPiEvent("conversation", "child", {
+      type: "tool_execution_end", toolCallId: `call-${index}`, toolName, isError, result: { content: [], details: {} },
+    }, rootToolCallId);
+  }
+  const ends = emitted.flatMap(event => event.type === "agent_event" && event.event.type === "tool_end" ? [event.event] : []);
+  assert.deepEqual(ends.map(event => [event.toolName, event.isError, event.rootToolCallId]), [
+    ["edit", false, "root-first"], ["write", false, "root-next"], ["write", true, undefined],
+    ["read", false, undefined], ["edit", false, undefined],
+  ]);
+  assert.ok(ends.slice(2).every(event => !("rootToolCallId" in event)));
 });
 
 describe("子代理历史恢复", () => {
@@ -147,7 +174,11 @@ describe("子代理历史恢复", () => {
       await runtime.waitForIdle(id);
       const inputs = events.flatMap(event => event.type === "agent_event" && event.event.type === "user_message"
         ? [event.event] : []);
-      assert.deepEqual(inputs.map(message => [message.text, message.inputSender]), [[input, "/root"], [input, "user"]]);
+      const dispatch = events.find(event => event.type === "tool_end" && event.toolName === "spawn_agent");
+      assert.ok(dispatch?.type === "tool_end");
+      assert.deepEqual(inputs.map(message => [message.text, message.inputSender, message.rootToolCallId]), [
+        [input, "/root", dispatch.toolCallId], [input, "user", undefined],
+      ]);
       // 等主会话消费回传完成，模拟正常退出，避免仍有流式回调写入测试目录。
       for (let i = 0; i < 300 && runtime.getSnapshot().status === "streaming"; i++) {
         await new Promise((resolve) => setTimeout(resolve, 10));
@@ -176,7 +207,9 @@ describe("子代理历史恢复", () => {
       assert.ok(restored.some(m => m.tools.some(t => t.resultRecorded === true)));
       const requests = restarted.getTrace(id).agentRequests ?? [];
       assert.ok(requests.some(r => r.agentId === child.id && restored.some(m => m.sourceTimestamp === r.startedAt)));
-      assert.deepEqual(restored.filter(message => message.role === "user").map(message => message.inputSender), ["/root", "user"]);
+      assert.deepEqual(restored.filter(message => message.role === "user").map(message => [message.inputSender, message.rootToolCallId]), [
+        ["/root", dispatch.toolCallId], ["user", undefined],
+      ]);
       assert.ok(restored.some((message) => message.thinking === "先读取持久化测试文件"), JSON.stringify(restored));
       assert.ok(restored.some((message) => message.tools.some((tool) => tool.activity.body?.includes("持久化工具输出"))));
       assert.equal(restored.at(-1)?.text, "已读取：持久化工具输出");

@@ -88,7 +88,7 @@ export interface AgentControlHost {
   /** 把子代理结论或消息投递给 root 会话；由运行时决定唤醒还是排队。 */
   deliverToRoot(input: { conversationId: string; message: AgentRootMessage }): void;
   /** 子代理会话的原始事件；运行时翻译成界面事件，供右侧 Agent Pane 实时渲染。 */
-  onAgentEvent(input: { conversationId: string; agentId: string; event: AgentSessionEvent }): void;
+  onAgentEvent(input: { conversationId: string; agentId: string; event: AgentSessionEvent; rootToolCallId?: string }): void;
 }
 
 export interface AgentControlOptions {
@@ -113,6 +113,7 @@ interface AgentTaskOutcome {
 interface AgentTask {
   text: string;
   sender: string;
+  rootToolCallId?: string;
   /** 入队时的中断代际；abortAll 之后旧任务直接作废。 */
   generation: number;
   /**
@@ -130,7 +131,8 @@ interface ManagedAgent {
   sessionPromise: Promise<AgentSession> | null;
   unsubscribe: (() => void) | null;
   queue: AgentTask[];
-  pendingInputSender?: string;
+  activeTask?: AgentTask;
+  pendingInput?: AgentTask;
   firstOutputAt?: number;
   processing: boolean;
   running: boolean;
@@ -286,7 +288,7 @@ export class AgentControl {
           Type.String({ description: "Choose a provider/modelId from the allowed subagent model list using the task, model capabilities, and any user descriptions. Omit to inherit your own model if no listed model is a better fit or no list is provided." }),
         ),
       }),
-      execute: async (_toolCallId, params) => {
+      execute: async (toolCallId, params) => {
         const info = this.spawn(callerId, {
           kind: params.agent,
           task: params.task,
@@ -295,7 +297,7 @@ export class AgentControl {
           notify: params.notify_on_finish,
           model: params.model,
           thinkingLevel: params.reasoning_effort,
-        });
+        }, toolCallId);
         return {
           content: [{ type: "text", text: spawnText(info, params.fork ?? "none") }],
           details: {
@@ -321,8 +323,8 @@ export class AgentControl {
         agent_id: Type.String({ description: "The target agent's id or path, such as /root/backend" }),
         message: Type.String({ description: "The message or additional requirement to send" }),
       }),
-      execute: async (_toolCallId, params) => {
-        const info = this.send(callerId, params.agent_id, params.message);
+      execute: async (toolCallId, params) => {
+        const info = this.send(callerId, params.agent_id, params.message, toolCallId);
         return {
           content: [
             {
@@ -349,8 +351,8 @@ export class AgentControl {
         agent_id: Type.String({ description: "The target subagent's id or path, such as /root/backend" }),
         task: Type.String({ description: "The additional task, including the goal and completion criteria" }),
       }),
-      execute: async (_toolCallId, params, signal) => {
-        const result = await this.followup(callerId, params.agent_id, params.task, signal);
+      execute: async (toolCallId, params, signal) => {
+        const result = await this.followup(callerId, params.agent_id, params.task, signal, toolCallId);
         return {
           content: [{ type: "text", text: result.text }],
           details: {
@@ -376,8 +378,10 @@ export class AgentControl {
   spawn(
     callerId: string,
     input: { kind: string; task: string; name?: string; fork?: ContextFork; notify?: boolean; model?: string; thinkingLevel?: ThinkingLevel },
+    toolCallId?: string,
   ): AgentInfo {
     const caller = this.requireAgent(callerId);
+    const rootToolCallId = this.taskRootToolCallId(caller, toolCallId);
     const profiles = this.options.customSubagents?.() ?? [];
     const profile = findCustomSubagent(input.kind, profiles);
     const kind = profile?.permission ?? input.kind;
@@ -456,7 +460,7 @@ export class AgentControl {
     };
     this.agents.set(info.id, agent);
     this.emit();
-    this.enqueue(agent, { text: task, sender: caller.info.path, generation: agent.generation, consume: null });
+    this.enqueue(agent, { text: task, sender: caller.info.path, rootToolCallId, generation: agent.generation, consume: null });
     return cloneAgent(info);
   }
 
@@ -489,8 +493,12 @@ export class AgentControl {
       : `模型 ${text} 不在允许的子代理模型池里。可选：${options}。`);
   }
 
+  private taskRootToolCallId(caller: ManagedAgent, toolCallId?: string): string | undefined {
+    return caller.info.kind === "root" ? toolCallId : caller.activeTask?.rootToolCallId;
+  }
+
   /** 给目标代理投递消息，立即返回；目标是 root 时交给运行时决定唤醒方式。 */
-  send(callerId: string, targetRef: string, message: string): AgentInfo {
+  send(callerId: string, targetRef: string, message: string, toolCallId?: string): AgentInfo {
     const caller = this.requireAgent(callerId);
     const target = this.requireTarget(caller, targetRef);
     const text = message.trim();
@@ -508,7 +516,10 @@ export class AgentControl {
       });
       return cloneAgent(target.info);
     }
-    this.enqueue(target, { text, sender: caller.info.path, generation: target.generation, consume: null });
+    this.enqueue(target, {
+      text, sender: caller.info.path, rootToolCallId: this.taskRootToolCallId(caller, toolCallId),
+      generation: target.generation, consume: null,
+    });
     return cloneAgent(target.info);
   }
 
@@ -545,6 +556,7 @@ export class AgentControl {
     targetRef: string,
     task: string,
     signal: AbortSignal | undefined,
+    toolCallId?: string,
   ): Promise<AgentTaskOutcome & { agent: AgentInfo }> {
     const caller = this.requireAgent(callerId);
     const target = this.requireTarget(caller, targetRef);
@@ -580,6 +592,7 @@ export class AgentControl {
       this.enqueue(target, {
         text,
         sender: caller.info.path,
+        rootToolCallId: this.taskRootToolCallId(caller, toolCallId),
         generation: target.generation,
         consume: (value) => (abandoned ? false : finish(value)),
       });
@@ -853,7 +866,9 @@ export class AgentControl {
           const outcome = await this.runTask(agent, task, session);
           const consumed = task.consume?.(outcome) ?? false;
           // 被用户中止的回合没有有效结论，不再回投父代理。
-          if (!consumed && outcome.status !== "aborted") this.deliverToParent(agent, outcome);
+          if (!consumed && outcome.status !== "aborted" && task.generation === agent.generation && !agent.disposed) {
+            this.deliverToParent(agent, outcome, task.rootToolCallId);
+          }
         } finally {
           // 暂停或等待期间槽位已经让出；只有还占着的才归还。
           this.releaseSlot(agent);
@@ -914,16 +929,21 @@ export class AgentControl {
   }
 
   private handleSessionEvent(agent: ManagedAgent, event: AgentSessionEvent): void {
-    if (event.type === "message_end" && event.message.role === "user" && agent.pendingInputSender) {
+    const input = agent.pendingInput;
+    if (event.type === "message_end" && event.message.role === "user" && input) {
       // Pi persists this same message immediately after notifying subscribers.
       // Keep attribution with the input through replay and forks, outside its prompt text.
-      Object.assign(event.message, { inputSender: agent.pendingInputSender });
-      delete agent.pendingInputSender;
+      Object.assign(event.message, {
+        inputSender: input.sender,
+        ...(input.rootToolCallId !== undefined ? { rootToolCallId: input.rootToolCallId } : {}),
+      });
+      delete agent.pendingInput;
     }
     this.options.host.onAgentEvent({
       conversationId: this.options.conversationId,
       agentId: agent.info.id,
       event,
+      rootToolCallId: agent.activeTask?.rootToolCallId,
     });
     if (event.type === "message_start" && event.message.role === "assistant") delete agent.firstOutputAt;
     if (event.type === "message_update" && agent.firstOutputAt === undefined) {
@@ -975,6 +995,7 @@ export class AgentControl {
     task: AgentTask,
     session: AgentSession,
   ): Promise<AgentTaskOutcome> {
+    agent.activeTask = task;
     agent.running = true;
     agent.aborted = false;
     agent.paused = false;
@@ -988,7 +1009,7 @@ export class AgentControl {
     this.emit();
 
     let failure = "";
-    agent.pendingInputSender = task.sender;
+    agent.pendingInput = task;
     try {
       await session.prompt(task.text, { expandPromptTemplates: false });
     } catch (error) {
@@ -996,7 +1017,8 @@ export class AgentControl {
         failure = error instanceof Error ? error.message : "子代理执行失败";
       }
     } finally {
-      delete agent.pendingInputSender;
+      delete agent.pendingInput;
+      delete agent.activeTask;
     }
     const text = lastAssistantText(session.messages);
     const sessionError =
@@ -1098,15 +1120,16 @@ export class AgentControl {
     agent.info.error = message;
     agent.info.updatedAt = Date.now();
     this.emit();
-    while (agent.queue.length > 0) {
-      const task = agent.queue.shift();
-      task?.consume?.({ status: "failed", text: "", error: message });
+    const origins = new Set<string | undefined>();
+    for (const task of agent.queue.splice(0)) {
+      origins.add(task.rootToolCallId);
+      task.consume?.({ status: "failed", text: "", error: message });
     }
-    this.deliverToParent(agent, { status: "failed", text: message, error: message });
+    this.deliverToParent(agent, { status: "failed", text: message, error: message }, origins.size === 1 ? [...origins][0] : undefined);
   }
 
   /** 子代理回合结束后投递结论：root 走宿主唤醒，其他代理排进对方的队列。 */
-  private deliverToParent(agent: ManagedAgent, outcome: AgentTaskOutcome): void {
+  private deliverToParent(agent: ManagedAgent, outcome: AgentTaskOutcome, rootToolCallId: string | undefined): void {
     if (agent.info.kind === "root") return;
     const parent = agent.info.parentId ? this.agents.get(agent.info.parentId) ?? null : null;
     if (!parent) return;
@@ -1129,6 +1152,7 @@ export class AgentControl {
     this.enqueue(parent, {
       sender: agent.info.path,
       text: `[子代理 ${agent.info.path} ${label}]\n\n${outcome.text}`,
+      rootToolCallId,
       generation: parent.generation,
       consume: null,
     });

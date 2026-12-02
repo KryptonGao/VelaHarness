@@ -22,6 +22,7 @@ import type {
 import { agentStatuses, emptyAgentUsage, parseCustomSubagentIdentity, parseOutcomeSubmission, parseRecommendedActions, parseToolPresentation, parseVisualDemo, thinkingLevels } from "@vela/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createMessageStore, emptyMessages, messageScope, type MessageStore } from "./message-store";
+import { createDelegatedEditQueue } from "./delegated-edits";
 import { uiStateStore } from "../components/intelligent-ui/ui-state-instance";
 import { applyPlanDraft, type PlanDraft } from "../plan-draft";
 import { reconcileAgents } from "../agent-roster";
@@ -98,6 +99,7 @@ export function useSession(notify: NotifySound = noSound, fixedConversationId?: 
     }).catch(() => {});
   }, []);
   const [messageStore] = useState(createMessageStore);
+  const [delegatedEdits] = useState(createDelegatedEditQueue);
   // Only restored history is needed by App to reconstruct legacy agent tabs.
   const [agentHistory, setAgentHistory] = useState<MessageBuckets>({});
   // Only structured provider diagnostics belong to a conversation. Action failures are events, not saved UI state.
@@ -131,12 +133,15 @@ export function useSession(notify: NotifySound = noSound, fixedConversationId?: 
 
   const setBuckets = useCallback((update: (current: MessageBuckets) => MessageBuckets) => {
     const current = bucketsRef.current;
-    const next = update(current);
-    bucketsRef.current = next;
+    let next = update(current);
     for (const id of Object.keys(next)) {
-      if (next[id] !== current[id]) messageStore.publish(messageScope(id), trimEmptyAssistant(next[id]!));
+      if (next[id] === current[id]) continue;
+      const messages = delegatedEdits.apply(id, next[id]!);
+      if (messages !== next[id]) next = { ...next, [id]: messages };
+      messageStore.publish(messageScope(id), trimEmptyAssistant(messages));
     }
-  }, [messageStore]);
+    bucketsRef.current = next;
+  }, [messageStore, delegatedEdits]);
 
   const shareMessages = useCallback((id: string) => {
     for (const listener of transcriptListeners) listener(messageStore, id, bucketsRef.current[id] ?? []);
@@ -164,7 +169,15 @@ export function useSession(notify: NotifySound = noSound, fixedConversationId?: 
     agentBucketsRef.current = next;
     const messages = next[conversationId]?.[agentId];
     if (messages !== current[conversationId]?.[agentId]) messageStore.publish(messageScope(conversationId, agentId), messages ?? emptyMessages);
-  }, [messageStore]);
+    if (delegatedEdits.record(conversationId, agentId, event)) {
+      setBuckets(root => {
+        const before = root[conversationId];
+        if (!before) return root;
+        const after = delegatedEdits.apply(conversationId, before);
+        return before === after ? root : { ...root, [conversationId]: after };
+      });
+    }
+  }, [messageStore, delegatedEdits, setBuckets]);
 
   /** 从主进程读取对话完整历史;本地已有消息(可能正在流式)时不覆盖。 */
   const loadTranscript = useCallback(async (id: string) => {
@@ -578,6 +591,7 @@ export function useSession(notify: NotifySound = noSound, fixedConversationId?: 
 
   /** 回退后用主进程返回的历史替换本地消息与子代理状态。 */
   const acceptRewind = useCallback((id: string, result: RewindResult) => {
+    delegatedEdits.clear(id);
     transcriptVersions.current[id] = (transcriptVersions.current[id] ?? 0) + 1;
     setState(result.state);
     const history = result.messages.map(toUiMessage);
@@ -590,7 +604,7 @@ export function useSession(notify: NotifySound = noSound, fixedConversationId?: 
     setPlanDrafts(current => ({ ...current, [id]: null }));
     if (activeIdRef.current === id) setPlanFocus(null);
     return history;
-  }, [setAgentBuckets, setBuckets, setState]);
+  }, [delegatedEdits, setAgentBuckets, setBuckets, setState]);
 
   useEffect(() => {
     const listener = (source: MessageStore, id: string, messages: UiMessage[], rewind?: RewindResult) => {
@@ -890,18 +904,18 @@ function applyToMessages(messages: UiMessage[], event: StreamUpdate, startedAt?:
   } else if (event.type === "tool_start") {
     noteToolStart(event.toolCallId);
     // edit / write 在参数流式生成时就会先报一次，开始执行时同一个调用再报一次：原位替换，不重复建卡片。
+    const position = last.tools.findIndex(tool => tool.id === event.toolCallId);
+    const previous = last.tools[position];
+    const activity = sanitizeActivity(event.activity);
     const started: ToolTrace = {
-      id: event.toolCallId,
-      name: event.toolName,
-      status: "running",
-      activity: sanitizeActivity(event.activity),
+      ...previous, id: event.toolCallId, name: event.toolName, status: "running", activity,
     };
     // 执行开始到结束之间保留流式阶段的 diff 与进度，卡片不闪空；tool_end 会换成真实结果。
-    last.tools = last.tools.some((tool) => tool.id === event.toolCallId)
-      ? last.tools.map((tool) => tool.id === event.toolCallId
-        ? { ...started, activity: { ...started.activity, diff: started.activity.diff ?? tool.activity?.diff, streaming: started.activity.streaming ?? tool.activity?.streaming } }
-        : tool)
-      : [...last.tools, started];
+    if (previous) {
+      activity.diff ??= previous.activity.diff;
+      activity.streaming ??= previous.activity.streaming;
+    }
+    last.tools = previous ? last.tools.with(position, started) : [...last.tools, started];
   } else if (event.type === "tool_output") {
     last.tools = last.tools.map((tool) =>
       tool.id === event.toolCallId && tool.status === "running"
@@ -1212,7 +1226,8 @@ export function sanitizeAgentEvent(value: unknown): AgentRuntimeStreamEvent | nu
     const toolCallId = typeof event.toolCallId === "string" ? event.toolCallId : "";
     const toolName = typeof event.toolName === "string" ? event.toolName : "";
     if (!toolCallId) return null;
-    return { type, toolCallId, toolName, isError: event.isError === true, activity: sanitizeActivity(event.activity as ToolActivity) };
+    return { type, toolCallId, toolName, isError: event.isError === true, activity: sanitizeActivity(event.activity as ToolActivity),
+      ...(typeof event.rootToolCallId === "string" && event.rootToolCallId ? { rootToolCallId: event.rootToolCallId } : {}) };
   }
   return null;
 }

@@ -19,9 +19,12 @@ export interface TranscriptSource {
 // Pi formatDimensionNote 的完整格式；不要用宽泛的 [Image: ...] 匹配吞掉用户正文。
 const imageDimensionNote = /^\[Image: original \d+x\d+, displayed at \d+x\d+\. Multiply coordinates by \d+\.\d{2} to map to original image\.\]$/;
 
-export function inputAttribution(message: AgentMessage): { inputSender?: string } {
-  return message.role === "user" && "inputSender" in message && typeof message.inputSender === "string"
-    ? { inputSender: message.inputSender } : {};
+export function inputAttribution(message: AgentMessage): { inputSender?: string; rootToolCallId?: string } {
+  if (message.role !== "user") return {};
+  return {
+    ...("inputSender" in message && typeof message.inputSender === "string" ? { inputSender: message.inputSender } : {}),
+    ...("rootToolCallId" in message && typeof message.rootToolCallId === "string" ? { rootToolCallId: message.rootToolCallId } : {}),
+  };
 }
 
 /** 仅清理展示副本；SDK 追加的坐标提示仍保留在模型消息和持久化会话里。 */

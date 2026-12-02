@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { AgentSession, AgentSessionEvent, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { CustomSubagentProfile, ModelRef, SubagentModelRef, SubagentLimits, SubagentNamingStyle } from "@vela/shared";
 import {
   AgentControl,
@@ -12,6 +12,7 @@ import {
   type AgentSessionRequest,
 } from "../src/agent-control.ts";
 import { artisticAgentName, artisticNamingPrompt } from "../src/subagent-naming.ts";
+import { inputAttribution } from "../src/transcript.ts";
 
 /** 只实现控制面用到的会话表面：prompt / subscribe / abort / dispose / messages / errorMessage。 */
 class FakeSession {
@@ -40,6 +41,9 @@ class FakeSession {
 
   async prompt(text: string): Promise<void> {
     this.prompts.push(text);
+    const message = userMessage(text);
+    this.emit({ type: "message_end", message });
+    this.messages.push(message);
     const reply = await this.responder(text, this);
     this.messages.push({
       role: "assistant",
@@ -80,7 +84,7 @@ class FakeHost implements AgentControlHost {
   readonly rootMessages: AgentRootMessage[] = [];
   readonly sessions = new Map<string, FakeSession>();
   readonly requests: AgentSessionRequest[] = [];
-  readonly agentEvents: Array<{ conversationId: string; agentId: string; event: AgentSessionEvent }> = [];
+  readonly agentEvents: Array<Parameters<AgentControlHost["onAgentEvent"]>[0]> = [];
   sessionFactory: ((input: AgentSessionRequest) => FakeSession) | null = null;
 
   async createChildSession(input: AgentSessionRequest): Promise<AgentSession> {
@@ -94,7 +98,7 @@ class FakeHost implements AgentControlHost {
     this.rootMessages.push(input.message);
   }
 
-  onAgentEvent(input: { conversationId: string; agentId: string; event: AgentSessionEvent }): void {
+  onAgentEvent(input: Parameters<AgentControlHost["onAgentEvent"]>[0]): void {
     this.agentEvents.push(input);
   }
 }
@@ -603,6 +607,126 @@ describe("消息投递", () => {
   });
 });
 
+
+function runAgentTool(tools: ToolDefinition[], name: string, callId: string, params: Record<string, string>) {
+  const tool = tools.find(tool => tool.name === name);
+  assert.ok(tool, name);
+  return tool.execute(callId, params, undefined, undefined, undefined as never);
+}
+
+function childInputs(host: FakeHost, path: string) {
+  return host.sessions.get(path)?.messages.flatMap(message => message.role === "user"
+    ? [[message.content, inputAttribution(message).inputSender, inputAttribution(message).rootToolCallId]] : []);
+}
+
+describe("子代理任务归属", () => {
+  it("separates queued root calls and direct user inputs on the same child", async () => {
+    const { control, host } = createControl();
+    const first = Promise.withResolvers<void>();
+    host.sessionFactory = () => {
+      const session = new FakeSession();
+      session.responder = async (text) => {
+        if (text === "initial") await first.promise;
+        session.emit({ type: "tool_execution_end", toolCallId: text, toolName: "write", isError: false, result: { content: [], details: {} } });
+        return "done";
+      };
+      return session;
+    };
+    const tools = control.createAgentTools("root-id");
+    await runAgentTool(tools, "spawn_agent", "root-spawn", { agent: "general", name: "work", task: "initial" });
+    await waitFor(() => host.sessions.get("/root/work")?.prompts.length === 1, "initial task is running");
+    await runAgentTool(tools, "send_message", "root-send", { agent_id: "/root/work", message: "message" });
+    const child = control.list().find(agent => agent.path === "/root/work")!;
+    control.sendFromUser(child.id, "direct");
+    const followup = runAgentTool(tools, "followup_task", "root-followup", { agent_id: child.id, task: "followup" });
+    first.resolve();
+    await followup;
+    assert.deepEqual(childInputs(host, child.path), [
+      ["initial", "/root", "root-spawn"],
+      ["message", "/root", "root-send"],
+      ["direct", "user", undefined],
+      ["followup", "/root", "root-followup"],
+    ]);
+    assert.deepEqual(host.agentEvents.flatMap(({ event, rootToolCallId }) => event.type === "tool_execution_end"
+      ? [[event.toolCallId, rootToolCallId]] : []), [
+      ["initial", "root-spawn"], ["message", "root-send"], ["direct", undefined], ["followup", "root-followup"],
+    ]);
+  });
+
+  it("inherits dispatch and delayed automatic reports from the initiating task, not the current parent turn", async () => {
+    const { control, host } = createControl();
+    const workerGate = Promise.withResolvers<void>();
+    const followupQueued = Promise.withResolvers<void>();
+    const parentPath = "/root/parent";
+    const workerPath = `${parentPath}/worker`;
+    host.sessionFactory = ({ customTools, path }) => {
+      const session = new FakeSession();
+      session.responder = async (text) => {
+        if (path === workerPath && text === "nested initial") await workerGate.promise;
+        if (path === parentPath) {
+          if (text === "initial") {
+            await runAgentTool(customTools, "spawn_agent", "nested-spawn", { agent: "general", name: "worker", task: "nested initial" });
+            await runAgentTool(customTools, "send_message", "nested-send", { agent_id: workerPath, message: "nested message" });
+          } else if (text === "next root task") {
+            const pending = runAgentTool(customTools, "followup_task", "nested-followup", { agent_id: workerPath, task: "nested followup" });
+            followupQueued.resolve();
+            await pending;
+          } else if (text === "direct") {
+            await runAgentTool(customTools, "send_message", "user-nested-send", { agent_id: workerPath, message: "nested direct" });
+          }
+        }
+        return `done: ${text}`;
+      };
+      return session;
+    };
+    const tools = control.createAgentTools("root-id");
+    await runAgentTool(tools, "spawn_agent", "root-first", { agent: "general", name: "parent", task: "initial" });
+    await waitFor(() => host.rootMessages.some(message => message.path === parentPath && message.kind === "result"), "parent dispatched both tasks");
+    await runAgentTool(tools, "send_message", "root-next", { agent_id: parentPath, message: "next root task" });
+    await followupQueued.promise;
+    workerGate.resolve();
+    const parent = control.list().find(agent => agent.path === parentPath)!;
+    await waitFor(() => childInputs(host, parentPath)?.length === 4, "older worker results return to the parent queue");
+    control.sendFromUser(parent.id, "direct");
+    await waitFor(() => childInputs(host, parentPath)?.length === 6, "unowned worker result returns to the parent");
+    assert.deepEqual(childInputs(host, workerPath), [
+      ["nested initial", parentPath, "root-first"],
+      ["nested message", parentPath, "root-first"],
+      ["nested followup", parentPath, "root-next"],
+      ["nested direct", parentPath, undefined],
+    ]);
+    assert.deepEqual(childInputs(host, parentPath)?.map(([, sender, rootToolCallId]) => [sender, rootToolCallId]), [
+      ["/root", "root-first"], ["/root", "root-next"], [workerPath, "root-first"], [workerPath, "root-first"],
+      ["user", undefined], [workerPath, undefined],
+    ]);
+  });
+
+  it("discards cancelled queued ownership before reusing the child", async () => {
+    const { control, host } = createControl();
+    host.sessionFactory = () => {
+      const session = new FakeSession();
+      session.responder = async (text) => {
+        if (text === "initial") await session.blockUntilReleased();
+        return "done";
+      };
+      return session;
+    };
+    const tools = control.createAgentTools("root-id");
+    await runAgentTool(tools, "spawn_agent", "root-cancelled", { agent: "general", name: "work", task: "initial" });
+    const child = control.list().find(agent => agent.path === "/root/work")!;
+    await waitFor(() => host.sessions.get(child.path)?.prompts.length === 1, "initial task is running");
+    const queued = runAgentTool(tools, "followup_task", "root-discarded", { agent_id: child.id, task: "discarded" });
+    control.cancel(child.id);
+    control.sendFromUser(child.id, "direct after cancel");
+    await queued;
+    await runAgentTool(tools, "followup_task", "root-fresh", { agent_id: child.id, task: "fresh" });
+    assert.deepEqual(childInputs(host, child.path), [
+      ["initial", "/root", "root-cancelled"],
+      ["direct after cancel", "user", undefined],
+      ["fresh", "/root", "root-fresh"],
+    ]);
+  });
+});
 
 it("Browser Host details-only failures mark child steps failed and potentially mutated", async () => {
   const { control } = createControl();

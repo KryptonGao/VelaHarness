@@ -112,6 +112,7 @@ import { parseAiTextRequest, TextAssistService } from "./text-assist";
 import { ConversationStore } from "./conversation-store";
 import { lastAssistantModel, legacyAgentTranscript, recoverLegacyAgents, storedAgentInfo, type StoredAgent } from "./agent-history";
 import { copyBranchAgents, rebaseAgentCheckpoint, type AgentCheckpoint } from "./branch-agents";
+import { attachDelegatedEdits } from "./delegated-edits";
 import { createPersistedSession, lastSentModel, sentModelEntryType } from "./session-persistence";
 import { copyTurnTimings, readTurnTimings, turnTimingEntryType } from "./turn-timing";
 import {
@@ -2370,12 +2371,16 @@ export class AgentRuntime {
   }
 
   /** 恢复界面消息列表(应用重启后渲染层桶是空的,从会话文件重建)。 */
-  getMessages(conversationId: string): TranscriptMessage[] {
+  getMessages(conversationId: string, { includeDelegatedEdits = false } = {}): TranscriptMessage[] {
     const entry = this.conversations.get(conversationId);
     const session = entry?.session ?? null;
     if (!session || !entry) return [];
     const manager = session.sessionManager;
-    return this.decorateMcpTranscript(entry.id, session, transcriptFromProjection(manager.buildSessionProjection(), entry.plans, readTurnTimings(manager.getBranch())));
+    const messages = this.decorateMcpTranscript(entry.id, session, transcriptFromProjection(manager.buildSessionProjection(), entry.plans, readTurnTimings(manager.getBranch())));
+    if (includeDelegatedEdits) {
+      attachDelegatedEdits(messages, entry.storedAgents, agentId => this.getAgentMessages(conversationId, agentId, "owned"));
+    }
+    return messages;
   }
 
   getRecipeEvidence(run: RecipeRun, evidence: RecipeStageEvidence): { label: string; text: string } {
@@ -3466,7 +3471,7 @@ export class AgentRuntime {
           deliverToRoot: (input) => {
             this.deliverAgentMessage(entry, input.message);
           },
-          onAgentEvent: (input) => this.handleAgentPiEvent(input.conversationId, input.agentId, input.event),
+          onAgentEvent: (input) => this.handleAgentPiEvent(input.conversationId, input.agentId, input.event, input.rootToolCallId),
         },
         onChange: (agents) => this.handleAgentsChange(entry, agents),
       });
@@ -3869,7 +3874,7 @@ export class AgentRuntime {
    * 子代理会话事件的翻译：只管自己的运行流，不碰主对话的标题、Goal 和生成统计。
    * 事件带 agentId 发给渲染层，右侧 Agent Pane 据此按 agent 分桶实时渲染。
    */
-  private handleAgentPiEvent(conversationId: string, agentId: string, event: AgentSessionEvent): void {
+  private handleAgentPiEvent(conversationId: string, agentId: string, event: AgentSessionEvent, rootToolCallId?: string): void {
     const emit = (streamEvent: AgentRuntimeStreamEvent): void => {
       const child = this.conversations.get(conversationId)?.control?.getSession(agentId);
       if ((streamEvent.type === "tool_start" || streamEvent.type === "tool_output" || streamEvent.type === "tool_end") && child) {
@@ -3915,7 +3920,7 @@ export class AgentRuntime {
     }
     if (event.type === "tool_execution_start") {
       this.toolStreams.get(`${conversationId}:${agentId}`)?.executed(event.toolCallId);
-      this.agentToolArgs.set(event.toolCallId, event.args);
+      this.agentToolArgs.set(JSON.stringify([conversationId, agentId, event.toolCallId]), event.args);
       emit({
         type: "tool_start",
         toolCallId: event.toolCallId,
@@ -3930,14 +3935,18 @@ export class AgentRuntime {
       return;
     }
     if (event.type === "tool_execution_end") {
-      const args = this.agentToolArgs.get(event.toolCallId);
-      this.agentToolArgs.delete(event.toolCallId);
+      const argsKey = JSON.stringify([conversationId, agentId, event.toolCallId]);
+      const args = this.agentToolArgs.get(argsKey);
+      this.agentToolArgs.delete(argsKey);
+      const isError = toolResultIsError(event.toolName, event.result, event.isError);
+      const attributed = !isError && (event.toolName === "edit" || event.toolName === "write") && rootToolCallId !== undefined;
       emit({
         type: "tool_end",
         toolCallId: event.toolCallId,
         toolName: event.toolName,
-        isError: toolResultIsError(event.toolName, event.result, event.isError),
-        activity: activityFromExecution(event.toolName, args, event.result, toolResultIsError(event.toolName, event.result, event.isError)),
+        isError,
+        ...(attributed ? { rootToolCallId } : {}),
+        activity: activityFromExecution(event.toolName, args, event.result, isError),
       });
     }
   }

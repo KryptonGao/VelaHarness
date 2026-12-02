@@ -220,19 +220,19 @@ export class SessionHost {
       // -1 回到对话开始之前。
       await this.runtime.restoreCheckpoint(id, rawTurn === -1 ? -1 : parseTurnIndex(rawTurn));
       this.hooks.onAgentMutation?.();
-      return { state: this.currentState(), messages: this.runtime.getMessages(id) };
+      return { state: this.currentState(), messages: this.runtime.getMessages(id, { includeDelegatedEdits: true }) };
     });
     ipcMain.handle(IpcChannel.sessionRewind, async (_event, rawId: unknown, rawTurn: unknown) => {
       const id = parseConversationId(rawId, "对话");
       await this.runtime.rewindConversation(id, parseTurnIndex(rawTurn));
       this.hooks.onAgentMutation?.();
-      return { state: this.currentState(), messages: this.runtime.getMessages(id) };
+      return { state: this.currentState(), messages: this.runtime.getMessages(id, { includeDelegatedEdits: true }) };
     });
     ipcMain.handle(IpcChannel.sessionTrace, (_event, rawId: unknown) => this.runtime.getTrace(parseConversationId(rawId, "对话")));
     ipcMain.handle(IpcChannel.sessionUsage, (_event, rawId: unknown) => this.runtime.getTraceUsage(parseConversationId(rawId, "对话")));
     ipcMain.handle(IpcChannel.sessionTraceDetails, (_event, rawId: unknown, rawNode: unknown) => this.runtime.getTraceDetails(parseConversationId(rawId, "对话"), parseId(rawNode, "轨迹节点")));
     ipcMain.handle(IpcChannel.sessionMessages, (_event, rawId: unknown) => {
-      return this.runtime.getMessages(parseConversationId(rawId, "对话"));
+      return this.runtime.getMessages(parseConversationId(rawId, "对话"), { includeDelegatedEdits: true });
     });
     ipcMain.handle(IpcChannel.sessionSummarizeThinking, (_event, raw: unknown) => {
       return this.runtime.summarizeThinking(parseThinkingSummaryInput(raw));

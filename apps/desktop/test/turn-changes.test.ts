@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ToolTrace } from "@vela/shared";
-import type { UiMessage } from "../src/renderer/hooks/useSession.ts";
-import { changesByFinalMessage, summarizeTurnChanges } from "../src/renderer/components/turn-changes.ts";
+import { applyStreamEvent, sanitizeAgentEvent, toUiMessage, type UiMessage } from "../src/renderer/hooks/useSession.ts";
+import { createDelegatedEditQueue } from "../src/renderer/hooks/delegated-edits.ts";
+import { changesByFinalMessage, createLiveChangesSelector, summarizeTurnChanges } from "../src/renderer/components/turn-changes.ts";
+import { lastTurnChanges } from "../src/renderer/components/workspace-changes.ts";
 
 function tool(id: string, path: string, diff: string, status: ToolTrace["status"] = "done"): ToolTrace {
   return { id, name: "edit", status, activity: { path, diff } };
@@ -25,6 +27,58 @@ describe("turn change summary", () => {
       added: 2,
       removed: 1,
     });
+  });
+
+  it("collects late child edits in the dispatching turn and counts a shared path once", () => {
+    const queue = createDelegatedEditQueue();
+    const spawn: ToolTrace = { id: "spawn", name: "spawn_agent", status: "done", activity: {} };
+    const followup: ToolTrace = { id: "followup", name: "followup_task", status: "running", activity: {} };
+    const messages = [message("u1", "user"), message("a1", "assistant", [tool("root", "/repo/a.ts", "-1 old"), spawn]),
+      message("u2", "user"), message("a2", "assistant", [followup])];
+    const result = (rootToolCallId: string, path: string, diff: string, toolCallId = "local-id") => sanitizeAgentEvent({ type: "tool_end", toolName: "write",
+      toolCallId, isError: false, activity: { path, diff }, rootToolCallId })!;
+    const first = result("spawn", "./a.ts", "+1 child");
+    queue.record("chat", "child", first);
+    queue.record("chat", "child", first);
+    queue.record("chat", "nested", result("spawn", "/repo/b.ts", "+1 nested"));
+    queue.record("chat", "child", result("followup", "c.ts", "+1 later", "later"));
+    const updated = queue.apply("chat", messages);
+    assert.equal(updated[0], messages[0]);
+    assert.equal(spawn.delegatedEdits, undefined);
+    const card = changesByFinalMessage(updated, true, "/repo").get("a1");
+    assert.deepEqual(card, { files: [
+      { path: "a.ts", added: 1, removed: 1, diffs: ["-1 old", "+1 child"] },
+      { path: "b.ts", added: 1, removed: 0, diffs: ["+1 nested"] },
+    ], added: 2, removed: 1 });
+    assert.deepEqual(lastTurnChanges(updated, true, "/repo"), card);
+    const select = createLiveChangesSelector();
+    const live = select(updated.slice(3), "/repo");
+    assert.deepEqual(live?.files.map(file => file.path), ["c.ts"]);
+    assert.equal(select([{ tools: [...updated[3]!.tools] }], "/repo"), live);
+    const finished = applyStreamEvent({ chat: updated }, { type: "tool_end", conversationId: "chat", toolCallId: "followup",
+      toolName: "followup_task", isError: false, activity: {} }).chat!;
+    assert.deepEqual(changesByFinalMessage(finished, false, "/repo").get("a2"), live);
+  });
+
+  it("reconciles edits arriving before history without duplicating restored results or crossing chats/rewinds", () => {
+    const queue = createDelegatedEditQueue();
+    const edit = { type: "tool_end", rootToolCallId: "spawn", toolName: "edit", toolCallId: "edit", isError: false, activity: { path: "a.ts" } } as const;
+    for (const event of [{ ...edit, isError: true }, { ...edit, toolName: "read" }, { ...edit, activity: {} },
+      { ...edit, rootToolCallId: undefined }, { ...edit, type: "tool_start" as const }]) assert.equal(queue.record("chat", "child", event), false);
+    assert.equal(queue.record("chat", "child", edit), true);
+    const empty: UiMessage[] = [];
+    assert.equal(queue.apply("chat", empty), empty);
+    const restored = [toUiMessage({ id: "answer", role: "assistant", thinking: "", text: "done", timestamp: 1, tools: [{ id: "spawn",
+      name: "spawn_agent", status: "done", activity: {}, delegatedEdits: [{ agentId: "child", toolCallId: "edit", path: "a.ts" }] }] })];
+    queue.record("chat", "second", { ...edit, activity: { path: "second.ts" } });
+    assert.equal(queue.apply("other", restored), restored);
+    const merged = queue.apply("chat", restored);
+    assert.deepEqual(merged[0]!.tools[0]!.delegatedEdits?.map(item => item.path), ["a.ts", "second.ts"]);
+    queue.record("chat", "child", edit);
+    assert.equal(queue.apply("chat", merged), merged);
+    queue.record("chat", "obsolete", edit);
+    queue.clear("chat");
+    assert.equal(queue.apply("chat", restored), restored);
   });
 
   it("carries consecutive interruptions into exactly one completed card", () => {

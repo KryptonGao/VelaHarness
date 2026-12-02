@@ -1,6 +1,6 @@
 import { buildTurnOutcome, type ToolTrace, type TurnOutcome } from "@vela/shared";
 import type { UiMessage } from "../hooks/useSession";
-import { summarizeTurnChanges, type TurnChanges } from "./turn-changes";
+import { isCompletedFileEdit, summarizeTurnChanges, type TurnChanges } from "./turn-changes";
 
 export interface AcceptanceRequest {
   /** 本轮最后一条 assistant 消息的 ID。 */
@@ -28,7 +28,7 @@ export function outcomeByFinalMessage(
       const hasFacts = outcome.items.some(item => item.changes.length > 0 || item.evidence.length > 0)
         || outcome.unattributed.files.length > 0 || outcome.unattributed.verifications.length > 0;
       if (submission || hasFacts) {
-        const changes = summarizeTurnChanges(tools, workspaceRoot);
+        const changes = summarizeTurnChanges(tools.filter(isCompletedFileEdit), workspaceRoot);
         // 现有 review 快照会保留文件的附加字段，用它关联同一文件里的多次编辑。
         if (changes) for (const file of changes.files) {
           const matching = outcome.items.flatMap(item => item.changes).concat(outcome.unattributed.files).find(change => change.path === file.path);
