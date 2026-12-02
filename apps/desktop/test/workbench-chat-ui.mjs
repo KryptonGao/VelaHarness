@@ -116,10 +116,13 @@ if (!process.versions.electron) {
       await until("!document.querySelector('.window-toast')");
       console.log('PASS centered stacked errors, focus, close, archive actions, settings navigation, modal handoff and automatic dismissal');
       await win.loadFile(join(temporary, 'index.html'), { query: { liveChanges: '1' } });
-      await until("document.querySelector('.run-status') && document.querySelector('.composer-change-summary')");
-      const compactRunGap = `Math.abs(document.querySelector('.composer-change-summary').getBoundingClientRect().top - document.querySelector('.run-status').getBoundingClientRect().bottom - 8) <= 1`;
-      await until(compactRunGap);
+      await until("document.querySelector('.run-todo') && document.querySelector('.run-status') && document.querySelector('.composer-change-summary')");
+      const gapBetween = (above, below) => `Math.round(document.querySelector('${below}').getBoundingClientRect().top - document.querySelector('${above}').getBoundingClientRect().bottom)`;
+      const rowGap = await evaluate("Math.round(parseFloat(getComputedStyle(document.querySelector('.chat-message-surface')).rowGap))");
+      assert.equal(await evaluate(gapBetween('.assistant-live-turn', '.run-todo')), rowGap, 'The checklist follows a short reply at the normal message spacing');
       assert.equal(await evaluate("document.querySelector('.chat-scroll-area').scrollTop"), 0);
+      await capture('short-live-run');
+      const compactRunGap = `Math.abs(${gapBetween('.run-status', '.composer-change-summary')} - 8) <= 1`;
       await evaluate("document.querySelector('.assistant-live-turn').style.minHeight = '1200px'");
       await until(`document.querySelector('.chat-scroll-area').scrollTop > 0 && (${compactRunGap})`);
       const dockHeight = await evaluate("document.querySelector('.chat-dock-wrapper').offsetHeight");

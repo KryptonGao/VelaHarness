@@ -57,7 +57,12 @@ const titlebarHistory = (id: string): TranscriptMessage[] => [
 if (params.has("titlebar")) messages.set(active, titlebarHistory(active));
 if (params.has("liveChanges")) {
   Object.assign(sessions.get(active)!, { status: "streaming", turnStartedAt: Date.now() });
-  messages.get(active)![1].tools.push({ id: "edit", name: "edit", status: "done", activity: { path: "chat.ts", diff: "+1 updated" } });
+  messages.get(active)![1].tools.push(
+    { id: "todos", name: "update_todos", status: "done", activity: { plan: [
+      { text: "修改文件", status: "completed" }, { text: "验证修改", status: "in_progress" },
+    ] } },
+    { id: "edit", name: "edit", status: "done", activity: { path: "chat.ts", diff: "+1 updated" } },
+  );
 }
 const calls: { name: string; id?: string; text?: string; images?: ImageAttachment[]; options?: unknown }[] = [];
 const conflictListeners = new Set<() => void>();
