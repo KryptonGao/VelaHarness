@@ -19,6 +19,7 @@ async function until(check: () => any, label: string) {
 const clients = new Set<any>();
 const source = join(temporary, 'fixture.js');
 writeFileSync(source, 'window.fixtureVersion="one";document.querySelector("#hmr").textContent="one";');
+const viewportColors = { background: [200, 40, 200], button: [24, 208, 24] };
 let base = '';
 const server = createServer((req, res) => {
   if (req.url === '/fail') { req.socket.destroy(); return; }
@@ -38,6 +39,17 @@ const server = createServer((req, res) => {
     <div id="host"></div>
     <script>document.querySelector('#host').attachShadow({mode:'open'}).innerHTML='<span id="lab">Shadow label</span><button aria-labelledby="lab">x</button>';
     setTimeout(()=>{document.querySelector('#late-host').innerHTML='<b id="late">Arrived</b>'},200);</script>`);
+    return;
+  }
+  if (req.url === '/viewport') {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(`<!doctype html><title>Viewport fixture</title><style>
+    html { background: rgb(${viewportColors.background.join(', ')}); }
+    body { margin: 0; }
+    button { position: fixed; right: 16px; bottom: 16px; width: 120px; height: 32px;
+      appearance: none; border: 0; background: rgb(${viewportColors.button.join(', ')}); }
+    @media (max-width: 600px) { button { right: auto; left: 16px; } }
+    </style><button onclick="window.viewportClicks++">Viewport action</button><script>window.viewportClicks=0;</script>`);
     return;
   }
   if (req.url === '/many') {
@@ -102,8 +114,35 @@ async function run() {
     win.webContents.send('fixture:state', state);
   });
   const renderer = join(temporary, 'renderer.html');
-  writeFileSync(renderer, `<!doctype html><style>html,body{margin:0}webview{width:1024px;height:768px}</style><script>
-  const views=new Map();window.fixture.subscribe(state=>{for(const tab of state.tabs){if(views.has(tab.id))continue;const v=document.createElement('webview');v.setAttribute('partition','${partition}');v.src='about:blank';views.set(tab.id,v);v.addEventListener('dom-ready',()=>window.fixture.bind(tab.id,v.getWebContentsId()));document.body.append(v)}for(const [id,v] of views)if(!state.tabs.some(t=>t.id===id)){v.remove();views.delete(id)}});
+  writeFileSync(renderer, `<!doctype html><style>
+  html,body { margin: 0; }
+  .panel { position: relative; width: 1024px; height: 768px; }
+  .panel > webview { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+  </style><script>
+  const panels = new Map();
+  window.fixture.subscribe(state => {
+    for (const tab of state.tabs) {
+      let panel = panels.get(tab.id);
+      if (!panel) {
+        const element = document.createElement('div');
+        element.className = 'panel';
+        const view = document.createElement('webview');
+        view.setAttribute('partition', '${partition}');
+        view.src = 'about:blank';
+        view.addEventListener('dom-ready', () => window.fixture.bind(tab.id, view.getWebContentsId()));
+        panel = { element, view };
+        panels.set(tab.id, panel);
+        element.append(view);
+        document.body.append(element);
+      }
+      const override = tab.viewportOverride;
+      panel.view.style.width = override ? override.width + 'px' : '';
+      panel.view.style.height = override ? override.height + 'px' : '';
+    }
+    for (const [id, panel] of panels) {
+      if (!state.tabs.some(tab => tab.id === id)) { panel.element.remove(); panels.delete(id); }
+    }
+  });
   </script>`);
   await win.loadFile(renderer);
   const command = (input: any) => host.command(win.id, win.webContents, true, input);
@@ -285,6 +324,76 @@ async function run() {
   await check(`var navRef=(await tab.snapshot()).text.match(/\\[([^\\]]+)\\] textbox Username/)[1];await tab.goto(${JSON.stringify(base + '/next')});await tab.query({ref:navRef}).click();`, /STALE_REF/);
   await check(`await tab.goto(${JSON.stringify(base + '/fail')});`, /ERR_|load|failed/i);
   await check(`await tab.goto(${JSON.stringify(base)});nodeRepl.write(await tab.title());`, /Browser use fixture/);
+  const viewportRun = async (code: string) => {
+    const result = await execute(code);
+    assert.equal(result.isError, false, text(result));
+    return result;
+  };
+  const viewportUrl = JSON.stringify(base + '/viewport');
+  await viewportRun(`var otherViewportTab=await browser.tabs.open('about:blank');await otherViewportTab.goto(${viewportUrl});await tab.goto(${viewportUrl});`);
+  type Size = { width: number; height: number };
+  const viewportProbe = JSON.stringify(`({ size: { width: innerWidth, height: innerHeight }, dpr: devicePixelRatio,
+    compact: matchMedia('(max-width: 600px)').matches, buttonLeft: document.querySelector('button').getBoundingClientRect().left,
+    clicks: window.viewportClicks })`);
+  const readViewport = async (target: 'tab' | 'otherViewportTab', capture = false) => {
+    const result = await viewportRun(`nodeRepl.write({ snapshot: (await ${target}.snapshot()).viewport, page: await ${target}.evaluate(${viewportProbe}) });${capture ? `nodeRepl.emitImage(await ${target}.screenshot());` : ''}`);
+    const { snapshot, page: { size, dpr, compact, buttonLeft, clicks } } = JSON.parse(text(result)) as {
+      snapshot: Size; page: { size: Size; dpr: number; compact: boolean; buttonLeft: number; clicks: number };
+    };
+    assert.deepEqual(snapshot, size, `${target} snapshot reports CSS viewport dimensions`);
+    assert.equal(compact, size.width <= 600, `${target} media query follows the viewport`);
+    assert.equal(buttonLeft, compact ? 16 : size.width - 136, `${target} button follows responsive layout`);
+    if (capture) {
+      const image = result.content.find(item => item.type === 'image');
+      assert.ok(image && image.mimeType === 'image/png', `${target} emits a PNG screenshot`);
+      const png = nativeImage.createFromBuffer(Buffer.from(image.data, 'base64'));
+      const pixels = png.getSize();
+      assert.deepEqual(pixels, { width: Math.round(size.width * dpr), height: Math.round(size.height * dpr) },
+        `${target} screenshot dimensions reflect the viewport at native DPR`);
+      const bitmap = png.toBitmap({ scaleFactor: 1 });
+      const assertPixel = (x: number, y: number, color: number[], label: string) => {
+        const offset = (Math.floor(y * dpr) * pixels.width + Math.floor(x * dpr)) * 4;
+        const actual = [...bitmap.subarray(offset, offset + 4)];
+        assert.ok(color.every((channel, index) => Math.abs(actual[index] - channel) <= 8) && actual[3] === 255,
+          `${target} ${pixels.width}x${pixels.height} screenshot ${label} at CSS (${x}, ${y}): got ${actual}, expected ${color},255`);
+      };
+      assertPixel(size.width - 4, size.height - 4, viewportColors.background, 'bottom-right background');
+      assertPixel(buttonLeft + 104, size.height - 24, viewportColors.button, 'bottom edge button');
+    }
+    return { size, dpr, clicks };
+  };
+  const natural = await readViewport('tab');
+  const otherNatural = await readViewport('otherViewportTab');
+  const narrow = { width: 392, height: 520 };
+  await viewportRun(`await tab.viewport.set(${JSON.stringify(narrow)});await tab.query({role:'button',name:'Viewport action'}).click();`);
+  const narrowClicked = { ...natural, size: narrow, clicks: 1 };
+  assert.deepEqual(await readViewport('tab', true), narrowClicked, 'narrow viewport reflects set and accepts locator input');
+  for (const invalid of ['{width:0,height:520}', '{width:392,height:-1}', '{width:NaN,height:520}', '{width:392,height:Infinity}']) {
+    const rejected = await viewportRun(`try { await tab.viewport.set(${invalid}); nodeRepl.write('accepted'); } catch (error) { nodeRepl.write(error.code); }`);
+    assert.equal(text(rejected), 'INVALID_ARGUMENT', `rejects viewport size ${invalid}`);
+    assert.deepEqual(await readViewport('tab'), narrowClicked, `invalid size ${invalid} preserves viewport`);
+  }
+  const large = { width: 1200, height: 860 };
+  assert.ok(large.width > natural.size.width && large.height > natural.size.height, 'large override exceeds the natural guest surface');
+  await viewportRun(`await tab.viewport.set(${JSON.stringify(large)});await tab.mouse.click(${large.width - 32},${large.height - 32});`);
+  const largeClicked = { ...natural, size: large, clicks: 2 };
+  assert.deepEqual(await readViewport('tab', true), largeClicked, 'large viewport renders and accepts input beyond the natural surface');
+  assert.deepEqual(await readViewport('otherViewportTab'), otherNatural, 'viewport override is isolated to its tab');
+
+  const latestNatural: Size = await win.webContents.executeJavaScript(`(() => {
+    const { element } = panels.get('manual');
+    Object.assign(element.style, { width: '856px', height: '640px' });
+    const { width, height } = element.getBoundingClientRect();
+    return { width, height };
+  })()`);
+  assert.notDeepEqual(latestNatural, natural.size, 'the panel resizes independently of the active override');
+  await command({ type: 'viewport', tabId: 'manual', ...latestNatural });
+  assert.deepEqual(await readViewport('tab'), largeClicked, 'natural resize does not replace the active override');
+  await viewportRun(`await tab.viewport.reset();await tab.mouse.click(${latestNatural.width - 32},${latestNatural.height - 32});`);
+  assert.deepEqual(await readViewport('tab', true), { ...natural, size: latestNatural, clicks: 3 }, 'reset restores the latest natural size and input');
+  assert.deepEqual(await readViewport('otherViewportTab'), otherNatural, 'reset does not affect the other tab');
+  await viewportRun(`await browser.tabs.close(otherViewportTab.id);`);
+  console.log('PASS viewport responsive layout/screenshot/input/validation/isolation/latest natural reset');
   const pending = execute(`await tab.evaluate('new Promise(()=>{})')`);
   await pause(100); const closeStart = Date.now();
   await command({ type: 'close', tabId: 'manual' });

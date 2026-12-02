@@ -4,10 +4,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { app, BrowserWindow, session, webContents } from "electron";
+import { app, BrowserWindow, nativeImage, session, webContents } from "electron";
 import { registerUiBrowserSecurity } from "../src/main/browser-security.ts";
 import { browserChildTabs, windowForBrowserPage } from "../src/main/browser-child-tabs.ts";
 import { registerBrowserWebAuthn } from "../src/main/browser-webauthn.ts";
+import { BrowserCdp } from "../src/main/browser-cdp.ts";
+import { BrowserHost } from "../src/main/browser-host.ts";
 
 const temporary = process.env.VELA_AUTH_SMOKE_TEMP ?? mkdtempSync(join(tmpdir(), "vela-browser-auth-"));
 app.setPath("userData", join(temporary, "profile"));
@@ -73,21 +75,32 @@ async function run() {
         return { response: 1, checkboxChecked: false };
       },
     });
+    const host = new BrowserHost(contents => new BrowserCdp(contents), browserSession);
+    host.registerWindow(win.id, win.webContents);
+    const command = input => host.command(win.id, win.webContents, true, input);
+    await command({ type: 'activate', conversationId: 'auth' });
     const popups = [], children = [];
     registerUiBrowserSecurity(win.webContents, undefined, options => {
       const popup = new BrowserWindow({ ...options, show: false, parent: win });
       popups.push(popup); children.push({ kind: 'new-window', webContents: popup.webContents, destroy: () => popup.destroy() });
       return popup;
     }, browserChildTabs(win, {
-      canOpenChildTab: () => true,
-      adoptChildTab: (_opener, contents, foreground) => children.push({ kind: foreground ? 'foreground-tab' : 'background-tab',
-        webContents: contents, destroy: () => contents.close() }),
+      canOpenChildTab: opener => host.canOpenChildTab(opener),
+      adoptChildTab: (opener, contents, foreground, place) => {
+        host.adoptChildTab(opener, contents, foreground, place);
+        const tab = host.registry.list(win.id).find(record => record.guestId === contents.id);
+        children.push({ kind: foreground ? 'foreground-tab' : 'background-tab', webContents: contents, tabId: tab.id,
+          destroy: () => contents.close() });
+      },
     }));
     const renderer = join(temporary, "fixture.html");
     writeFileSync(renderer, '<webview partition="persist:vela-ui-browser" src="about:blank" allowpopups style="width:800px;height:600px"></webview>');
     await win.loadFile(renderer);
     await until(() => webContents.getAllWebContents().some(w => w.getType() === "webview"), "guest attachment");
     const guest = webContents.getAllWebContents().find(w => w.getType() === "webview");
+    host.registerGuest(win.id, guest);
+    await command({ type: 'open', id: 'opener' });
+    await command({ type: 'bind', tabId: 'opener', guestId: guest.id });
     await guest.loadURL(base);
     const open = async (url, name = "auth") => {
       const count = popups.length;
@@ -139,9 +152,95 @@ async function run() {
     assert.equal(loginTab.kind, 'foreground-tab'); assert.equal(popups.length, windowsBefore);
     await until(() => loginTab.webContents.getURL() === providerBase + '/' && !loginTab.webContents.isLoading(), 'tab loaded');
     assert.equal(await loginTab.webContents.executeJavaScript('!!opener'), true);
+
+    const nativeView = win.contentView.children.find(view => view.webContents === loginTab.webContents);
+    assert.ok(nativeView);
+    const expectViewport = async ({ width, height }) => {
+      await until(async () => {
+        const actual = await loginTab.webContents.executeJavaScript('[innerWidth, innerHeight]');
+        return actual[0] === width && actual[1] === height;
+      }, `native layout viewport ${width}×${height}`);
+    };
+    const context = { windowId: win.id, conversationId: 'auth', agentId: 'agent', turnId: 'turn', invocationId: 'viewport' };
+    const finish = host.beginInvocation(context);
+    const invoke = (method, ...args) => host.invoke(context, method, loginTab.tabId, args);
+    const place = bounds => command({ type: 'place-native', tabId: loginTab.tabId, bounds });
+    assert.equal(nativeView.getVisible(), false);
+    win.webContents.setZoomFactor(1.5);
+    loginTab.webContents.setZoomFactor(1.25);
+    const panel = { x: 0, y: 36, width: 200, height: 150 };
+    const panelDip = { x: 0, y: 54, width: 300, height: 225 };
+    const fitting = { width: 160, height: 120 };
+    const fittingDip = { x: 50, y: 91, width: 200, height: 150 };
+    await place(panel);
+    await invoke('viewport.set', fitting);
+    await expectViewport(fitting);
+    assert.deepEqual(nativeView.getBounds(), fittingDip);
+    assert.equal(nativeView.getVisible(), true);
+    assert.equal(loginTab.webContents.isFocused(), false);
+
+    const fixed = { width: 732, height: 496 };
+    const fixedDip = { x: 0, y: 0, width: 915, height: 620 };
+    await invoke('viewport.set', fixed);
+    assert.deepEqual(nativeView.getBounds(), fixedDip);
+    assert.equal(nativeView.getVisible(), false);
+    assert.equal(loginTab.webContents.isFocused(), false);
+    try {
+      await expectViewport(fixed);
+      const dpr = await loginTab.webContents.executeJavaScript(`(() => {
+        document.body.style.overflow = 'hidden';
+        document.body.insertAdjacentHTML('beforeend',
+          '<div style="position:fixed;right:0;bottom:0;width:24px;height:24px;background:#f0f"></div>' +
+          '<button id="far-input" aria-label="Far input" style="position:absolute;left:672px;top:436px;width:24px;height:24px;border:0;padding:0;background:#0ff"></button>');
+        window.farInput = null;
+        document.querySelector('#far-input').addEventListener('click', event => {
+          window.farInput = { trusted: event.isTrusted, column: event.clientX, row: event.clientY };
+        });
+        return devicePixelRatio;
+      })()`);
+      const expectScreenshot = async () => {
+        await until(async () => {
+          const { data } = await invoke('screenshot');
+          const png = nativeImage.createFromBuffer(Buffer.from(data, "base64"));
+          const { width, height } = png.getSize();
+          if (width !== Math.round(fixed.width * dpr) || height !== Math.round(fixed.height * dpr)) return false;
+          const bitmap = png.toBitmap({ scaleFactor: 1 });
+          const pixel = (column, row) => {
+            const offset = (Math.floor(row * dpr) * width + Math.floor(column * dpr)) * 4;
+            return bitmap.subarray(offset, offset + 4).toString("hex");
+          };
+          return pixel(fixed.width - 12, fixed.height - 12) === "ff00ffff" && pixel(684, 448) === "ffff00ff";
+        }, "full native CDP screenshot with fixed and absolute far-edge markers beyond the panel");
+      };
+      await expectScreenshot();
+      await expectViewport(fixed);
+      assert.deepEqual(nativeView.getBounds(), fixedDip);
+      assert.equal(nativeView.getVisible(), false);
+      assert.equal(loginTab.webContents.isFocused(), false);
+      const point = { x: 684, y: 448 };
+      await invoke('mouse.click', point.x, point.y);
+      await until(() => loginTab.webContents.executeJavaScript('!!window.farInput'), "CDP input beyond the panel in the hidden native tab");
+      assert.deepEqual(await loginTab.webContents.executeJavaScript('window.farInput'), { trusted: true, column: point.x, row: point.y });
+      assert.equal(nativeView.getVisible(), false);
+      await place(null);
+      await invoke('viewport.reset');
+      await expectViewport({ width: 240, height: 180 });
+      assert.equal(nativeView.getVisible(), false);
+      await place(panel);
+      assert.deepEqual(nativeView.getBounds(), panelDip);
+      await place({ ...panel, width: 250 });
+      await expectViewport({ width: 300, height: 180 });
+      await place(null);
+      assert.equal(nativeView.getVisible(), false);
+    } finally { finish(); }
+    loginTab.webContents.setZoomFactor(1);
+    win.webContents.setZoomFactor(1);
+    console.log("PASS native tab centered preview, oversized hidden bounds, full CDP screenshot and input, hidden resize and auto reset");
+
     await loginTab.webContents.executeJavaScript(`location.href=${JSON.stringify(providerBase + '/authorize')}`);
     await until(() => guest.executeJavaScript("received.filter(e=>e.data.type==='authenticated').length === 2 && tabLogin.closed"), 'tab login callback and self-close');
     assert.equal(loginTab.webContents.isDestroyed(), true);
+    assert.equal(win.contentView.children.includes(nativeView), false);
     console.log("PASS target=_blank form POST and script-opened tab preserve request body, opener messaging and close");
 
     const guarded = await open(base + "/guard", "guarded");

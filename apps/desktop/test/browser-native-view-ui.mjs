@@ -42,6 +42,7 @@ if (!process.versions.electron) {
       }
       globalThis.fixture = { commands,
         confirmOwner: activeConversationId => publish({ activeConversationId }),
+        setViewport: viewportOverride => publish({ tabs: snapshot.tabs.map(tab => tab.id === "native" ? { ...tab, viewportOverride } : tab) }),
         setError: error => publish({ tabs: snapshot.tabs.map(tab => tab.id === "native" ? { ...tab, error } : tab) }),
         render: (id = "native", visible = true) => flushSync(() => root.render(<Fixture id={id} visible={visible} />)),
         unmount: () => flushSync(() => root.unmount()) };
@@ -94,6 +95,11 @@ if (!process.versions.electron) {
     await js('fixture.confirmOwner("owner")');
     await last(nativeBounds);
     await last(null, "other");
+    await js('fixture.setViewport({width:1200,height:900})');
+    assert.match(await js('document.querySelector(".browser-guest-frame[role=status]").textContent'), /1200 × 900/);
+    await js('fixture.setViewport({width:200,height:300})');
+    assert.equal(await js('document.querySelector(".browser-guest-frame[role=status]")'), null);
+    await js('fixture.setViewport(undefined)');
     assert.equal(await js('document.querySelectorAll("webview").length'), 1);
     assert.equal(await js('document.querySelector("#native .browser-empty, #native .browser-annotate") === null'), true);
     assert.equal(await js('!!document.querySelector("#dom .browser-empty") && !!document.querySelector("#dom .browser-annotate")'), true);

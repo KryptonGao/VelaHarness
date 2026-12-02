@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, dialog, session, webContents, WebContentsView } from "electron";
+import { app, BrowserWindow, dialog, nativeImage, session, webContents, WebContentsView } from "electron";
 
 const temporary = mkdtempSync(join(tmpdir(), "vela-browser-smoke-"));
 const electronData = join(temporary, "electron");
@@ -319,6 +319,31 @@ async function run() {
       await until(() => evaluate("!!document.querySelector('.browser-agent-pointer.is-idle')"), 'Agent pointer returns to idle');
       assert.equal(await evaluate("document.querySelector('.browser-agent-pointer')===window.__cursorPointer && !document.querySelector('.browser-agent-feedback')"), true);
       assert.equal(guest.isDestroyed(), false);
+
+      const natural = await guest.executeJavaScript('({width:innerWidth,height:innerHeight})');
+      const fixed = { width: 1280, height: 900 };
+      cursorTab.viewportOverride = fixed;
+      win.webContents.send('browser:state', cursorState);
+      await until(() => guest.executeJavaScript('innerWidth === 1280 && innerHeight === 900'), 'fixed guest layout');
+      const preview = await evaluate(`(() => {
+        const frame = document.querySelector('.browser-guest-frame[aria-hidden="false"]');
+        const panel = document.querySelector('[data-browser-viewport]').getBoundingClientRect();
+        const rect = frame.querySelector('webview').getBoundingClientRect();
+        return {width: rect.width, height: rect.height, panelWidth: panel.width, panelHeight: panel.height};
+      })()`);
+      assert.ok(preview.width <= preview.panelWidth + 1 && preview.height <= preview.panelHeight + 1);
+      assert.ok(preview.width < fixed.width && Math.abs(preview.width / preview.height - fixed.width / fixed.height) < 0.01);
+      await guest.executeJavaScript(`document.body.insertAdjacentHTML('beforeend','<div id="viewport-marker" style="position:fixed;bottom:0;right:0;width:32px;height:32px;background:red"></div>')`);
+      const screenshot = await adapter.call('screenshot');
+      const dpr = await guest.executeJavaScript('devicePixelRatio');
+      assert.deepEqual([screenshot.width, screenshot.height], [Math.round(fixed.width * dpr), Math.round(fixed.height * dpr)]);
+      const png = nativeImage.createFromBuffer(Buffer.from(screenshot.data, 'base64'));
+      assert.deepEqual([...png.toBitmap({ scaleFactor: 1 }).subarray(-4)], [0, 0, 255, 255], 'scaled preview paints the entire guest');
+      await guest.executeJavaScript(`document.querySelector('#viewport-marker').remove()`);
+      delete cursorTab.viewportOverride;
+      win.webContents.send('browser:state', cursorState);
+      await until(() => guest.executeJavaScript(`innerWidth === ${natural.width} && innerHeight === ${natural.height}`), 'restore panel layout');
+      console.log('PASS fixed layout, aspect-correct panel preview, full-viewport screenshot and reset');
     } finally { adapter.dispose(); }
     console.log("PASS persistent Agent pointer, smooth movement, click/type/scroll feedback, input passthrough, reduced motion and stop retention");
 
