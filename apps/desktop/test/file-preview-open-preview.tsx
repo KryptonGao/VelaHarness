@@ -30,10 +30,19 @@ window.vela!.setShortcuts = async () => {};
 window.vela!.getContextLimit = async () => ({ ...defaultContextLimitSettings });
 window.vela!.getTaskBudget = async () => ({ ...defaultTaskBudgetSettings });
 window.vela!.getIntelligentUi = async () => ({ preference: "auto", microApps: false });
-window.vela!.listWorkspaceFiles = async () => ({ root: "/projects/VelaHarness", files });
+const root = "/projects/VelaHarness";
+window.vela!.getGitStatus = async () => ({
+  workspace: root, repo: { root, name: "VelaHarness", remoteUrl: null, subdir: null, empty: false },
+  branch: "main", upstream: null, ahead: 0, behind: 0, detached: false,
+  files: [{ path: "fourth.txt", oldPath: null, status: "modified", indexStatus: null, worktreeStatus: "modified",
+    addedLines: 1, deletedLines: 0, indexAddedLines: 0, indexDeletedLines: 0, worktreeAddedLines: 1, worktreeDeletedLines: 0 }],
+  addedLines: 1, deletedLines: 0, lastFetchAt: null, operation: null, remotes: [],
+  identity: { name: null, email: null, configured: false },
+});
+window.vela!.listWorkspaceFiles = async () => ({ root, files });
 window.vela!.readWorkspaceFile = async path => {
   reads.push(path);
-  const file = { path, absolutePath: `/projects/VelaHarness/${path}`, size: 1, truncated: false };
+  const file = { path, absolutePath: `${root}/${path}`, size: 1, truncated: false };
   if (path === "unreadable.dat") return { ...file, kind: "binary", content: null };
   if (path === "image.png") return { ...file, kind: "image", content: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==" };
   let content = path === examplePath

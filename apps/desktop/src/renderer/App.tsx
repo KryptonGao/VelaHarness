@@ -1323,7 +1323,6 @@ export function App() {
                         onExecutePlan={(strategy) => void session.executePlan(strategy)}
                         initialDiffPath={changesState?.initialPath ?? null}
                         initialDiffPathRequestKey={changesState?.requestKey ?? 0}
-                        onShowDiff={openChanges}
                         onAcceptanceDiff={onAcceptanceDiff}
                         races={workspaceRaces}
                         backgroundShells={session.backgroundShells}

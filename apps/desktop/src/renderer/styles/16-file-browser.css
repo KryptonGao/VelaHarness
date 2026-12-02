@@ -215,27 +215,12 @@
   margin: 0 2px;
   background: var(--border-subtle);
 }
-.preview-actions-group .preview-view-toggle,
-.preview-actions-group .preview-action-pill {
+.preview-actions-group .preview-view-toggle {
   margin-right: 2px;
 }
 .sidebar-right .preview-actions-group .icon-btn-ghost:disabled {
   opacity: 0.4;
   cursor: default;
-}
-.preview-action-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  border: none;
-  padding: 4px 10px;
-  border-radius: var(--radius-md);
-  font-size: calc(15px * var(--ui-scale));
-  color: var(--accent-blue);
-  background: var(--bg-card-blue);
-}
-.preview-action-pill:hover {
-  background: var(--accent-tint-strong);
 }
 .preview-view-toggle {
   display: flex;

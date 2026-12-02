@@ -251,10 +251,10 @@ if (!process.versions.electron) {
         const actions = bar.querySelector('.preview-actions-group');
         const crumbs = bar.querySelector('.preview-breadcrumbs-text');
         return { buttons: [...actions.querySelectorAll('button')].map(button => button.getAttribute('aria-label')),
-          freeSpace: actions.firstElementChild.getBoundingClientRect().left - crumbs.getBoundingClientRect().right,
+          freeSpace: actions.querySelector('button').getBoundingClientRect().left - crumbs.getBoundingClientRect().right,
           gap: parseFloat(getComputedStyle(bar).columnGap) };
       })()`);
-      assert.deepEqual(toolbar.buttons, ['用默认应用打开', '文件树']);
+      assert.deepEqual(toolbar.buttons, ['用默认应用打开', '文件树'], 'Modified files must not add a diff action to the preview toolbar');
       assert.ok(Math.abs(toolbar.freeSpace - toolbar.gap) <= 1, 'Breadcrumbs fill the space up to the first action');
       await wheelThroughHeader(tree, true);
       assert.ok(await evaluate(`document.querySelector('${code}').scrollTop > 100`), "Tree wheel must not reset source scroll");

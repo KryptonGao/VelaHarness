@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ProjectApi } from "../../hooks/useProject";
 import { CodePane } from "./CodePane";
 import { ExplorerPane } from "./ExplorerPane";
@@ -12,12 +12,10 @@ import { Icon } from "../icons";
 
 export function FilePreviewView({
   project,
-  onShowDiff,
   commentConversationId,
   onCommentAdded,
 }: {
   project: ProjectApi;
-  onShowDiff: (path: string) => void;
   commentConversationId?: string | null;
   onCommentAdded?: () => void;
 }) {
@@ -26,23 +24,16 @@ export function FilePreviewView({
   const [viewMode, setViewMode] = useState<"preview" | "source">("preview");
   const tab = preview?.activeTab ?? null;
   const content = preview?.activeContent ?? null;
-  const git = project.git;
 
   useEffect(() => {
     if (tab?.jumpLine != null) setViewMode("source");
   }, [tab?.id, tab?.jumpLine]);
 
-  const changedPaths = useMemo(
-    () => new Set((git?.files ?? []).map((file) => file.path)),
-    [git],
-  );
-
   if (!preview || !tab) return null;
 
-  const rootName = git?.repo?.name ?? basename(preview.fileList?.root) ?? tr("工作区", "Workspace");
+  const rootName = project.git?.repo?.name ?? basename(preview.fileList?.root) ?? tr("工作区", "Workspace");
   // 工作区外的标签 id 是绝对路径,面包屑不再挂工作区根名。
   const absoluteTab = isAbsolutePathLike(tab.id);
-  const canShowDiff = Boolean(git?.repo) && changedPaths.has(tab.id);
   const crumbs = [...(absoluteTab ? [] : [rootName]), ...(tab.dir ? tab.dir.split("/") : [])];
   const markdownBody = isMarkdownPath(tab.id) && content?.kind === "text" && Boolean(content.content);
   const htmlUrl = content?.htmlPreviewUrl;
@@ -81,18 +72,7 @@ export function FilePreviewView({
               </button>
             </div>
           ) : null}
-          {canShowDiff ? (
-            <button
-              type="button"
-              className="preview-action-pill"
-              title={tr("查看该文件的 Git 差异", "View this file's Git diff")}
-              onClick={() => onShowDiff(tab.id)}
-            >
-              <Icon name="diff" size={12} />
-              {tr("差异", "Diff")}
-            </button>
-          ) : null}
-          {canRender || canShowDiff ? <span className="preview-actions-sep" aria-hidden="true" /> : null}
+          {canRender ? <span className="preview-actions-sep" aria-hidden="true" /> : null}
           <button
             type="button"
             className="icon-btn-ghost"

@@ -58,7 +58,7 @@ function Panel({ tabs, active, onActivate, addTab, onClose }: {
       resize={{ widths: { left: 250, right: 340, workbench: 500 }, startResize() {}, nudge() {}, reset() {} } as SidebarResize}
       project={{} as ProjectApi} busy={false} execution={null} onRevise={() => {}} onExecutePlan={() => {}}
       initialDiffPath={null} initialDiffPathRequestKey={0}
-      onShowDiff={() => {}} agents={[]} getAgentMessages={() => []} ensureAgentMessages={() => {}} onOpenAgent={() => {}}
+      agents={[]} getAgentMessages={() => []} ensureAgentMessages={() => {}} onOpenAgent={() => {}}
       onNewTab={addTab} onStartAction={() => {}} gitAvailable={false} onActivateTab={(tab) => onActivate(tab.id)}
       onCloseTab={onClose} />
     {sidebarOpen ? <aside className="sidebar-right">

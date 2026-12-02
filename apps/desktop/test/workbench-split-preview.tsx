@@ -101,7 +101,7 @@ function Fixture() {
         conversationId="fixture" backgroundShells={shells}
         onTabOrderChange={order => setTabs(current => order.map(id => current.find(tab => tab.id === id)!))} layoutKey={String(scope)} activeTabId={active} onVisibleTabsChange={setVisible} collapsed={collapsed}
         contextOpen={contextOpen} leftOpen={rail} resize={resize} project={{ git: null, openFile: noop } as any} busy={false} execution={null} onRevise={noop} onExecutePlan={noop}
-        initialDiffPath={null} initialDiffPathRequestKey={0} onShowDiff={noop} agents={[]} ensureAgentMessages={noop} onControlAgent={noop} onOpenAgent={noop}
+        initialDiffPath={null} initialDiffPathRequestKey={0} agents={[]} ensureAgentMessages={noop} onControlAgent={noop} onOpenAgent={noop}
         onNewTab={() => fixture.add()} onStartAction={noop} gitAvailable={false} onActivateTab={tab => setActive(tab.id)}
         onTabCloseRequested={tab => fixture.closeRequests.push(tab.id)}
         onCloseTab={tab => { setTabs(current => current.filter(t => t.id !== tab.id)); setActive(null); }} renderChat={tab => <Draft id={tab.id} />} />

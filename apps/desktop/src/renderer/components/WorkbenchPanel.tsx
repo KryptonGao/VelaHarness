@@ -95,7 +95,6 @@ interface WorkbenchPanelProps {
   onExecutePlan: (strategy: PlanExecutionContextStrategy) => void;
   initialDiffPath: string | null;
   initialDiffPathRequestKey: number;
-  onShowDiff: (path: string) => void;
   showChangeSummary?: boolean;
   onReviewTurn?: (request: TurnReviewRequest) => void;
   onRefreshReview?: (liveId: string, request: TurnReviewRequest) => void;
@@ -172,7 +171,7 @@ const initialLayout = emptyWorkbenchLayout();
 const rectStyle = (r: WorkbenchRect): CSSProperties => ({ left: r.x, top: r.y, width: r.width, height: r.height });
 function WorkbenchPanelContent(props: WorkbenchPanelProps & { closing: boolean; finishExit: () => void; onLastTabClose: (tab: WorkbenchTab, complete: () => void) => void }) {
   const { tabs, activeTabId, collapsed = false, contextOpen, leftOpen, resize, closing, finishExit, onLastTabClose,
-    fullscreen = false, showingChat = false, project, onShowDiff, onVisibleTabsChange } = props;
+    fullscreen = false, showingChat = false, project, onVisibleTabsChange } = props;
   // Keep the content mounted while folding, and hide its boxes only after the slide finishes.
   const foldPresence = useMotionPresence(!collapsed, 160);
   const exiting = closing || (collapsed && foldPresence.mounted);
@@ -464,7 +463,7 @@ function WorkbenchPanelContent(props: WorkbenchPanelProps & { closing: boolean; 
         onAbort={() => { if (props.conversationId) void window.vela?.abort(props.conversationId); }} />;
       case "file": return preview ? (
         <FilePreviewScope path={tab.path} visible={visible && !collapsed}>
-          <FilePreviewView project={project} onShowDiff={onShowDiff}
+          <FilePreviewView project={project}
             commentConversationId={visible && !collapsed && !showingChat ? props.conversationId : null}
             onCommentAdded={fullscreen ? props.onShowChat : undefined} />
         </FilePreviewScope>

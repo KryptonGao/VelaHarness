@@ -99,7 +99,7 @@ if (!process.versions.electron) {
                 tabs={tabs} activeTabId={activeId} contextOpen={false} leftOpen={false}
                 resize={{widths: {left: 220, right: 260, workbench: 640}, workbenchDocked: false, startResize: noop, reset: noop, nudge: noop}}
                 project={{workspace: {current: '/repo'}}} busy={false} execution={null} onRevise={noop} onExecutePlan={noop}
-                initialDiffPath={null} initialDiffPathRequestKey={0} onShowDiff={noop}
+                initialDiffPath={null} initialDiffPathRequestKey={0}
                 agents={agents} conversationId={chat} messageStore={diff ? store : undefined}
                 showChangeSummary={showSummary} onRefreshReview={review.refresh}
                 onReviewTurn={diff ? request => { review.open(request); setActiveId(review.tabId); } : undefined}

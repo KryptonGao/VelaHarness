@@ -79,7 +79,7 @@ function Fixture() {
             resize={{ widths: { left: 250, right: 340, workbench: 500 }, startResize() {}, nudge() {}, reset() {} } as SidebarResize}
             project={{} as ProjectApi} busy={false} execution={null} onRevise={() => {}} onExecutePlan={() => {}}
             initialDiffPath={null} initialDiffPathRequestKey={0}
-            onShowDiff={() => {}} agents={[]} getAgentMessages={() => []} ensureAgentMessages={() => {}} onOpenAgent={() => {}}
+            agents={[]} getAgentMessages={() => []} ensureAgentMessages={() => {}} onOpenAgent={() => {}}
             onNewTab={addTab} onStartAction={() => {}} gitAvailable={false} onActivateTab={(value) => setActive(value.id)}
             onCloseTab={(value) => { setTabs((current) => current.filter((item) => item.id !== value.id)); setActive(null); }} />
         </div>

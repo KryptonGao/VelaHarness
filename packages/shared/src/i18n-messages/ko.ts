@@ -2509,7 +2509,6 @@ const messages: Record<string, string> = {
   "Markdown 显示方式": "Markdown 표시 방식",
   "HTML 显示方式": "HTML 표시 방식",
   "源码": "소스",
-  "查看该文件的 Git 差异": "이 파일의 Git 차이 보기",
   "复制文件内容": "파일 내용 복사",
   "用默认应用打开": "기본 앱으로 열기",
   "工作面板": "작업 패널",
