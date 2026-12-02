@@ -73,12 +73,33 @@ nodeRepl.emitImage(await tab.screenshot());
 Tabs expose `list`, `open(url)`, `get(id)`, `selected()`, `select(id)` and
 `close(id)`. A tab exposes `url`, `title`, `goto`, `back`, `forward`, `reload`,
 `snapshot`, `query`, `frame`, `press`, `scroll`, `screenshot`, `evaluate`,
-`console`, `network`, `mouse` and `waitForUrl`. `query({ref}|{role,name}|{text}|{css})`
+`console`, `network`, `mouse`, `waitForUrl` and `viewport`. `query({ref}|{role,name}|{text}|{css})`
 returns a locator with `click`, `dblclick`, `hover`, `fill`, `type`, `press`,
 `selectOption`, `check`, `uncheck`, `state` and `waitFor`. `frame(frameId)` returns
 the DOM interface scoped to that frame. Console/network accept `{since,limit}`;
 collection is bounded and does not automatically capture response bodies.
 Always inspect before acting and verify afterward. Await browser operations.
+
+## Per-tab viewport
+
+Use `tab.viewport.set({ width, height })` to size an existing top-level tab's
+viewport in CSS pixels for responsive checks. It affects only that tab, opens
+no tabs or windows, and does not change the user agent or enable mobile or touch
+emulation. Frames do not expose `viewport`. `tab.viewport.reset()` clears the
+override so the tab follows the Browser Panel's size again. Each dimension must be
+an integer from 1 to 8192, with at most 16,777,216 CSS pixels in total. Invalid
+sizes leave the current viewport unchanged. In the panel, the embedded page is
+scaled down to fit; screenshots still use the full viewport at the page's pixel ratio.
+A native child tab cannot be scaled inside the panel: if its fixed viewport is larger
+than the space available, it renders offscreen. The agent can still interact and take
+full-size screenshots. Enlarge the panel or reset the viewport to view it directly.
+
+```js
+await tab.viewport.set({ width: 390, height: 844 });
+nodeRepl.write((await tab.snapshot()).viewport);
+nodeRepl.emitImage(await tab.screenshot());
+await tab.viewport.reset();
+```
 
 ## Mouse input
 
@@ -132,8 +153,9 @@ listed for discovery and claimed on first reference.
 `BrowserViewHost` stays mounted independently of the current conversation,
 Settings and workbench presence. Hidden guests retain their viewport; new
 background guests use the window's last browser size, or 1024×768. Showing a
-guest updates its size from the actual Panel. Foreground agent open/select
-requests expand the Panel; background requests update only their own tabs.
+guest without a viewport override updates its size from the actual Panel.
+Foreground agent open/select requests expand the Panel; background requests
+update only their own tabs.
 The Panel shows browser operation status and can stop the conversation.
 
 Agent inputs also show an app-owned mouse pointer without a text label, with

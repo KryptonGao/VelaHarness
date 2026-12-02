@@ -1,6 +1,6 @@
 # Browser Use 鼠标输入与调试能力差距（对标 Codex 内置浏览器）
 
-**状态：** P0 已实现（2026-11-29）；P1 及以后尚未实现。第一至第四节描述的是实现 P0 之前 `8b7a9ff` 的状态，是差距分析的历史依据，不描述当前行为。当前行为以 [features/browser.md](../features/browser.md) 和源码为准。
+**Status:** P0 is complete (2026-11-29), and per-tab viewport control is available. The remaining P1 and P2 work is open. Sections 1–4 use `8b7a9ff` as the pre-P0 comparison baseline. See [Browser Panel and Browser Use](../features/browser.md) and the source for current behavior.
 
 **范围：** 只比较 Codex App 的内置浏览器（IAB）与 Vela 的内置浏览器 Browser Use，不含 Chrome 扩展和桌面 Computer Use。Codex 的 `tab.cua` 是标签页内的坐标操作接口，属于本文范围。
 
@@ -105,9 +105,9 @@ Vela 已有 `console()` 与 `network()`，范围较窄：
 - 不向 Agent 开放任意 CDP 调用；`docs/features/browser.md` 明确不转发任意 CDP，也不暴露远程调试端口。
 - 没有公开的性能 tracing 接口。
 
-### 2. Agent 可控的视口尺寸
+### 2. Agent-controlled viewport sizing (resolved)
 
-Codex IAB 的公开复现记录中有 `viewport.set`。Vela 的 viewport 消息只用于 Panel 布局同步，`createBrowserClient` 没有向 Agent 开放视口设置。“切到手机宽度检查导航菜单，再切回桌面宽度”目前没有标准入口。
+Public Codex IAB reports show `viewport.set`. The Vela baseline only synchronized viewport size with the Panel. Agents can now set or reset the viewport of an existing tab; see [Per-tab viewport](../features/browser.md#per-tab-viewport).
 
 ### 3. 下载处理与页面资源提取
 
@@ -173,13 +173,12 @@ Vela 已有元素批注、位置与样式上下文和截图（见 [browser-annot
 - 滚轮为 `tab.mouse.wheel(x, y, {deltaX, deltaY})`；`scroll({x, y})` 保持页面增量滚动。
 - 动作后验证以 `check()/uncheck()` 落地：只在需要时点击，再读取状态确认，否则抛 `STATE_NOT_REACHED`。其他动作的通用“动作后验证”尚未做。
 - 未覆盖：HTML5 拖放（`DataTransfer`）、触控、等待指定响应；iframe 内（同源缩放、跨源）的坐标映射有单元测试，没有真实 Electron 的鼠标验收。
-- 视口设置仍属 P1，未处理。
 
 | 优先级 | 工作内容 | 解锁的场景 |
 | --- | --- | --- |
 | P0 | 完整鼠标输入：坐标点击；按钮、点击次数、修饰键、元素内偏移；`move/hover`；指定位置的 `wheel`；路径拖拽；**拒绝未知参数** | 悬停菜单、图表 tooltip、滑块、排序、分栏缩放、地图与画布 |
 | P0 | 页面理解与验证：修正 role／name；补控件状态；状态读取；可配置等待；动作后验证 | 减少“调用成功但实际没完成” |
-| P1 | 前端测试工作流：Agent 设置视口；区域／整页截图；popup／dialog 编排；下载完成与结果管理 | 响应式检查、完整业务流程、导出后继续处理 |
+| P1 | UI testing workflows: region and full-page screenshots; popup and dialog handling; download completion and result management | End-to-end workflows and post-export processing |
 | P1 | 开发调试：性能 trace；更完整的网络信息；受控 CDP 能力 | 定位页面卡顿、请求异常、主线程瓶颈 |
 | P2 | 高级协作：WebMCP；可扩展批注；样式预览；拖拽中间状态控制（`down` 后截图再 `up`） | 网页自带操作、设计反馈、复杂编辑器与游戏测试 |
 
@@ -225,4 +224,3 @@ Vela 已有元素批注、位置与样式上下文和截图（见 [browser-annot
 - 拖拽是否同时提供高层 `drag(path)` 与低层 `down/move/up`，还是首期只给后者。
 - `down` 之后到 `up` 之前允许截图和读取快照吗；若允许，持有状态与调用取消如何交互。
 - HTML5 拖放（`DataTransfer`）是否纳入 P0，还是随 P2 的拖拽控制一起做。
-- 视口设置是只影响当前标签页，还是同步到 Panel 的布局。
