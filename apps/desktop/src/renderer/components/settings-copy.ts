@@ -55,7 +55,7 @@ const zh = {
     practical: "实干类",
     practicalExample: "例如：backend、reviewer",
     artistic: "艺术类",
-    artisticExample: "模型按任务选人物名，如化学用 Curie、算法用 Turing",
+    artisticHint: "模型会选用真实人物的名字，其成果、思想或方法须与任务直接相关，不限领域、文化或时代。",
   },
   subagentModels: {
     title: "子代理可用模型",
@@ -1171,7 +1171,7 @@ const en: typeof zh = {
     practical: "Practical",
     practicalExample: "Examples: backend, reviewer",
     artistic: "Artistic",
-    artisticExample: "The model picks a namesake for the task, such as Curie for chemistry or Turing for algorithms.",
+    artisticHint: "The model picks the name of a real person whose work, ideas, or methods directly relate to the task, regardless of field, culture, or era.",
   },
   subagentModels: {
     title: "Models available to subagents",

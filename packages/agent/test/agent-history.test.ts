@@ -96,7 +96,8 @@ describe("子代理历史恢复", () => {
           ] };
           finish = "tool_calls";
         } else if (!isChild && body.tools?.length && !calls.some((call: { function: { name: string } }) => call.function.name === "spawn_agent")) {
-          assert.match(JSON.stringify(body.messages), /choose a real scientist, artist, or other notable figure whose work fits the delegated task/);
+          assert.match(messages, /Artistic subagent naming is enabled: choose a real person/);
+          assert.match(messages, /different disciplines, cultures and eras/);
           delta = { role: "assistant", tool_calls: [
             { index: 0, id: "spawn-history", type: "function", function: { name: "spawn_agent", arguments: JSON.stringify({ agent: "explore", name: "Herodotus", task: "读取 fixture.txt，汇报文件内容", fork: "all" }) } },
           ] };

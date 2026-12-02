@@ -69,13 +69,13 @@ if (!process.versions.electron) {
       await win.loadFile(join(process.env.VELA_SUBAGENT_SETTINGS_TEMP, "index.html"), { query: { locale: "en" } });
       await until("document.querySelector('.subagent-pool-entry .subagent-pool-row')");
       const naming = '[data-setting-id="subagent-naming-style"]';
+      const practicalHint = query(`${naming} [role=radio]:first-child .settings-radio-hint`);
+      const artisticHint = query(`${naming} [role=radio]:nth-child(2) .settings-radio-hint`);
+      const namingHint = query(`${naming} .settings-hint`);
       await until(query(`${naming} [role=radio][aria-checked="true"]`));
-      const namingText = await evaluate(`${query(naming)}.textContent`);
-      assert.match(namingText, /Practical/);
-      assert.match(namingText, /Artistic/);
-      assert.match(namingText, /Curie/);
-      assert.match(namingText, /Turing/);
-      assert.match(namingText, /new subagents/);
+      assert.equal(await evaluate(`${practicalHint}.textContent`), "Examples: backend, reviewer");
+      assert.match(await evaluate(`${artisticHint}.textContent`), /real person.*directly relate to the task.*field, culture, or era/);
+      assert.match(await evaluate(`${namingHint}.textContent`), /Both styles use English names.*Only new subagents are affected; existing names stay the same/);
       assert.equal(await evaluate(`${query(`${naming} [role=radio][aria-checked="true"] .settings-radio-title`)}.textContent`), "Practical");
       assert.equal(await evaluate("document.querySelector('.subagent-description-input')"), null, "No textarea is spread across each model row");
 
@@ -144,12 +144,10 @@ if (!process.versions.electron) {
       await win.loadFile(join(process.env.VELA_SUBAGENT_SETTINGS_TEMP, "index.html"), { query: { locale: "zh-CN" } });
       await until(query(`${naming} [role=radio][aria-checked="true"]`));
       const localizedNamingText = await evaluate(`${query(naming)}.textContent`);
-      assert.match(localizedNamingText, /两种风格都使用英文命名/);
       assert.match(localizedNamingText, /实干类/);
       assert.match(localizedNamingText, /艺术类/);
-      assert.match(localizedNamingText, /Curie/);
-      assert.match(localizedNamingText, /Turing/);
-      assert.match(localizedNamingText, /新建/);
+      assert.match(await evaluate(`${artisticHint}.textContent`), /真实人物.*与任务直接相关.*不限领域、文化或时代/);
+      assert.match(await evaluate(`${namingHint}.textContent`), /两种风格都使用英文命名.*只对新建子代理生效，已有名称不变/);
       await until("document.querySelector('.custom-agent-add:enabled')");
       await click(".custom-agent-add");
       const name = query(".custom-agent-identity input");

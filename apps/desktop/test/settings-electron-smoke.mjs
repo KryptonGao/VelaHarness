@@ -79,9 +79,9 @@ try {
   const namingText = await ev("document.querySelector('" + namingStyle + "').textContent");
   assert.match(namingText, /Practical/);
   assert.match(namingText, /Artistic/);
-  assert.match(namingText, /Curie/);
-  assert.match(namingText, /Turing/);
-  assert.match(namingText, /new subagents/);
+  const artisticHint = await ev(`document.querySelector('${namingStyle} [role=radio]:nth-child(2) .settings-radio-hint').textContent`);
+  assert.match(artisticHint, /real person.*directly relate to the task.*field, culture, or era/);
+  assert.match(namingText, /Only new subagents are affected; existing names stay the same/);
   await ev("document.querySelector('" + namingStyle + " [role=radio]:nth-child(2)').click()");
   await until(() => ev("window.vela.getAgentSettings().then(s => s.subagentNamingStyle === 'artistic')"), "artistic naming style saved");
   assert.equal((await ev("window.vela.getAgentSettings()")).customSubagents[0].name, "Smoke reviewer");

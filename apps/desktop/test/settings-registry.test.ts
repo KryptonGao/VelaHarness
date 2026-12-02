@@ -38,12 +38,22 @@ test("copy exists for every group and page in both locales", () => {
       assert.ok(copy.pages[id].description, `${locale} description ${id}`);
     }
   }
-  for (const locale of ["zh-CN", "en", "zh-TW", "ja", "ko"] as const) {
+});
+
+test("artistic naming describes a real person with a direct task connection in every locale", () => {
+  for (const [locale, person, taskLink, breadth] of [
+    ["zh-CN", /真实人物/, /成果、思想或方法须与任务直接相关/, /不限领域、文化或时代/],
+    ["en", /real person/, /work, ideas, or methods directly relate to the task/, /regardless of field, culture, or era/],
+    ["zh-TW", /真實人物/, /成果、思想或方法須與任務直接相關/, /不限領域、文化或時代/],
+    ["ja", /実在の人物/, /業績や考え方、手法がタスクに直接関係/, /分野や文化、時代を問わず/],
+    ["ko", /실존 인물/, /업적이나 생각, 방법이 작업과 직접 관련/, /분야, 문화, 시대에 관계없이/],
+  ] as const) {
     const naming = settingsCopy(locale).subagentNamingStyle;
     assert.ok(naming.title, `${locale} naming title`);
     assert.ok(naming.hint, `${locale} naming hint`);
-    assert.match(naming.artisticExample, /Curie/);
-    assert.match(naming.artisticExample, /Turing/);
+    assert.match(naming.artisticHint, person, `${locale} real person`);
+    assert.match(naming.artisticHint, taskLink, `${locale} task connection`);
+    assert.match(naming.artisticHint, breadth, `${locale} fields, cultures, and eras`);
   }
 });
 
@@ -94,14 +104,23 @@ test("search finds settings across languages through keywords", () => {
   assert.equal(searchSettings("个性化", en)[0]?.entry.id, "global-prompt");
   assert.equal(searchSettings("实验性功能 赛马", zh)[0]?.entry.id, "race");
   assert.equal(searchSettings("experimental /race", en)[0]?.entry.id, "race");
-  assert.equal(searchSettings("命名风格", en)[0]?.entry.id, "subagent-naming-style");
-  assert.equal(searchSettings("naming style", resolveSettingsEntries(settingsCopy("zh-CN")))[0]?.entry.id, "subagent-naming-style");
   for (const locale of ["zh-CN", "en", "zh-TW", "ja", "ko"] as const) {
     const copy = settingsCopy(locale);
     const entries = resolveSettingsEntries(copy);
     assert.equal(searchSettings(`${copy.sections.experimental} ${copy.appearance.race}`, entries)[0]?.entry.id, "race", locale);
     assert.equal(searchSettings("Catppuccin", entries)[0]?.entry.id, "file-icon-theme", locale);
     assert.equal(copy.appearance.catppuccinIconTheme, "Catppuccin");
+  }
+});
+
+test("subagent naming is searchable by style and namesake in every interface language", () => {
+  for (const locale of ["zh-CN", "en", "zh-TW", "ja", "ko"] as const) {
+    const entries = resolveSettingsEntries(settingsCopy(locale));
+    for (const query of ["命名风格", "naming style", "practical", "实干类", "artistic namesake", "real person", "艺术类 真实人物"]) {
+      const result = searchSettings(query, entries)[0]?.entry;
+      assert.equal(result?.id, "subagent-naming-style", `${locale}: ${query}`);
+      assert.equal(result.page, "subagents", `${locale}: ${query}`);
+    }
   }
 });
 

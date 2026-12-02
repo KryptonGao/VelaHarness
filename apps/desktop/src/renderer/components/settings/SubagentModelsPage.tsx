@@ -142,8 +142,8 @@ export function SubagentModelsPage({
           <div className="settings-stack" role="radiogroup" aria-label={copy.subagentNamingStyle.title}>
             {([
               ["practical", copy.subagentNamingStyle.practical, copy.subagentNamingStyle.practicalExample],
-              ["artistic", copy.subagentNamingStyle.artistic, copy.subagentNamingStyle.artisticExample],
-            ] as const).map(([id, label, example]) => (
+              ["artistic", copy.subagentNamingStyle.artistic, copy.subagentNamingStyle.artisticHint],
+            ] as const).map(([id, label, hint]) => (
               <button
                 key={id}
                 type="button"
@@ -154,7 +154,7 @@ export function SubagentModelsPage({
                 onClick={() => persist({ subagentNamingStyle: id }, true)}
               >
                 <span className="settings-radio-title">{label}</span>
-                <span className="settings-radio-hint">{example}</span>
+                <span className="settings-radio-hint">{hint}</span>
               </button>
             ))}
           </div>

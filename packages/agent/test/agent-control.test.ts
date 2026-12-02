@@ -11,7 +11,7 @@ import {
   type AgentRootMessage,
   type AgentSessionRequest,
 } from "../src/agent-control.ts";
-import { artisticAgentName } from "../src/subagent-naming.ts";
+import { artisticAgentName, artisticNamingPrompt } from "../src/subagent-naming.ts";
 
 /** 只实现控制面用到的会话表面：prompt / subscribe / abort / dispose / messages / errorMessage。 */
 class FakeSession {
@@ -175,9 +175,20 @@ describe("fork 选择", () => {
 });
 
 describe("subagent naming", () => {
-  it("preserves the chosen English spelling without inventing a missing or invalid namesake", () => {
+  it("varies the suggested perspective across callers and as the tree grows, but not on an unchanged turn", () => {
+    const first = artisticNamingPrompt("root-id", 1);
+    assert.equal(artisticNamingPrompt("root-id", 1), first);
+    assert.notEqual(artisticNamingPrompt("root-id", 2), first);
+    const freshTrees = Array.from({ length: 16 }, (_, index) => artisticNamingPrompt(`new-root-${index}`, 1));
+    assert.ok(new Set(freshTrees).size > 1);
+    assert.doesNotMatch(first, /\b(?:Hopper|Turing)\b/i);
+  });
+
+  it("preserves the chosen English or romanized spelling without inventing a missing or invalid namesake", () => {
     assert.equal(artisticAgentName(" Grace Hopper "), "Grace-Hopper");
-    for (const input of [undefined, "", "图灵", "图灵-Turing", "Ada/Lovelace", "123"]) {
+    assert.equal(artisticAgentName("Ibn al-Haytham"), "Ibn-al-Haytham");
+    assert.equal(artisticAgentName("O'Keeffe"), "O'Keeffe");
+    for (const input of [undefined, "", "图灵", "图灵-Turing", "Ada/Lovelace", "123", "a".repeat(25)]) {
       assert.throws(() => artisticAgentName(input), /choose a real person whose work fits the task/);
     }
   });
@@ -197,10 +208,12 @@ describe("subagent naming", () => {
     const before = control.list().length;
     assert.throws(() => spawn("root-id"), /spawn_agent.name/);
     assert.equal(control.list().length, before);
-    const artist = spawn("root-id", "Dijkstra");
-    const nested = spawn(module.id, "dijkstra");
-    assert.equal(artist.name, "Dijkstra");
-    assert.equal(nested.name, "dijkstra-2");
+    const artist = spawn("root-id", "Bi Sheng");
+    assert.throws(() => spawn(module.id, "bi-sheng"), /already in use.*different person/);
+    assert.equal(control.list().length, before + 1);
+    const nested = spawn(module.id, "Aldus");
+    assert.equal(artist.name, "Bi-Sheng");
+    assert.equal(nested.name, "Aldus");
     assert.equal(artist.path, `/root/${artist.name}`);
     assert.equal(nested.path, `${module.path}/${nested.name}`);
     style = "practical";

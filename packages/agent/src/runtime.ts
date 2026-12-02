@@ -212,6 +212,7 @@ import {
   subagentModelsPrompt,
   type SubagentModelOption,
 } from "./subagent";
+import { artisticNamingPrompt } from "./subagent-naming";
 import { createLogger } from "@vela/shared";
 
 const log = createLogger("runtime");
@@ -4400,11 +4401,11 @@ export class AgentRuntime {
         customSubagentsPrompt(callerKind === "explore" ? profiles.filter(profile => profile.permission === "explore") : profiles),
       ];
       if (canSpawn) {
+        const taken = entry.control?.reservedNames(callerId) ?? [];
         messages.push(this.directory?.selection.subagentNamingStyle === "artistic"
-          ? "Artistic subagent naming is enabled: choose a real scientist, artist, or other notable figure whose work fits the delegated task. Set spawn_agent.name to their short English name regardless of the conversation language (e.g. Turing for algorithms). Use the returned id or path for follow-ups."
+          ? artisticNamingPrompt(callerId, taken.length)
           : "Practical subagent naming is enabled: set spawn_agent.name to a short English module or role name for the task, such as database or test-review, regardless of the conversation language.");
-        const taken = entry.control?.reservedNames(callerId);
-        if (taken?.length) messages.push(`Choose a fresh name for a new agent. These names are already in use: ${JSON.stringify(taken)}.`);
+        if (taken.length) messages.push(`Choose a fresh name for a new agent. These names are already in use: ${JSON.stringify(taken)}.`);
       }
       if (inherited) {
         const levels = options.find(ref => ref.provider === inherited.provider && ref.modelId === inherited.id)?.thinkingLevels

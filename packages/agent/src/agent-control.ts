@@ -269,7 +269,7 @@ export class AgentControl {
         }),
         task: Type.String({ description: "The task to hand to the subagent, including the goal, scope, and completion criteria" }),
         name: Type.Optional(
-          Type.String({ description: "In practical naming mode, suggest a short English module or role name, e.g. database or test-review. In artistic mode this field is required: choose the short English name of a real person whose work relates to the task, e.g. Turing for algorithms." }),
+          Type.String({ description: "In practical naming mode, suggest a short English module or role name, e.g. database or test-review. In artistic mode this field is required: use the short English or romanized name of a different real person whose work fits this particular task (up to 24 characters)." }),
         ),
         fork: Type.Optional(
           Type.Union([Type.Literal("none"), Type.Literal("all"), Type.Number()], {
@@ -806,9 +806,15 @@ export class AgentControl {
   }
 
   private uniqueName(parent: ManagedAgent, kind: SubagentKind, raw?: string, profileName?: string): string {
-    const base = this.options.namingStyle?.() === "artistic" ? artisticAgentName(raw)
-      : slug(raw) || slug(profileName) || (kind === "explore" ? "research" : "implementation");
     const taken = new Set(this.reservedNames(parent.info.id).map(name => name.toLowerCase()));
+    if (this.options.namingStyle?.() === "artistic") {
+      const name = artisticAgentName(raw);
+      if (taken.has(name.toLowerCase())) {
+        throw new Error(`Artistic name "${name}" is already in use in this conversation. Retry spawn_agent with a different person whose work fits the task.`);
+      }
+      return name;
+    }
+    const base = slug(raw) || slug(profileName) || (kind === "explore" ? "research" : "implementation");
     let name = base;
     for (let index = 2; taken.has(name.toLowerCase()); index++) name = `${base}-${index}`;
     return name;
