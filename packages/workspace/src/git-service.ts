@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { watch, type FSWatcher } from "node:fs";
-import { lstat, readFile, realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type {
   BranchSummary,
@@ -135,6 +135,7 @@ import {
   resolveRepoRoot,
   resolveUpstream,
 } from "./git-state";
+import { countUntrackedLines } from "./git-untracked";
 import {
   createWorktree,
   listWorktrees,
@@ -143,7 +144,6 @@ import {
 } from "./git-worktree";
 
 const refreshDebounceMs = 600;
-const maxUntrackedSampleBytes = 2 * 1024 * 1024;
 const maxCompareDiffBytes = 400_000;
 // 单文件 Diff 上限;变更页在渲染层再截到 40 万字符并提示,这里留足余量保证截断一定会被提示。
 const maxFileDiffBytes = 2 * 1024 * 1024;
@@ -1994,30 +1994,6 @@ function unquote(value: string): string {
     }
   }
   return value;
-}
-
-async function countUntrackedLines(root: string, paths: string[]): Promise<Map<string, number>> {
-  const counts = new Map<string, number>();
-  await Promise.all(
-    paths.map(async (path) => {
-      try {
-        const buffer = await readFile(join(root, path));
-        counts.set(path, buffer.byteLength > maxUntrackedSampleBytes ? 0 : countLines(buffer));
-      } catch {
-        counts.set(path, 0);
-      }
-    }),
-  );
-  return counts;
-}
-
-function countLines(buffer: Buffer): number {
-  let lines = 0;
-  for (const byte of buffer) {
-    if (byte === 0x0a) lines += 1;
-  }
-  if (buffer.length > 0 && buffer[buffer.length - 1] !== 0x0a) lines += 1;
-  return lines;
 }
 
 /**
