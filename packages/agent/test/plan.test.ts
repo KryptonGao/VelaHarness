@@ -277,6 +277,25 @@ describe("ExecutionPlan", () => {
     assert.equal(plans[0]?.status, "draft");
   });
 
+  it("已完成的执行项可重新排期或立即返工，保留原 id", () => {
+    const execution: ExecutionPlan = {
+      id: "e1", sourcePlanId: "p1", updatedAt: 1,
+      items: [
+        { id: "docs", text: "Update docs", status: "completed" },
+        { id: "code", text: "Fix behavior", status: "completed" },
+      ],
+    };
+    const result = applyExecutionPlanUpdate(execution, [
+      { step: "Fix behavior", status: "in_progress" },
+      { step: "Update docs", status: "pending" },
+    ], 2);
+    assert.ok(result.ok);
+    assert.deepEqual(result.execution.items, [
+      { id: "code", text: "Fix behavior", status: "in_progress" },
+      { id: "docs", text: "Update docs", status: "pending" },
+    ]);
+  });
+
   it("批准后绑定执行计划，重复执行复用已有进度", () => {
     const { plan } = appendPlanRevision([], { id: "p1", markdown: "# Plan", objective: null, createdAt: 1 });
     const first = bindExecutionPlan([], plan, 1);

@@ -34,6 +34,19 @@ const tasks = [
 const runs = [{ id: "run-1", taskId: "task-1", trigger: "scheduled", scheduledAt: timestamp, startedAt: timestamp, finishedAt: timestamp + 1000, status: "failed", error: "Deterministic run failed", conversationId: null }];
 const longLogBody = '  indented header\n\n' + Array.from({ length: 160 }, (_, i) => `log line ${i + 1}`).join('\n');
 const longLog = ' \t\r\n' + longLogBody;
+const todoSnapshots = [
+  [
+    { text: "Recheck scope", status: "completed" },
+    { text: "Reopen validation", status: "completed" },
+    { text: "Original wording", status: "completed" },
+    { text: "Obsolete task", status: "completed" },
+  ],
+  [
+    { text: "Recheck scope", status: "pending" },
+    { text: "Reopen validation", status: "in_progress" },
+    { text: "Revised wording", status: "completed" },
+  ],
+].map((plan, index) => ({ ...tool("update_todos", undefined, undefined, "done", { plan }), id: `todo-${index + 1}` }));
 const fixtures = {
   'background-list': [],
   'plain-bash': [tool('bash', undefined, longLog, 'done', { command: 'pnpm test' })],
@@ -104,6 +117,9 @@ if (!process.versions.electron) {
         import { createRoot } from 'react-dom/client';
         import { flushSync } from 'react-dom';
         import { ToolList } from './apps/desktop/src/renderer/components/ToolCard';
+        import { RunViewDock } from './apps/desktop/src/renderer/components/RunViewDock';
+        import { PlanLiveContext } from './apps/desktop/src/renderer/components/PlanLiveContext';
+        import { applyStreamEvent, toUiMessage } from './apps/desktop/src/renderer/hooks/useSession';
         import { AppLocaleProvider, setActiveLocale } from './apps/desktop/src/renderer/locale';
         import { OpenBackgroundOutputContext } from './apps/desktop/src/renderer/components/background-output-context';
         import { BackgroundTasksPanel } from './apps/desktop/src/renderer/components/BackgroundTasksPanel';
@@ -131,6 +147,31 @@ if (!process.versions.electron) {
           </OpenBackgroundOutputContext.Provider>;
         }
         const root = createRoot(document.getElementById('root'));
+        const todoSnapshots = ${JSON.stringify(todoSnapshots)};
+        const todoUser = { id: 'user', role: 'user', text: 'Check the tasks', thinking: '', tools: [] };
+        let todoRun;
+        window.showTodoSnapshot = index => {
+          const conversationId = 'todo-run';
+          const dispatch = event => { todoRun = applyStreamEvent(todoRun, { ...event, conversationId }); };
+          if (index === 0) {
+            todoRun = {};
+            dispatch({ type: 'user_message', text: todoUser.text });
+          }
+          const { id, name, activity } = todoSnapshots[index];
+          dispatch({ type: 'assistant_start' });
+          dispatch({ type: 'tool_start', toolCallId: id, toolName: name });
+          dispatch({ type: 'tool_end', toolCallId: id, toolName: name, isError: false, activity });
+          flushSync(() => root.render(<RunViewDock messages={todoRun[conversationId]} streaming />));
+        };
+        window.showTodoHistory = () => {
+          const history = [todoUser, ...todoSnapshots.map(snapshot => ({
+            id: 'saved-' + snapshot.id, role: 'assistant', text: '', thinking: '', tools: [snapshot],
+          }))].map(toUiMessage);
+          flushSync(() => root.render(<PlanLiveContext.Provider value={{ liveToolId: null }}>
+            <ToolList tools={history.flatMap(message => message.tools)} fold="none" />
+            <RunViewDock messages={history} streaming={false} />
+          </PlanLiveContext.Provider>));
+        };
         let revision = 0;
         window.fixtureNames = Object.keys(fixtures);
         window.fixtureErrors = [];
@@ -243,6 +284,27 @@ if (!process.versions.electron) {
       win.webContents.debugger.attach("1.3");
       await win.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
       assert.equal(await evaluate("[...document.styleSheets].some(sheet => sheet.href?.endsWith('/ui.css'))"), true, "Load the emitted component CSS, not only the base stylesheet");
+
+      const checklistRows = selector => evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].map(row =>
+        ({ text: row.querySelector('.run-todo-text').textContent, status: row.dataset.status }))`);
+      const dockRows = () => checklistRows('.run-todo-list > li');
+      const todoCount = () => evaluate("document.querySelector('.run-todo-count').textContent");
+      await evaluate('window.showTodoSnapshot(0)');
+      assert.deepEqual(await dockRows(), todoSnapshots[0].activity.plan);
+      assert.equal(await todoCount(), '4 / 4');
+      await evaluate('window.showTodoSnapshot(1)');
+      assert.deepEqual(await dockRows(), todoSnapshots[1].activity.plan);
+      assert.equal(await todoCount(), '1 / 3');
+
+      await evaluate('window.showTodoHistory()');
+      const endedPlan = todoSnapshots[1].activity.plan.map(item =>
+        item.status === 'in_progress' ? { ...item, status: 'stopped' } : item);
+      assert.deepEqual(await dockRows(), endedPlan);
+      assert.equal(await todoCount(), '1 / 3');
+      await evaluate("document.querySelectorAll('.tool-card-head[aria-expanded=false]').forEach(button => button.click())");
+      await until("document.querySelectorAll('.plan-checklist').length === 2", 'both restored Todo snapshots are expandable');
+      assert.deepEqual(await checklistRows('.plan-checklist-item'), [...todoSnapshots[0].activity.plan, ...endedPlan]);
+      console.log('PASS Todo snapshots: live list replacement and separately restored history');
 
       await evaluate(`window.liveOutput = ${JSON.stringify(longLogBody)}; window.vela = { getBackgroundShellOutput: async (scope, id) => {
         if (scope !== 'background-list') throw new Error('Unexpected conversation');

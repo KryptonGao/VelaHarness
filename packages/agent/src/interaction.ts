@@ -21,7 +21,7 @@ import {
 } from "@vela/shared";
 import { Type } from "typebox";
 import { isPlanSafeCommand } from "./plan-command";
-import { executionPlanItemMax, type ExecutionPlanUpdateItem } from "./plan";
+import { checklistUpdateGuidance, executionPlanItemMax, type ExecutionPlanUpdateItem } from "./plan";
 import { agentToolNames } from "./subagent";
 import { memoryReadToolName } from "./memory-tools";
 import { webToolNames } from "./web-tools";
@@ -80,17 +80,17 @@ Do not mark the goal complete unless the required result has been achieved. You 
 If this round is not finished, do the next thing you can do; do not stop and wait for the user to say continue.`;
 
 const agentPlanPrompt =
-  "There is an approved execution plan. Before starting, break the actual implementation into trackable items and submit them with update_plan, then keep updating them with update_plan during execution: at most one item in_progress, mark items completed when done, and add, adjust, or merge items to match the actual implementation. The execution checklist only records progress; do not use it to rewrite the approved plan. If the design needs to change, stop, explain to the user, and suggest going back to Plan mode. When you hit a decision that needs the user's call during execution, you can ask with ask_user_question.";
+  "There is an approved execution plan. Before starting, break the actual implementation into trackable items and submit them with update_plan. Update the checklist whenever the work or an item's status changes. The execution checklist only records progress; do not use it to rewrite the approved plan. If the design needs to change, stop, explain to the user, and suggest going back to Plan mode. When you hit a decision that needs the user's call during execution, you can ask with ask_user_question.";
 
 /** 运行视图模式下的待办清单工具名；有已批准执行方案时由 update_plan 承担。 */
 export const updateTodosToolName = "update_todos";
 
 const todoPrompt = `The user is in Run View: the interface shows your todo list live above the input, so you must keep it current.
-You may first explore to understand the project and the task: read files and run read-only commands (such as cat, ls, grep, find without -delete or -exec, git status, git diff, git log). Do not run commands that change anything, and do not edit or write files, until you have a plan. For a task with several distinct steps, once you understand it well enough, call ${updateTodosToolName} with the complete todo list (2-7 concrete items in execution order, at most one in_progress) before your first change. For a simple task that needs only one or two quick actions, or a plain question, skip the list and just do it; do not pad a trivial task with filler items.
-Once you have submitted a list, call ${updateTodosToolName} again with the full list after each item finishes: mark it completed and set the next item in_progress. Add, adjust, or merge items when the work changes, and make sure every item is completed (or removed if no longer needed) before your final reply. Do not repeat the list in your reply text.`;
+You may first explore to understand the project and the task: read files and run read-only commands (such as cat, ls, grep, find without -delete or -exec, git status, git diff, git log). Do not run commands that change anything, and do not edit or write files, until you have a plan. For a task with several distinct steps, once you understand it well enough, call ${updateTodosToolName} with 2-7 concrete items before your first change. For a simple task that needs only one or two quick actions, or a plain question, skip the list and just do it; do not pad a trivial task with filler items.
+After that, call ${updateTodosToolName} whenever the work or an item's status changes. Mark items completed only when finished. If you are blocked, leave unfinished items open and explain why in your reply. Do not repeat the list in your reply text.`;
 
 const todoPromptWithPlan =
-  "The user is in Run View: the interface shows the execution checklist live above the input, so keep it current with update_plan: you may first read files and run read-only commands (cat, ls, grep, git status, git diff, git log) to understand the task, then submit it before your first change, and update it after each item finishes.";
+  "The user is in Run View: the interface shows the execution checklist live above the input, so keep it current with update_plan: you may first read files and run read-only commands (cat, ls, grep, git status, git diff, git log) to understand the task, then submit it before your first change and update it whenever the work or an item's status changes.";
 
 const outcomePrompt = `If you modified files or ran verification in this turn, consider calling submit_outcome before writing your final reply. This is optional: a suggestion, not a requirement, and you may skip it when the change is small or a plain summary in your reply is enough. If you do submit, submit one item per user requirement, with its actual completion status and any risks, assumptions, or decisions still needing confirmation.
 Only cite files changed by completed edit/write calls and bash tool call ids completed in this turn. Leave verificationIds empty if you did not run verification; never invent files, ids, or results. If submission is rejected, correct the invalid references and retry before finishing.
@@ -133,11 +133,13 @@ export function modeSystemPrompt(
   if (mode === "plan") return [tools.includes("read") ? planPrompt : "", visual].filter(Boolean).join("\n\n");
 
   const executionChecklist = tools.includes("update_plan");
+  const runViewTodos = runView && tools.includes(updateTodosToolName);
   const sections: string[] = [];
   if (mode === "goal" && tools.includes("update_goal")) sections.push(goalPrompt);
   if (mode === "agent" && executionChecklist) sections.push(agentPlanPrompt);
   if (runView && executionChecklist) sections.push(todoPromptWithPlan);
-  if (runView && tools.includes(updateTodosToolName)) sections.push(todoPrompt);
+  if (runViewTodos) sections.push(todoPrompt);
+  if (executionChecklist || runViewTodos) sections.push(checklistUpdateGuidance);
   if (tools.includes("submit_outcome")) {
     sections.push(outcomePrompt);
     if (mode === "goal") sections.push(goalOutcomePrompt);
@@ -336,7 +338,7 @@ export function createModeTools(host: ModeToolHost): ToolDefinition[] {
     name: "update_plan",
     label: "更新执行清单",
     description:
-      "Update the current execution checklist. Submit the complete checklist matching the actual implementation: at most one item in_progress, completed items marked completed, and items may be added, adjusted, or merged. It only records progress; do not use it to rewrite the approved plan.",
+      `Update the current execution checklist. ${checklistUpdateGuidance} It only records progress; do not use it to rewrite the approved plan.`,
     promptSnippet: "Update the execution checklist (list of step + status)",
     executionMode: "sequential",
     parameters: Type.Object({
@@ -360,7 +362,7 @@ export function createModeTools(host: ModeToolHost): ToolDefinition[] {
     name: updateTodosToolName,
     label: "更新待办清单",
     description:
-      "Submit or update the todo list shown live in the user's Run View. Always send the complete list in execution order: at most one item in_progress, finished items marked completed. Use it for tasks with several steps (skip it for simple ones); call it after your initial read-only exploration and before your first change, and again each time an item finishes or the plan changes.",
+      `Update the todo list shown live in the user's Run View. For multi-step work, call it after initial read-only exploration, before your first change, and again whenever the work or an item's status changes. Skip it for simple tasks. ${checklistUpdateGuidance}`,
     promptSnippet: "Submit/update the todo list (list of step + status) shown in Run View",
     executionMode: "sequential",
     parameters: Type.Object({

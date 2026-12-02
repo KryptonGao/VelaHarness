@@ -302,8 +302,11 @@ export function applyExecutionPlanUpdate(
 export const planExecutionHeader = "Implement the approved plan.";
 export const planFreshExecutionHeader = "Implement this plan.";
 
+export const checklistUpdateGuidance =
+  "Send the complete list in execution order, with at most one item in_progress. Add, edit, reorder, merge, or remove items as the work changes. If a completed item needs rework, reopen that same item as pending for later or in_progress when you resume it.";
+
 const planExecutionToolNote =
-  "Use update_plan to track execution progress (at most one item in_progress, items may be adjusted as implementation unfolds). Do not rewrite the approved plan; if the design must change, ask the user to go back to Plan mode.";
+  `Use update_plan to track execution progress. ${checklistUpdateGuidance} Do not rewrite the approved plan; if the design must change, ask the user to go back to Plan mode.`;
 
 export function planContinuePrompt(plan: ProposedPlanItem): string {
   return [

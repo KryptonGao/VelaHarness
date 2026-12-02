@@ -1,3 +1,4 @@
+import { checklistUpdateGuidance } from "./plan";
 import type { RuleContext } from "./system-prompt";
 
 const personality = `# How you work
@@ -225,10 +226,10 @@ export function codexRules(context: RuleContext): string {
   if (tools.size) sections.push(responsiveness);
   if (context.kind !== "plan") sections.push(planning);
   if (tools.has("update_plan")) {
-    sections.push("Use update_plan for the approved execution plan. Send the complete checklist in the plan field, with a step and status for each item. Use pending, in_progress or completed, with at most one item in_progress. Update it as steps finish. The checklist records progress against the approved plan. Explain design changes before proceeding.");
+    sections.push(`Use update_plan to track progress against the approved plan. Put each item's step and status in the plan field. ${checklistUpdateGuidance} Explain design changes before proceeding.`);
   }
   if (tools.has("update_todos")) {
-    sections.push("For multi-step work in Run View, use update_todos after initial exploration and before the first change. Send the complete todos list, with a step and status for each item and at most one in_progress. Update it as steps finish or change. The interface already displays the list, so summarize only what changed.");
+    sections.push(`For multi-step work in Run View, use update_todos after initial exploration, before the first change, and whenever the work or an item's status changes. Put each item's step and status in the todos field. ${checklistUpdateGuidance} The interface already displays the list, so summarize only what changed.`);
   }
   sections.push(taskExecution);
   if (canModify) sections.push(codingGuidelines);

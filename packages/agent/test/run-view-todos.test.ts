@@ -31,6 +31,11 @@ describe("运行视图的待办清单", () => {
   });
 
   it("matches checklist instructions to the tool offered in all mode and Run View combinations", () => {
+    const reworkRule = /reopen[^.]*\bpending\b[^.]*\bin_progress\b/i;
+    const definitions = createModeTools(host);
+    for (const name of ["update_plan", updateTodosToolName]) {
+      assert.match(definitions.find(tool => tool.name === name)!.description, reworkRule);
+    }
     for (const mode of ["agent", "goal", "plan"] as const) {
       for (const approved of [false, true]) {
         for (const runView of [false, true]) {
@@ -38,6 +43,7 @@ describe("运行视图的待办清单", () => {
           const prompt = modeSystemPrompt(mode, approved, runView);
           const expectsPlan = mode !== "plan" && approved && (mode === "agent" || runView);
           const expectsTodos = mode !== "plan" && !approved && runView;
+          assert.equal(reworkRule.test(prompt), expectsPlan || expectsTodos);
           for (const [name, expected] of [["update_plan", expectsPlan], [updateTodosToolName, expectsTodos]] as const) {
             assert.equal(tools.includes(name), expected, `${mode} approved=${approved} runView=${runView}: ${name}`);
             assert.equal(prompt.includes(name), expected);
@@ -74,6 +80,20 @@ describe("运行视图的待办清单", () => {
       /最多只能有一项 in_progress/,
     );
     assert.equal(todoListOutcome([]).ok, true);
+  });
+
+  it("重新打开已完成项后，以修改后的完整清单计算进度", async () => {
+    const tool = createModeTools(host).find(item => item.name === updateTodosToolName)!;
+    const finished = await tool.execute("finish", { todos: [
+      { step: "改代码", status: "completed" }, { step: "验证修复", status: "completed" },
+    ] }, undefined, undefined, undefined as never);
+    assert.deepEqual(finished.content, [{ type: "text", text: "待办清单已更新：2/2 完成。" }]);
+
+    const reopened = await tool.execute("reopen", { todos: [
+      { step: "改代码", status: "in_progress" }, { step: "验证修复", status: "pending" },
+      { step: "补回归用例", status: "pending" },
+    ] }, undefined, undefined, undefined as never);
+    assert.deepEqual(reopened.content, [{ type: "text", text: "待办清单已更新：0/3 完成，进行中：改代码。" }]);
   });
 
   it("界面能从调用参数还原清单", () => {
