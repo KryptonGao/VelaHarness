@@ -52,7 +52,7 @@ async function run() {
   assert.deepEqual(await readPreferences(defaults), defaults);
   assert.equal(await evaluate(() => document.querySelector('.atelier-mode-rail [aria-pressed="true"]')?.textContent), "Build");
   assert.equal(await evaluate(() => Boolean(document.getElementById("glisse-styles"))), false, "the default rail does not load Glisse");
-  const sendIcon = () => evaluate(() => document.querySelector(".send-action-blue-btn.send [data-icon]")?.getAttribute("data-icon"));
+  const sendIcon = () => evaluate(() => document.querySelector(".composer-action-stack .send svg")?.getAttribute("data-icon"));
   const hasCapsuleComposer = () => evaluate(() => Boolean(document.querySelector(".floating-input-card > .composer-capsule:has([role=textbox]) + .composer-tray")));
   assert.equal(await sendIcon(), "arrow-up");
   assert.ok(await hasCapsuleComposer(), "the default start page uses the capsule composer");
@@ -104,6 +104,18 @@ async function run() {
   await until(() => evaluate(selector => document.activeElement === document.querySelector(selector) &&
     [...document.querySelectorAll('.settings-content [role="switch"]')].every(control => control.matches(".lg-switch")), liquidGlassSwitch),
   "settings switches become glass without losing keyboard focus");
+  const glassSearch = '.settings-nav .lg-input input[role="combobox"]';
+  await until(() => evaluate(selector => document.querySelector(selector) &&
+    !!document.querySelector('[data-setting-id="conversation-link-target"] .lg-segmented [aria-checked="true"]'), glassSearch), "glass search and settings choices");
+  await evaluate(selector => document.querySelector(selector).focus(), glassSearch);
+  await window.webContents.insertText("glass toolbar");
+  await until(() => evaluate(selector => {
+    const field = document.querySelector(selector);
+    const result = document.getElementById(field.getAttribute("aria-activedescendant"));
+    return result?.textContent.includes("液態玻璃") && document.getElementById(field.getAttribute("aria-controls"))?.contains(result);
+  }, glassSearch), "glass settings search links to the localized result");
+  await evaluate(() => document.querySelector(".settings-nav .vela-glass-search-clear").click());
+  assert.ok(await evaluate(selector => document.activeElement === document.querySelector(selector) && !document.activeElement.value, glassSearch));
   assert.deepEqual(await evaluate(() => ({
     sendButtonIcon: Boolean(document.querySelector('[data-setting-id="send-button-icon"]')),
     composerLayout: Boolean(document.querySelector('[data-setting-id="composer-layout"]')),
@@ -153,6 +165,8 @@ async function run() {
   }, overrides);
   window.webContents.reload();
   await until(() => evaluate(() => Boolean(document.querySelector(".sidebar-user-pill"))), "saved classic layout");
+  await until(() => evaluate(() => Boolean(document.querySelector('.composer-action-stack .lg-button.send[data-variant="filled"]') &&
+    document.querySelector('.lg-button.composer-attach-action'))), "saved glass composer after reload");
   assert.equal(await sendIcon(), "arrow-up");
   assert.equal(await evaluate(() => document.querySelector("[data-home-style]")?.dataset.homeStyle), "deck");
   assert.equal(await evaluate(() => Boolean(document.querySelector(".atelier-mode-glass"))), false, "the Atelier mode rail is not added to Deck");
@@ -161,6 +175,16 @@ async function run() {
     ...overrides, toolIconColor: "color", commandDetailHeight: "320",
   });
   assert.equal(await evaluate(() => document.documentElement.style.getPropertyValue("--code-scale")), "1");
+  await evaluate(() => document.querySelector(".sidebar-search-trigger").click());
+  await until(() => evaluate(() => document.activeElement.matches('.conversation-search-header .lg-input input[role="combobox"]')), "glass conversation search keeps initial focus");
+  await window.webContents.insertText("draft query");
+  await until(() => evaluate(() => !!document.querySelector('.conversation-search-header button[aria-label="Clear search"]')), "localized conversation search clear button");
+  await evaluate(() => document.querySelector('.conversation-search-header button[aria-label="Clear search"]').click());
+  assert.ok(await evaluate(() => document.activeElement.matches('.conversation-search-header input[type="search"]') && !document.activeElement.value));
+  await window.webContents.insertText("second query");
+  window.webContents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+  window.webContents.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
+  await until(() => evaluate(() => !document.querySelector(".conversation-search-dialog[open]")), "dismiss glass conversation search");
   await evaluate(() => document.querySelector(".sidebar-user-pill").click());
   await until(async () => await raceChecked() === "true", "saved Race switch after reload");
   await evaluate(selector => document.querySelector(selector).click(), raceSwitch);
@@ -170,7 +194,7 @@ async function run() {
   assert.equal(await liquidGlassChecked(), "true", "saved Liquid Glass switch after reload");
   await evaluate(selector => document.querySelector(selector).click(), liquidGlassSwitch);
   await until(async () => await liquidGlassChecked() === "false" && await liquidGlassStored() === "false", "Liquid Glass disabled and saved");
-  assert.equal(await evaluate(() => !!document.querySelector(".settings-content .lg-switch, .settings-content .lg-slider")), false);
+  assert.equal(await evaluate(() => !!document.querySelector(".settings-view :is(.lg-switch, .lg-slider, .lg-input, .lg-segmented), .composer-action-stack .lg-button")), false);
   console.log("PASS experimental Liquid Glass defaults off and persists across reloads");
   console.log("PASS saved choices and legacy preferences win over new defaults");
 

@@ -1,0 +1,52 @@
+.vela-glass-choice {
+  display: inline-block;
+  inline-size: fit-content;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  vertical-align: middle;
+  --lg-ring: var(--accent-blue);
+  -webkit-app-region: no-drag;
+}
+
+.vela-glass-choice > .lg-segmented {
+  --lg-tab-width: calc(100% / var(--lg-tabs));
+  max-inline-size: 100%;
+  vertical-align: middle;
+  --lg-segment-label: var(--text-primary);
+}
+
+.vela-glass-choice .lg-segmented > .lg-tab-labels {
+  display: grid;
+  grid-template-columns: repeat(var(--lg-tabs), minmax(0, 1fr));
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.vela-glass-choice .lg-segmented > .lg-tab-lensed {
+  inline-size: calc(100% + 2 * var(--lg-room-x));
+}
+
+.vela-glass-choice .lg-segmented :is(.lg-tab, .lg-tab-copy) {
+  inline-size: 100%;
+  padding-inline: 8px;
+  font-size: calc(13px * var(--ui-scale));
+}
+
+.vela-glass-choice .lg-tab-text { min-inline-size: 0; text-box: normal; }
+
+.vela-glass-choice-label {
+  line-height: 1.4;
+  font-weight: 500;
+}
+
+.vela-glass-choice .lg-segmented:not([data-ready]) :is(.lg-segmented-thumb, .lg-tab-lens) {
+  transform: translateX(calc((100% + 2 * var(--lg-thumb-inset)) * var(--lg-index, 0)));
+}
+
+.vela-glass-choice:disabled { opacity: 0.45; }
+.vela-glass-choice:disabled .lg-tab { pointer-events: none; }
+
+.ob-seg-glass { --lg-ring: var(--ob-coral); }
+.ob-seg-glass > .lg-segmented { --lg-segment-label: var(--ob-ink); }
+.ob-seg-glass .lg-segmented :is(.lg-tab, .lg-tab-copy) { font-size: calc(14.5px * var(--ui-scale)); }
+.ob-lead + .ob-seg-glass { margin-top: 12px; }

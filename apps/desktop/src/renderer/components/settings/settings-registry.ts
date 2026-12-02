@@ -77,7 +77,10 @@ export const settingsEntries: readonly SettingsEntry[] = [
   {
     id: "liquid-glass", page: "interface", title: (copy) => copy.appearance.liquidGlass,
     hint: (copy) => `${copy.sections.experimental} · ${copy.appearance.liquidGlassHint}`,
-    keywords: { zh: ["液态玻璃", "开关", "滑块", "新对话", "模式选择器", "实验性功能"], en: ["liquid glass", "switches", "toggles", "sliders", "new chat", "mode selector", "experimental features"] },
+    keywords: {
+      zh: ["液态玻璃", "开关", "滑块", "分段选择", "模式选择器", "新对话", "输入框按钮", "会话搜索", "设置搜索", "图片工具栏", "实验性功能"],
+      en: ["liquid glass", "switches", "toggles", "sliders", "segmented controls", "new chat", "mode selector", "composer buttons", "search fields", "image viewer toolbar", "experimental features"],
+    },
   },
   { id: "workbench-split", page: "interface", title: (c) => c.appearance.workbenchSplit, hint: (c) => c.appearance.workbenchSplitHint, keywords: { zh: ["分屏", "实验性", "拆分", "窗口", "工作面板", "标签"], en: ["split", "experimental", "panes", "workbench", "tabs", "drag"] } },
   { id: "elastic-scroll", page: "interface", title: (c) => c.appearance.elasticScroll, hint: (c) => c.appearance.elasticScrollHint, keywords: { zh: ["弹性", "滚动", "皮筋", "回弹", "实验性", "嵌套", "外层"], en: ["elastic", "scroll", "rubber band", "bounce", "experimental", "nested", "overscroll"] } },

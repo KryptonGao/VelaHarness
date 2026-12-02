@@ -133,10 +133,16 @@ try {
   console.log("PASS production Hooks settings save, reviewed approval, real command test, live history and revocation");
 
   // search → jump (permissions sits at the bottom of "Defaults & permissions")
-  await ev("document.querySelector('.settings-search-input').focus()");
-  const type = async text => { await ev(`(() => { const i = document.querySelector('.settings-search-input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set; set.call(i, ${JSON.stringify(text)}); i.dispatchEvent(new Event('input', {bubbles:true})); })()`); await pause(100); };
+  const searchInput = 'document.querySelector(\'.settings-nav input[role="combobox"]\')';
+  await ev(`${searchInput}.focus()`);
+  const type = async text => { await ev(`(() => { const input = ${searchInput}; const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set; set.call(input, ${JSON.stringify(text)}); input.dispatchEvent(new Event('input', {bubbles:true})); })()`); await pause(100); };
   await type("sandbox");
-  const first = await ev("document.querySelector('[role=option]')?.textContent");
+  const first = await ev(`(() => {
+    const input = ${searchInput};
+    const list = document.getElementById(input.getAttribute('aria-controls'));
+    const option = document.getElementById(input.getAttribute('aria-activedescendant'));
+    return list?.matches('[role=listbox]') && list.contains(option) && option.matches('[role=option][aria-selected=true]') ? option.textContent : null;
+  })()`);
   console.log("first result:", first);
   assert.match(first, /Execution permissions/);
   win.webContents.sendInputEvent({ type: "keyDown", keyCode: "Return" });

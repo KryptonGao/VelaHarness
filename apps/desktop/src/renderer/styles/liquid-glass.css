@@ -1,3 +1,13 @@
+.vela-glass-button {
+  --lg-fill: var(--accent-blue);
+  --lg-foreground: var(--text-primary);
+  --lg-ring: var(--accent-blue);
+  flex: none;
+}
+.vela-glass-button[data-variant="filled"] { color: var(--accent-contrast); }
+.composer-capsule-main .vela-glass-button.composer-attach-action { display: flex; margin-bottom: 2.5px; }
+[data-floating-chat] .vela-glass-button.composer-attach-action { margin: 0; }
+
 .vela-glass-switch {
   --lg-on: var(--accent-blue);
   --lg-ring: var(--accent-blue);

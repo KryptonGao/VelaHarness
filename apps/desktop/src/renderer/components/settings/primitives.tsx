@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { LiquidGlassSwitch } from "../liquid-glass";
+import { LiquidGlassChoice } from "../liquid-glass-choice";
 import { SettingsSelect } from "./SettingsSelect";
 
 interface SettingsBlockProps {
@@ -103,30 +104,7 @@ export function Segmented<T extends string>({
       />
     );
   }
-  return (
-    <div
-      className="settings-segment"
-      role="radiogroup"
-      aria-label={label}
-      onPointerLeave={onPreview ? () => onPreview(null) : undefined}
-      onBlur={onPreview ? () => onPreview(null) : undefined}
-    >
-      {options.map((option) => (
-        <button
-          key={option.id}
-          type="button"
-          role="radio"
-          aria-checked={option.id === value}
-          className={`settings-segment-item${option.id === value ? " active" : ""}`}
-          onClick={() => onChange(option.id)}
-          onPointerEnter={onPreview ? () => onPreview(option.id) : undefined}
-          onFocus={onPreview ? () => onPreview(option.id) : undefined}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
+  return <LiquidGlassChoice appearance="settings" label={label} value={value} options={options} onChange={onChange} onPreview={onPreview} />;
 }
 
 export function SettingsSwitch({

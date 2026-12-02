@@ -22,6 +22,9 @@ if (!process.versions.electron) {
         import { ModePicker } from './apps/desktop/src/renderer/components/composer/ModePicker';
         import { ComposerStatsRow } from './apps/desktop/src/renderer/components/composer/ComposerStatsRow';
         import { ComposerTray } from './apps/desktop/src/renderer/components/composer/ComposerTray';
+        import { ComposerActions } from './apps/desktop/src/renderer/components/composer/ComposerActions';
+        import { AttachMenu } from './apps/desktop/src/renderer/components/composer/AttachMenu';
+        import { LiquidGlassContext } from './apps/desktop/src/renderer/components/liquid-glass';
         import { ModelControls } from './apps/desktop/src/renderer/components/ModelControls';
         import { setCombinedModelPicker } from './apps/desktop/src/renderer/hooks/useCombinedModelPicker';
         import { AppLocaleProvider, setActiveLocale } from './apps/desktop/src/renderer/locale';
@@ -80,6 +83,14 @@ if (!process.versions.electron) {
             </AppLocaleProvider>
           ));
         };
+        window.submits = 0;
+        window.stops = 0;
+        window.mountActions = (scheme, streaming, canQueue) => flushSync(() => root.render(
+          <LiquidGlassContext.Provider value={scheme}><form onSubmit={event => { event.preventDefault(); window.submits++; }}>
+            <AttachMenu disabled={false} onAttachments={noop} />
+            <ComposerActions streaming={streaming} canQueue={canQueue} disabled={!canQueue} sendHint="Send" onAbort={async () => { window.stops++; }} />
+          </form></LiquidGlassContext.Provider>
+        ));
         window.setWidth = width => { document.getElementById('lane').style.width = width + 'px'; };
         // 托盘可见控件的矩形，按从左到右排列，供测试判断是否重叠或溢出。
         window.measure = () => {
@@ -316,7 +327,35 @@ if (!process.versions.electron) {
       assert.equal(await modeLabel(), "Goal · Manual", "a locked permission cannot change through clicks or shortcuts");
       assert.equal(await evaluate("document.querySelector('.mode-combined').getAttribute('aria-expanded')"), "true");
       assert.deepEqual(failures, []);
+
+      await evaluate("mountActions(null, false, true); document.querySelector('.send').focus()");
+      assert.equal(await evaluate("Boolean(document.querySelector('#glisse-styles'))"), false);
+      await evaluate("mountActions('dark', false, true)");
+      await evaluate(`new Promise((done, reject) => {
+        const deadline = performance.now() + 3000;
+        function ready() {
+          if (document.activeElement.matches('.lg-button.send')) done();
+          else if (performance.now() > deadline) reject(Error('Send did not keep focus when switching to glass'));
+          else requestAnimationFrame(ready);
+        } ready();
+      })`);
+      await click('.send');
+      assert.equal(await evaluate('window.submits'), 1);
+      await click('.composer-attach-action');
+      assert.equal(await evaluate("document.querySelector('.composer-attach-action').getAttribute('aria-expanded')"), 'true');
+      assert.equal(await evaluate('window.submits'), 1, 'Opening attachments does not submit the message');
+      await evaluate("mountActions('light', true, false)");
+      assert.ok(await evaluate("document.querySelector('.send').inert && document.querySelector('.send').disabled && !document.querySelector('.stop').inert"));
+      await click('.stop');
+      assert.equal(await evaluate('window.stops'), 1);
+      await evaluate("mountActions('light', true, true)");
+      assert.ok(await evaluate("document.querySelector('.stop').getBoundingClientRect().left > document.querySelector('.send').getBoundingClientRect().right"), 'Queue and stop do not overlap');
+      await click('.send');
+      assert.deepEqual(await evaluate('[window.submits, window.stops]'), [2, 1]);
+      await evaluate("document.querySelector('.send').focus(); mountActions(null, true, true)");
+      assert.ok(await evaluate("document.activeElement.matches('.send-action-blue-btn.send') && !document.querySelector('.lg-button')"));
       assert.deepEqual(errors, []);
+      console.log('PASS Liquid Glass composer sends, queues, stops, opens attachments, and restores focus in native mode');
       console.log("PASS Goal permission selection, inherited and locked permissions, and mode shortcuts");
       console.log(`PASS: Composer tray across ${widths.length} wide/narrow transitions × 6 language/permission/effort combinations; 40 font-size/long-model-name combinations; speed restoration and reappearance after hiding, with no overlap, overflow, or excessive collapsing`);
     } catch (error) { console.error(error); process.exitCode = 1; }

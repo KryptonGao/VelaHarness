@@ -4,6 +4,9 @@ import { useDismissable } from "../../hooks/useDismissable";
 import { useState } from "react";
 import { tr } from "../../locale";
 import { Icon } from "../icons";
+import { LiquidGlassButton } from "../liquid-glass";
+
+const addIcon = <Icon name="plus" />;
 
 export function AttachMenu({
   onAttachments,
@@ -25,18 +28,18 @@ export function AttachMenu({
 
   return (
     <div className="composer-chip-anchor" ref={ref}>
-      <button
+      <LiquidGlassButton
         type="button"
-        className="attach-btn"
+        nativeClassName="attach-btn"
+        className="composer-attach-action"
+        icon={addIcon}
         title={tr("添加附件", "Add attachment")}
         aria-label={tr("添加附件", "Add attachment")}
         aria-haspopup="true"
         aria-expanded={open}
         disabled={disabled}
         onClick={() => setOpen((value) => !value)}
-      >
-        <Icon name="plus" size={14} />
-      </button>
+      />
       <PopoverPresence present={open}>
         <div className="dock-popover composer-popover up attach-menu">
           <button type="button" className="attach-menu-row" onClick={() => void pick("file")}>

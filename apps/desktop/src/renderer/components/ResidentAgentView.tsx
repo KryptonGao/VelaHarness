@@ -29,6 +29,7 @@ import { ResidentSettingsPanel } from "./ResidentSettingsPanel";
 import { modeDescription, modeLabel, stateLabel, statusSummary, taskErrorText, taskSourceLabel, taskStatusLabel, wakeSkipReasonLabel } from "./resident-agent-model";
 import { useSlidingTabIndicator } from "./useSlidingTabIndicator";
 import { Icon } from "./icons";
+import { ComposerSendButton } from "./composer/ComposerActions";
 
 type Tab = "chat" | "tasks" | "rules" | "settings";
 
@@ -231,8 +232,8 @@ function Chat({ api, status, settings, messageStore }: {
           placeholder={tr("和 Resident Agent 对话，或交给它一个任务", "Talk to Resident Agent or hand it a task")}
           onChange={event => setText(event.target.value)}
           onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
-        <button type="submit" className="send-action-blue-btn send" title={tr("发送 (Enter)", "Send (Enter)")} aria-label={tr("发送", "Send")}
-          disabled={!text.trim() || sending || Boolean(blocked)}><Icon name="arrow-up" size={16} /></button>
+        <ComposerSendButton title={tr("发送 (Enter)", "Send (Enter)")} aria-label={tr("发送", "Send")}
+          disabled={!text.trim() || sending || Boolean(blocked)} />
       </form>
       {settings?.mode === "disabled" ? null : <p className="agent-inbox-muted resident-hint">{tr("Resident 不能读写文件或运行命令；需要动手时它会请你批准后在工作区里创建后台任务。", "Resident can't read files or run commands. When work is needed it asks you to approve a background task in a workspace.")}</p>}
     </div>

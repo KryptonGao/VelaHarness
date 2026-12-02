@@ -30,6 +30,7 @@ import { ModelControls } from "./ModelControls";
 import { RecipeStageDock, useRecipeRun } from "./RecipeChatContext";
 import { ApprovalSlot } from "./composer/ApprovalBanner";
 import { AttachMenu } from "./composer/AttachMenu";
+import { ComposerActions } from "./composer/ComposerActions";
 import { BranchChip } from "./composer/BranchChip";
 import { ComposerStatsRow } from "./composer/ComposerStatsRow";
 import { ComposerTray } from "./composer/ComposerTray";
@@ -1305,32 +1306,6 @@ function attachmentKey(entry: FileAttachmentPayload): string {
   let id = attachmentIds.get(entry);
   if (!id) { id = `attachment-${++nextAttachmentId}`; attachmentIds.set(entry, id); }
   return id;
-}
-
-export function ComposerActions({ streaming, sendHint, canQueue, disabled, onAbort, dictation }: {
-  streaming: boolean; sendHint: string; canQueue: boolean; disabled: boolean;
-  onAbort: () => Promise<void>;
-  /** 语音输入按钮，显示在发送按钮左边；没有配置密钥时不传。 */
-  dictation?: ReactNode;
-}) {
-  // 运行中只有一个发送键:有内容时它和停止键并排(提交即排队),没有内容时只剩停止键。
-  const hasInstruction = streaming && canQueue;
-  return <span className={`composer-action-slot${streaming ? " is-streaming" : ""}${hasInstruction ? " has-instruction" : ""}`}>
-    {dictation}
-    <span className="composer-action-stack">
-      <button className="send-action-blue-btn send" type="submit" title={sendHint}
-        aria-label={streaming ? tr("加入队列", "Add to queue") : tr("发送", "Send")} disabled={disabled}
-        inert={streaming && !canQueue} aria-hidden={streaming && !canQueue} tabIndex={streaming && !canQueue ? -1 : undefined}>
-        <Icon name="arrow-up" size={16} />
-      </button>
-      <button className="send-action-blue-btn stop" type="button"
-        title={tr("停止生成", "Stop generating")} aria-label={tr("停止生成", "Stop generating")}
-        inert={!streaming} aria-hidden={!streaming} tabIndex={streaming ? undefined : -1}
-        disabled={!streaming} onClick={() => void onAbort()}>
-        <span className="stop-square" />
-      </button>
-    </span>
-  </span>;
 }
 
 function placeholderFor(mode: InteractionMode): string {

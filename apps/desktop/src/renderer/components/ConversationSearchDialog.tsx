@@ -20,6 +20,7 @@ import {
   type SearchScope,
 } from "./conversation-search";
 import { conversationWorkspace, workspaceTitle } from "./workspace-names";
+import { LiquidGlassSearchField } from "./liquid-glass-search";
 
 interface ConversationSearchDialogProps {
   id: string;
@@ -114,6 +115,11 @@ export function ConversationSearchDialog({ id, conversations, workspaces, active
           if (event.key === "Enter" || event.key === "Escape") event.preventDefault();
           return;
         }
+        if (event.key === "Escape" && event.target === inputRef.current) {
+          event.preventDefault();
+          onClose();
+          return;
+        }
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           // Arrow keys belong to the filter controls while one has focus.
           if (event.target !== inputRef.current && event.target instanceof HTMLElement && event.target.closest(".conversation-search-filters")) return;
@@ -126,9 +132,12 @@ export function ConversationSearchDialog({ id, conversations, workspaces, active
       }}
     >
       <form className="conversation-search-header" onSubmit={event => { event.preventDefault(); if (selected) activate(selected); }}>
-        <input
-          ref={inputRef}
-          type="text"
+        <LiquidGlassSearchField
+          inputRef={inputRef}
+          className="conversation-search-glass"
+          clearLabel={tr("清除搜索", "Clear search")}
+          size="md"
+          renderNative={(input) => input}
           role="combobox"
           aria-label={tr("搜索会话标题、工作区和消息内容", "Search chat titles, workspaces and messages")}
           aria-autocomplete="list"
@@ -137,7 +146,7 @@ export function ConversationSearchDialog({ id, conversations, workspaces, active
           aria-activedescendant={selected ? optionId(selected) : undefined}
           placeholder={tr("搜索会话和消息", "Search chats and messages")}
           value={query}
-          onChange={event => { setQuery(event.target.value); setSelectedKey(null); }}
+          onValueChange={value => { setQuery(value); setSelectedKey(null); }}
         />
         <button type="button" className="conversation-search-close" aria-label={tr("关闭搜索", "Close search")} title={tr("关闭搜索", "Close search")} onClick={onClose}>×</button>
       </form>

@@ -6,6 +6,7 @@ import { SettingsPageIcon } from "./settings-icons";
 import type { SettingsSearchResult } from "./settings-search";
 import { PageNav } from "../PageNavigation";
 import { Icon } from "../icons";
+import { LiquidGlassSearchField } from "../liquid-glass-search";
 
 interface SettingsNavProps {
   copy: SettingsCopy;
@@ -27,64 +28,57 @@ export function SettingsNav({ copy, page, pages, onPage, query, onQuery, results
   const searching = query.trim().length > 0;
   const [active, setActive] = useState(0);
   useEffect(() => setActive(0), [query]);
+  const hasResults = searching && results.length > 0;
+  const activeIndex = Math.min(active, results.length - 1);
 
   const optionId = (index: number) => `${listId}-${index}`;
 
   return (
     <PageNav className="settings-nav" navRef={navRef} title={copy.title}>
-      <div className="settings-search">
-        <Icon name="search" size={14} />
-        <input
-          ref={searchRef}
-          className="settings-search-input"
-          type="text"
-          role="combobox"
-          aria-label={copy.search.label}
-          aria-expanded={searching}
-          aria-controls={searching ? listId : undefined}
-          aria-activedescendant={searching && results.length > 0 ? optionId(active) : undefined}
-          placeholder={copy.search.placeholder}
-          value={query}
-          spellCheck={false}
-          autoComplete="off"
-          onChange={(event) => onQuery(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
-            if (event.key === "Escape") {
-              if (query) {
-                event.preventDefault();
-                onQuery("");
-              }
-              return;
-            }
-            if (!searching || results.length === 0) return;
-            if (event.key === "ArrowDown") {
+      <LiquidGlassSearchField
+        inputRef={searchRef}
+        className="settings-search-glass"
+        nativeInputClassName="settings-search-input"
+        nativeClearClassName="settings-search-clear"
+        clearLabel={copy.search.clear}
+        size="md"
+        renderNative={(input, clear) => <div className="settings-search">
+          <Icon name="search" size={14} />
+          {input}
+          {clear}
+        </div>}
+        role="combobox"
+        aria-label={copy.search.label}
+        aria-expanded={hasResults}
+        aria-controls={hasResults ? listId : undefined}
+        aria-activedescendant={hasResults ? optionId(activeIndex) : undefined}
+        placeholder={copy.search.placeholder}
+        value={query}
+        spellCheck={false}
+        autoComplete="off"
+        onValueChange={onQuery}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (event.key === "Escape") {
+            if (query) {
               event.preventDefault();
-              setActive((index) => (index + 1) % results.length);
-            } else if (event.key === "ArrowUp") {
-              event.preventDefault();
-              setActive((index) => (index - 1 + results.length) % results.length);
-            } else if (event.key === "Enter") {
-              event.preventDefault();
-              onPick(results[Math.min(active, results.length - 1)]);
-            }
-          }}
-        />
-        {query ? (
-          <button
-            type="button"
-            className="settings-search-clear"
-            aria-label={copy.search.clear}
-            title={copy.search.clear}
-            onClick={() => {
               onQuery("");
-              searchRef.current?.focus();
-            }}
-          >
-            <Icon name="close" size={12} />
-          </button>
-        ) : null}
-      </div>
+            }
+            return;
+          }
+          if (!hasResults) return;
+          if (event.key === "ArrowDown") {
+            event.preventDefault();
+            setActive((index) => (Math.min(index, results.length - 1) + 1) % results.length);
+          } else if (event.key === "ArrowUp") {
+            event.preventDefault();
+            setActive((index) => (Math.min(index, results.length - 1) - 1 + results.length) % results.length);
+          } else if (event.key === "Enter") {
+            event.preventDefault();
+            onPick(results[activeIndex]);
+          }
+        }}
+      />
 
       {searching ? (
         results.length === 0 ? (
@@ -99,9 +93,9 @@ export function SettingsNav({ copy, page, pages, onPage, query, onQuery, results
                   id={optionId(index)}
                   type="button"
                   role="option"
-                  aria-selected={index === active}
+                  aria-selected={index === activeIndex}
                   tabIndex={-1}
-                  className={`settings-search-result${index === active ? " active" : ""}`}
+                  className={`settings-search-result${index === activeIndex ? " active" : ""}`}
                   onMouseEnter={() => setActive(index)}
                   onClick={() => onPick(result)}
                 >

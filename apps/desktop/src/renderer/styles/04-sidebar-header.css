@@ -58,7 +58,7 @@
   padding: 18px 20px;
   border-bottom: 1px solid var(--border-subtle);
 }
-.conversation-search-header input {
+.conversation-search-header > input {
   flex: 1;
   min-width: 0;
   padding: 4px;
@@ -67,7 +67,7 @@
   color: var(--text-primary);
   background: transparent;
 }
-.conversation-search-header input::placeholder { color: var(--text-muted); }
+.conversation-search-header > input::placeholder { color: var(--text-muted); }
 .conversation-search-close {
   width: 28px;
   height: 28px;

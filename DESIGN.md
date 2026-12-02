@@ -197,11 +197,19 @@ Implementation notes:
 - **Window drag:** controls in drag regions set `-webkit-app-region: no-drag`. Hidden but mounted panes must not leave a drag region active; use `initial`, not `none`, to restore dragging.
 - **Selection:** UI text is not selectable (`user-select: none`). Content (messages, code, output, inputs) is whitelisted in `02-base.css`. Add new content classes to that whitelist.
 
+## Liquid Glass
+
+The experiment is off by default under Settings → Interface → Experimental features. It changes the controls, not the content or the window chrome. Keep the existing controls usable until Glisse loads, and do not load the library or its stylesheet on the default path.
+
+- Use glass for the composer’s attach, send/queue and stop buttons; only send/queue takes the theme accent. The chat and settings search fields keep their result lists, shortcuts, input focus and text selection.
+- Use glass switches for on/off controls, sliders for numeric ranges, and segmented controls for compact choices in Settings and onboarding. Keep save timing, disabled states and previews intact. Selection checkboxes, custom dropdowns and pane dividers retain their own behavior.
+- In the full-screen image viewer, put the controls over the image, not another glass panel. Mark only images that Glisse can safely sample; a remote image must still display without granting pixel access.
+- Follow the app’s chosen color scheme, except over the image viewer’s permanently dark backdrop. Leave conversation text, code and other reading surfaces on solid paper.
+
 ## Motion
 
 - Use the shared easings: `--motion-ease-enter` (`cubic-bezier(0.16, 1, 0.3, 1)`) for entrance, `--motion-ease-exit` for exit.
 - Durations: 80ms press feedback, 110–120ms hover and popover exit, 180ms enter, 240ms layout transitions, 280ms sidebar.
-- Liquid Glass is opt-in under Settings → Interface. Use the shared Liquid Glass controls for on/off switches and numeric sliders. Keep their accessible names, keyboard behavior, disabled states, and existing save timing. Selection checkboxes, navigation buttons, and pane dividers are not switches or sliders.
 - On the experimental Atelier mode selector, the solid thumb moves immediately. A continuous 150ms press lifts it into glass; releasing sooner never lifts it. The local Glisse patch also gives this lens 3× map sampling per axis (capped at 6 samples per CSS pixel per axis), without scaling the control.
 - Motion is functional (state change, appear, disappear). No bouncing, looping, or attention-seeking animation on idle UI.
 - Honor `prefers-reduced-motion: reduce` for anything beyond opacity.

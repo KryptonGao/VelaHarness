@@ -1,0 +1,29 @@
+.vela-glass-search-theme { display: contents; }
+.vela-glass-search {
+  --lg-foreground: var(--text-primary);
+  --lg-ring: var(--accent-blue);
+  -webkit-app-region: no-drag;
+}
+html:not([data-keyboard-focus]) .vela-glass-search { --lg-ring: transparent; }
+.vela-glass-search.settings-search-glass {
+  flex: none;
+  width: auto;
+  max-width: none;
+  margin: 0 2px 10px;
+}
+.vela-glass-search.conversation-search-glass {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+}
+.vela-glass-search.settings-search-glass > input { font-size: calc(15px * var(--ui-scale)); }
+.vela-glass-search.conversation-search-glass > input { font-size: calc(16px * var(--ui-scale)); }
+.vela-glass-search .vela-glass-search-clear {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-pill);
+  color: var(--text-muted);
+}
+.vela-glass-search .vela-glass-search-clear:hover { background: var(--bg-hover); color: var(--text-primary); }

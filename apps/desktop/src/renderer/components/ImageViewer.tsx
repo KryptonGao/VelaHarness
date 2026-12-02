@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -7,10 +8,12 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import type { ToolbarItem } from "glisse";
 import { createPortal } from "react-dom";
 import { tr, trf } from "../locale";
 import { useReducedMotion } from "../hooks/useMotionPresence";
 import { Icon } from "./icons";
+import { useLiquidGlassScheme } from "./liquid-glass";
 import {
   CLICK_SLOP,
   MOMENTUM_MIN_VELOCITY,
@@ -65,6 +68,27 @@ interface Springs {
 
 /** 会被查看器吞掉的滚动键:挡住背后的对话流滚动。 */
 const SCROLL_KEYS = new Set([" ", "Spacebar", "PageUp", "PageDown", "Home", "End"]);
+const VIEWER_BUTTONS = "button:not(:disabled, [inert], [inert] *)";
+
+type ViewerGlass = Pick<typeof import("glisse"), "Toolbar" | "Button" | "Glass">;
+
+function canSampleImage(image: HTMLImageElement): boolean {
+  if (!image.complete || image.naturalWidth === 0) return false;
+  try {
+    const source = new URL(image.currentSrc || image.src);
+    if (source.protocol !== "data:" && !(source.origin === location.origin && ["http:", "https:", "blob:"].includes(source.protocol))) return false;
+
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const probe = canvas.getContext("2d", { willReadFrequently: true });
+    if (!probe) return false;
+    probe.drawImage(image, 0, 0, 1, 1, 0, 0, 1, 1);
+    probe.getImageData(0, 0, 1, 1);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 type Motion =
   /** 三个弹簧各自独立:开场/退场、惯性滑行、回弹、复位。 */
@@ -78,6 +102,9 @@ type Motion =
  */
 export function ImageViewer({ request, onClose }: { request: ImageViewerRequest; onClose: () => void }) {
   const reducedMotion = useReducedMotion();
+  const glassEnabled = useLiquidGlassScheme() !== null;
+  const [viewerGlass, setViewerGlass] = useState<ViewerGlass | null>(null);
+  const glass = glassEnabled ? viewerGlass : null;
   const count = request.images.length;
   const [index, setIndex] = useState(() => clamp(request.index, 0, Math.max(0, count - 1)));
   const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
@@ -89,6 +116,21 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
   const rootRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const chromeFocus = useRef<string | null>(null);
+  const swapChromeRef = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    if (chromeFocus.current && document.activeElement === document.body) {
+      const control = Array.from(node.querySelectorAll<HTMLButtonElement>(VIEWER_BUTTONS))
+        .find((button) => button.getAttribute("aria-label") === chromeFocus.current);
+      (control ?? rootRef.current)?.focus({ preventScroll: true });
+    }
+    chromeFocus.current = null;
+    return () => {
+      const active = document.activeElement;
+      chromeFocus.current = active && node.contains(active) ? active.getAttribute("aria-label") : null;
+    };
+  }, []);
   // 已经应用过变换的图片序号:-1 表示当前图片还没开始布局。
   const startedRef = useRef(-1);
   const indexRef = useRef(index);
@@ -116,6 +158,25 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
   const samplesRef = useRef<PointerSample[]>([]);
 
   const current = request.images[index] ?? request.images[0];
+  const zoomOutTitle = tr("缩小 (−)", "Zoom out (−)");
+  const fitTitle = tr("重置为适应窗口 (0)", "Reset to fit (0)");
+  const zoomInTitle = tr("放大 (+)", "Zoom in (+)");
+
+  useEffect(() => {
+    if (!glassEnabled || viewerGlass) return;
+    let cancelled = false;
+    void import("glisse").then((module) => {
+      if (!cancelled && !closingRef.current) setViewerGlass(module);
+    }, () => {});
+    return () => { cancelled = true; };
+  }, [glassEnabled, viewerGlass]);
+
+  useLayoutEffect(() => {
+    const titles = [zoomOutTitle, fitTitle, zoomInTitle];
+    toolbarRef.current?.querySelectorAll<HTMLButtonElement>(".lg-toolbar-group > button").forEach((button, position) => {
+      button.title = titles[position];
+    });
+  }, [glass, zoomOutTitle, fitTitle, zoomInTitle]);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => setOpen(true));
@@ -157,6 +218,13 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
     if (node?.complete && node.naturalWidth > 0) beginOpen({ width: node.naturalWidth, height: node.naturalHeight });
   }, [index]);
 
+  useLayoutEffect(() => {
+    const image = imgRef.current;
+    if (!glass || startedRef.current !== index || !image || !canSampleImage(image)) return;
+    image.setAttribute("data-glisse-backdrop", "");
+    return () => image.removeAttribute("data-glisse-backdrop");
+  }, [glass, status, index]);
+
   useEffect(() => {
     // 挂在根节点而不是图片层:光标停在悬浮控件上时滚轮也应该继续缩放。
     const node = rootRef.current;
@@ -182,6 +250,7 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
       transformRef.current = { scale, x: offset.x, y: offset.y };
       writeTransform();
       updatePercent();
+      refreshGlassBackdrop();
     };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
@@ -191,6 +260,7 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing) return;
       if (closingRef.current) {
+        event.preventDefault();
         event.stopPropagation();
         return;
       }
@@ -205,7 +275,11 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
       }
       // 查看器是模态层:翻页键、空格这类滚动键不能透到背后的对话流。
       if (SCROLL_KEYS.has(event.key)) {
-        event.preventDefault();
+        const space = event.key === " " || event.key === "Spacebar";
+        const target = event.target;
+        if (!(space && target instanceof HTMLButtonElement && !target.disabled && rootRef.current?.contains(target))) {
+          event.preventDefault();
+        }
         event.stopPropagation();
         return;
       }
@@ -253,6 +327,13 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
     // 图片用 left/top: 50% 对齐容器中心,再让 -50% 的位移把它自己的中心挪到那里;
     // 之后才是缩放与平移,于是 x/y 始终是「图片中心相对视口中心的偏移」。
     node.style.transform = `translate(-50%, -50%) translate3d(${x}px, ${y}px, 0) scale(${scale})`;
+  }
+
+  function refreshGlassBackdrop(): void {
+    const image = imgRef.current;
+    if (!closingRef.current && image?.hasAttribute("data-glisse-backdrop")) {
+      image.setAttribute("data-glisse-backdrop", "");
+    }
   }
 
   function updatePercent(): void {
@@ -335,6 +416,7 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
       : { ...motion.target };
     writeTransform();
     updatePercent();
+    refreshGlassBackdrop();
     motion.onSettled?.();
   }
 
@@ -396,6 +478,7 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
   }
 
   function animateScale(nextScale: number, anchor: Point): void {
+    if (closingRef.current || startedRef.current < 0) return;
     const image = imageSizeRef.current;
     const bounds = zoomBounds(image, viewportSize());
     const base = { ...transformRef.current };
@@ -410,6 +493,7 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
   }
 
   function resetZoom(): void {
+    if (closingRef.current || startedRef.current < 0) return;
     hideHint();
     const bounds = zoomBounds(imageSizeRef.current, viewportSize());
     startMotion({
@@ -420,6 +504,7 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
   }
 
   function panByArrow(direction: Point): void {
+    if (closingRef.current || startedRef.current < 0) return;
     const image = imageSizeRef.current;
     const viewport = viewportSize();
     const current = transformRef.current;
@@ -432,7 +517,7 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
   }
 
   function step(delta: number): void {
-    if (count < 2) return;
+    if (closingRef.current || count < 2) return;
     hideHint();
     stopMotion();
     setIndex((value) => nextIndex(value, delta, count));
@@ -460,6 +545,7 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
     transformRef.current = { scale, x: offset.x, y: offset.y };
     writeTransform();
     updatePercent();
+    refreshGlassBackdrop();
     hideHint();
   }
 
@@ -539,21 +625,15 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
   function trapTab(event: KeyboardEvent): void {
     const root = rootRef.current;
     if (!root) return;
-    const focusables = Array.from(root.querySelectorAll<HTMLElement>("button:not([disabled])"));
+    const focusables = Array.from(root.querySelectorAll<HTMLButtonElement>(VIEWER_BUTTONS));
     const first = focusables[0];
     const last = focusables[focusables.length - 1];
     if (!first || !last) return;
     const active = document.activeElement;
-    if (event.shiftKey) {
-      if (active === first || !root.contains(active)) {
-        event.preventDefault();
-        last.focus();
-      }
-      return;
-    }
-    if (active === last || !root.contains(active)) {
+    const outside = active === root || !root.contains(active);
+    if (outside || active === (event.shiftKey ? first : last)) {
       event.preventDefault();
-      first.focus();
+      (event.shiftKey ? last : first).focus({ preventScroll: true });
     }
   }
 
@@ -562,6 +642,35 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
   }
 
   if (!current) return null;
+
+  const zoomActions: (ToolbarItem & { title: string })[] = [
+    {
+      label: tr("缩小", "Zoom out"),
+      title: zoomOutTitle,
+      icon: <Icon name="zoom-out" size={glass ? undefined : 16} />,
+      disabled: percent <= zoomRange.min,
+      onSelect: () => animateScale(transformRef.current.scale / ZOOM_STEP, { x: 0, y: 0 }),
+    },
+    {
+      label: tr("重置为适应窗口", "Reset to fit"),
+      title: fitTitle,
+      icon: <span className="image-viewer-glass-percent" aria-hidden="true">{percent}%</span>,
+      onSelect: resetZoom,
+    },
+    {
+      label: tr("放大", "Zoom in"),
+      title: zoomInTitle,
+      icon: <Icon name="zoom-in" size={glass ? undefined : 16} />,
+      disabled: percent >= zoomRange.max,
+      onSelect: () => animateScale(transformRef.current.scale * ZOOM_STEP, { x: 0, y: 0 }),
+    },
+  ];
+  const counter = count > 1 ? trf("{0} / {1}", "{0} / {1}", index + 1, count) : null;
+  const showNavigation = count > 1 && status !== "failed";
+  const previousLabel = tr("上一张", "Previous image");
+  const nextLabel = tr("下一张", "Next image");
+  const closeLabel = tr("关闭查看器", "Close viewer");
+  const closeTitle = tr("关闭 (Esc)", "Close (Esc)");
 
   return createPortal(
     <div
@@ -596,62 +705,56 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
           />
         )}
       </div>
-      {count > 1 && status !== "failed" ? (
-        <>
-          <ViewerNavButton className="is-prev" label={tr("上一张", "Previous image")} onClick={() => step(-1)}>
-            <Icon name="chevron-left" size={16} />
-          </ViewerNavButton>
-          <ViewerNavButton className="is-next" label={tr("下一张", "Next image")} onClick={() => step(1)}>
-            <Icon name="chevron-right" size={16} />
-          </ViewerNavButton>
-        </>
-      ) : null}
-      <div className="image-viewer-chrome" onPointerDown={stopPropagation} onDoubleClick={stopPropagation}>
-        <button
-          className="image-viewer-close"
-          type="button"
-          aria-label={tr("关闭查看器", "Close viewer")}
-          title={tr("关闭 (Esc)", "Close (Esc)")}
-          onClick={dismiss}
-        >
-          <Icon name="close" size={14} />
-        </button>
-        <div className="image-viewer-controls">
-          <button
-            className="image-viewer-action"
-            type="button"
-            disabled={percent <= zoomRange.min}
-            aria-label={tr("缩小", "Zoom out")}
-            title={tr("缩小 (−)", "Zoom out (−)")}
-            onClick={() => animateScale(transformRef.current.scale / ZOOM_STEP, { x: 0, y: 0 })}
-          >
-            <ZoomIcon direction="out" />
-          </button>
-          <button
-            className="image-viewer-percent"
-            type="button"
-            aria-label={tr("重置为适应窗口", "Reset to fit")}
-            title={tr("重置为适应窗口 (0)", "Reset to fit (0)")}
-            onClick={resetZoom}
-          >
-            {percent}%
-          </button>
-          <button
-            className="image-viewer-action"
-            type="button"
-            disabled={percent >= zoomRange.max}
-            aria-label={tr("放大", "Zoom in")}
-            title={tr("放大 (+)", "Zoom in (+)")}
-            onClick={() => animateScale(transformRef.current.scale * ZOOM_STEP, { x: 0, y: 0 })}
-          >
-            <ZoomIcon direction="in" />
-          </button>
-          {count > 1 ? (
+      <div key={glass ? "glass" : "native"} ref={swapChromeRef} inert={closingRef.current}
+        className={glass ? "image-viewer-glass" : undefined} data-theme={glass ? "dark" : undefined}>
+        {showNavigation && (glass ? (
+          <>
+            <glass.Button className="image-viewer-glass-nav is-prev" size="lg" aria-label={previousLabel} title={previousLabel}
+              icon={<Icon name="chevron-left" />} onPointerDown={stopPropagation} onClick={() => step(-1)} />
+            <glass.Button className="image-viewer-glass-nav is-next" size="lg" aria-label={nextLabel} title={nextLabel}
+              icon={<Icon name="chevron-right" />} onPointerDown={stopPropagation} onClick={() => step(1)} />
+          </>
+        ) : (
+          <>
+            <ViewerNavButton className="is-prev" label={previousLabel} onClick={() => step(-1)}>
+              <Icon name="chevron-left" size={16} />
+            </ViewerNavButton>
+            <ViewerNavButton className="is-next" label={nextLabel} onClick={() => step(1)}>
+              <Icon name="chevron-right" size={16} />
+            </ViewerNavButton>
+          </>
+        ))}
+        <div className="image-viewer-chrome" onPointerDown={stopPropagation} onDoubleClick={stopPropagation}>
+          {glass ? (
             <>
-              <span className="image-viewer-divider" aria-hidden="true" />
-              <span className="image-viewer-counter">{trf("{0} / {1}", "{0} / {1}", index + 1, count)}</span>
+              <glass.Button className="image-viewer-glass-close" size="md" aria-label={closeLabel} title={closeTitle}
+                icon={<Icon name="close" />} onClick={dismiss} />
+              <glass.Toolbar aria-label={tr("图片缩放", "Image zoom")} className="image-viewer-glass-toolbar" ref={toolbarRef} items={[
+                zoomActions,
+                ...(counter === null ? [] : [<glass.Glass key="count" className="image-viewer-glass-counter" variant="regular">{counter}</glass.Glass>]),
+              ]} />
             </>
-          ) : null}
+          ) : (
+            <>
+              <button className="image-viewer-close" type="button" aria-label={closeLabel} title={closeTitle} onClick={dismiss}>
+                <Icon name="close" size={14} />
+              </button>
+              <div className="image-viewer-controls">
+                {zoomActions.map((action, position) => (
+                  <button key={position} className={position === 1 ? "image-viewer-percent" : "image-viewer-action"} type="button"
+                    disabled={action.disabled} aria-label={action.label} title={action.title} onClick={action.onSelect}>
+                    {position === 1 ? `${percent}%` : action.icon}
+                  </button>
+                ))}
+                {counter !== null && (
+                  <>
+                    <span className="image-viewer-divider" aria-hidden="true" />
+                    <span className="image-viewer-counter">{counter}</span>
+                  </>
+                )}
+              </div>
+            </>
+          )}
         </div>
       </div>
       <p className={`image-viewer-hint${hint ? "" : " is-hidden"}`} aria-hidden="true">
@@ -681,12 +784,6 @@ function ViewerNavButton({ className, label, onClick, children }: {
     >
       {children}
     </button>
-  );
-}
-
-function ZoomIcon({ direction }: { direction: "in" | "out" }) {
-  return (
-    <Icon name={direction === "in" ? "zoom-in" : "zoom-out"} size={16} />
   );
 }
 

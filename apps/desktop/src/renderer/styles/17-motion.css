@@ -833,14 +833,14 @@ html[data-thinking-fade="false"][data-thinking-pop="false"] .fade-thinking .md-f
 
 .composer-action-slot { display: inline-flex; align-items: center; gap: 6px; flex: none; min-height: 32px; }
 .composer-action-stack { display: inline-grid; grid-auto-flow: column; align-items: center; gap: 6px; }
-.composer-action-stack > .send-action-blue-btn {
+.composer-action-stack > button {
   grid-row: 1;
   grid-column: 1;
   opacity: 1;
   transform: scale(1);
   transition: opacity 120ms ease, transform 160ms var(--motion-ease-enter), background-color 100ms ease;
 }
-.composer-action-stack > .send-action-blue-btn:disabled { opacity: 0.45; }
+.composer-action-stack > button:disabled { opacity: 0.45; }
 .composer-action-slot > .composer-action-stack > .stop,
 .composer-action-slot.is-streaming:not(.has-instruction) > .composer-action-stack > .send { opacity: 0; transform: scale(0.86); pointer-events: none; }
 .composer-action-slot.is-streaming > .composer-action-stack > .stop { opacity: 1; transform: scale(1); pointer-events: auto; }
@@ -901,6 +901,6 @@ html[data-thinking-fade="false"][data-thinking-pop="false"] .fade-thinking .md-f
 @media (prefers-reduced-motion: reduce) {
   .content-swap-current, .content-swap-outgoing, .motion-list-item, .motion-list-body,
   .tool-card, .tool-run, .tool-compact-item, .tool-compact-group, .diff-content-enter,
-  .composer-action-stack > .send-action-blue-btn, .subchat-item::before, .approval-btn { transform: none !important; }
+  .composer-action-stack > button, .subchat-item::before, .approval-btn { transform: none !important; }
 }
 

@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { LiquidGlassSwitch } from "./liquid-glass";
+import { LiquidGlassChoice } from "./liquid-glass-choice";
 
 /** 引导里的选项卡：选中时变太阳黄、翘起、贴上勾。 */
 export function Opt({ selected, onClick, className, style, children, disabled, label }: {
@@ -27,14 +28,7 @@ export function Seg<T extends string>({ label, value, options, onChange, disable
   onChange: (next: T) => void;
   disabled?: boolean;
 }) {
-  return (
-    <div className="ob-seg" role="radiogroup" aria-label={label}>
-      {options.map((option) => (
-        <button key={option.id} type="button" role="radio" aria-checked={value === option.id} disabled={disabled}
-          className={value === option.id ? "on" : ""} onClick={() => onChange(option.id)}>{option.label}</button>
-      ))}
-    </div>
-  );
+  return <LiquidGlassChoice appearance="onboarding" label={label} value={value} options={options} onChange={onChange} disabled={disabled} />;
 }
 
 export function Toggle({ checked, label, onChange, disabled }: { checked: boolean; label: string; onChange: (next: boolean) => void; disabled?: boolean }) {

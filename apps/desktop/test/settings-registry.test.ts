@@ -137,7 +137,8 @@ test("Liquid Glass is searchable as a localized Interface experiment", () => {
     const result = searchSettings(`${copy.sections.experimental} ${copy.appearance.liquidGlass}`, entries)[0]?.entry;
     assert.equal(result?.id, "liquid-glass", locale);
     assert.equal(result.page, "interface", locale);
-    for (const query of ["liquid glass mode selector", "glass sliders", "glass switches", "液态玻璃 滑块"]) {
+    for (const query of ["liquid glass mode selector", "glass sliders", "glass switches", "液态玻璃 滑块",
+      "glass composer", "glass segmented", "glass search", "glass image toolbar", "液态玻璃 分段选择", "液态玻璃 会话搜索"]) {
       assert.ok(searchSettings(query, entries).some(({ entry }) => entry.id === "liquid-glass"), `${locale}: ${query}`);
     }
   }

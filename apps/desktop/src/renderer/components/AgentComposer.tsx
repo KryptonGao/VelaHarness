@@ -2,7 +2,7 @@ import { isAgentBusy, type AgentInfo } from "@vela/shared";
 import { forwardRef, useRef, useState, type ReactNode } from "react";
 import { tr } from "../locale";
 import { showToast } from "../toast";
-import { ComposerActions } from "./Composer";
+import { ComposerActions } from "./composer/ComposerActions";
 import { serializeEditor, setEditorText } from "./composer/skill-editor";
 
 /**

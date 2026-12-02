@@ -345,6 +345,8 @@ button.settings-select-trigger:hover:not(:disabled) { background-color: var(--se
   background: var(--settings-track, color-mix(in srgb, var(--text-primary) 6%, transparent));
 }
 .settings-choice-row { margin-top: 0; }
+.ctx-limit-card .ctx-limit-control .settings-segment-glass { flex: 1 1 320px; }
+.ctx-limit-card .ctx-limit-control .settings-segment-glass > .lg-segmented { inline-size: 100%; }
 .settings-choice,
 .settings-segment-item {
   /* 与外层轨道同心:外圆角减去轨道的内边距 */

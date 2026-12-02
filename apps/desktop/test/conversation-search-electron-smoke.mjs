@@ -75,8 +75,9 @@ async function run() {
     throw new Error(`Timed out waiting for ${expression}\n${dialog}`);
   };
   const el = selector => `document.querySelector(${JSON.stringify(selector)})`;
+  const searchInput = el('.conversation-search-header input[role="combobox"]');
   const type = async value => {
-    await js(`(() => { const input = document.querySelector('.conversation-search-header input');
+    await js(`(() => { const input = ${searchInput};
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)});
       input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   };
@@ -92,6 +93,15 @@ async function run() {
   await until(el(".sidebar-search-trigger"));
   await js(`${el(".sidebar-search-trigger")}.click()`);
   await until(el(".conversation-search-dialog[open]"));
+  await until(`document.activeElement === ${searchInput}`);
+  await until(el('.conversation-search-results [aria-selected="true"]'));
+  assert.ok(await js(`(() => {
+    const input = ${searchInput};
+    const list = document.getElementById(input.getAttribute('aria-controls'));
+    const option = document.getElementById(input.getAttribute('aria-activedescendant'));
+    return input.form?.matches('.conversation-search-header') && list?.matches('[role=listbox]') &&
+      list.contains(option) && option.matches('[role=option][aria-selected=true]');
+  })()`), "the focused input submits the search form and controls the selected result");
 
   // A search that starts while the index is still being built looks again once it has caught up.
   const started = Date.now();

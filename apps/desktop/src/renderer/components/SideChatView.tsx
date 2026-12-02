@@ -7,7 +7,7 @@ import { usePacedText } from "../hooks/usePacedText";
 import { ModelControls } from "./ModelControls";
 import { composeQuotes, type SideChatInboxItem } from "./selection-actions";
 import { ConfirmDeleteButton } from "./ConfirmDeleteButton";
-import { ComposerActions } from "./Composer";
+import { ComposerActions } from "./composer/ComposerActions";
 import { useAutoHideScrollbar } from "../hooks/useAutoHideScrollbar";
 import {
   forgetSideChatEntries,

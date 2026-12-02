@@ -2,12 +2,13 @@ import {
   cloneElement, createContext, lazy, Suspense, useCallback, useContext, useRef,
   type ReactElement, type ReactNode, type Ref, type RefAttributes, type RefObject,
 } from "react";
-import type { SliderProps, SwitchProps } from "glisse";
+import type { ButtonProps, SliderProps, SwitchProps } from "glisse";
 import type { ColorScheme } from "../themes";
 
 export const LiquidGlassContext = createContext<ColorScheme | null>(null);
 export const useLiquidGlassScheme = () => useContext(LiquidGlassContext);
 
+const GlassButton = lazy(() => import("glisse").then(({ Button }) => ({ default: Button })));
 const GlassSwitch = lazy(() => import("glisse").then(({ Switch }) => ({ default: Switch })));
 const GlassSlider = lazy(() => import("glisse").then(({ Slider }) => ({ default: Slider })));
 
@@ -35,6 +36,25 @@ function useControlSwap<Element extends HTMLElement>(fallback: NativeControl, re
   const nativeRef = useControlRef(restoreFocus, fallback.props.ref);
   const glassRef = useControlRef(restoreFocus, ref);
   return { native: cloneElement(fallback, { ref: nativeRef }), glassRef };
+}
+
+type ActionProps = Omit<ButtonProps, "loading" | "destructive" | "tint"> & RefAttributes<HTMLButtonElement> & {
+  nativeClassName?: string;
+  nativeIcon?: ReactNode;
+};
+
+export function LiquidGlassButton({ nativeClassName, nativeIcon, icon, children, className, size = "md", variant, type = "button", ref, ...props }: ActionProps) {
+  const scheme = useLiquidGlassScheme();
+  const { native, glassRef } = useControlSwap(
+    <button {...props} type={type} ref={ref} className={[nativeClassName, className].filter(Boolean).join(" ") || undefined}>
+      {nativeIcon ?? icon}{children}
+    </button>, ref,
+  );
+  if (!scheme) return native;
+  return <Suspense fallback={native}>
+    <GlassButton {...props} ref={glassRef} type={type} icon={icon} variant={variant} size={size}
+      data-theme={scheme} className={`vela-glass-button${className ? ` ${className}` : ""}`}>{children}</GlassButton>
+  </Suspense>;
 }
 
 export function LiquidGlassSwitch({ fallback, status, ref, className, ...props }: SwitchProps & RefAttributes<HTMLButtonElement> & {
