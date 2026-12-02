@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import type { BrowserTabState } from '../../../../packages/shared/src/browser';
+import type { BrowserTabState, BrowserViewportSize } from '../../../../packages/shared/src/browser';
 
 export class BrowserHostError extends Error {
   constructor(readonly code: string, message: string) { super(message); this.name = 'BrowserHostError'; }
 }
 export interface BrowserRecord extends BrowserTabState { windowId: number; generation: number; guestId: number | null }
+export function pageViewport(tab: BrowserRecord): BrowserViewportSize {
+  return tab.viewportOverride ?? { width: tab.width, height: tab.height };
+}
 /** Ownership is main-process authority; callers never supply a WebContents ID for automation. */
 export class BrowserSessionRegistry {
   private readonly records = new Map<string, BrowserRecord>();

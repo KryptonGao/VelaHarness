@@ -15,6 +15,7 @@ Browser tools require execution mode and an injected desktop Browser Host.
 
 Tab management: `browser.tabs.open(url)`, `select(id)`, `close(id)`.
 Navigation: `tab.url()`, `title()`, `goto(url)`, `back()`, `forward()`, `reload()`.
+Responsive checks: `await tab.viewport.set({width, height})` sets an existing top-level tab's viewport in CSS pixels. Inspect `(await tab.snapshot()).viewport`; `await tab.viewport.reset()` makes the tab follow the Panel again. Other tabs are unaffected; there is no user-agent, mobile, or touch emulation.
 Frames: `tab.frame(frameId)` exposes the same DOM operations. Scroll with `tab.scroll({x,y})`; inspect page JavaScript with `tab.evaluate(expression,args)`.
 
 REPL bindings persist per agent. Use top-level await and await all browser operations.

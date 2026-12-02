@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Worker } from 'node:worker_threads';
-import { createBrowserClient } from '../src/main/browser-client';
+import { createBrowserClient, type BrowserRpc } from '../src/main/browser-client';
 
 function fixture() {
   const worker = new Worker(new URL('./fixtures/browser-repl-worker.ts', import.meta.url));
@@ -27,6 +27,8 @@ test('persistent variables, TLA, separate console and first-call skill', async t
   const f = fixture(); t.after(() => f.worker.terminate());
   const first = await f.run('var number = await Promise.resolve(40); console.log("hello"); number', { first: true });
   assert.match(first[0].text, /Browser Panel/);
+  assert.match(first[0].text, /tab\.viewport\.set/);
+  assert.match(first[0].text, /tab\.viewport\.reset/);
   assert.equal(first[1].text, 'hello'); assert.equal(first[2].text, '40');
   assert.deepEqual(await f.run('number += 2'), [{ type: 'text', text: '42' }]);
 });
@@ -69,6 +71,32 @@ test('client emits the Host action contract', async () => {
   await tab!.press('Enter'); await tab!.query({css:'input'}).press('Tab');
   assert.deepEqual(calls.map(c => [c.method,c.args]), [['tabs.get',[]],['press',[null,'Enter']],['press',[{css:'input'},'Tab']]]);
   await assert.rejects(agent.browsers.get('chrome'));
+});
+
+test('viewport is scoped to top-level tabs and forwards arguments unchanged', async () => {
+  const calls: BrowserRpc[] = [];
+  const agent = createBrowserClient(async request => { calls.push(request); return request.tabId; });
+  const browser = await agent.browsers.get('iab');
+  const first = await browser.tabs.get('tab-1');
+  const second = await browser.tabs.get('tab-2');
+  assert.ok(first && second);
+  assert.equal('viewport' in first.frame('child-frame'), false);
+
+  const size = { width: 390, height: 844 };
+  const invalidSize = { width: 390.5, height: '844', extra: true };
+  await first.viewport.set(size);
+  await second.viewport.reset();
+  await first.viewport.set();
+  await first.viewport.set(invalidSize, 'extra argument');
+  await second.viewport.reset(undefined);
+
+  assert.deepEqual(calls.slice(2), [
+    { method: 'viewport.set', tabId: 'tab-1', args: [size] },
+    { method: 'viewport.reset', tabId: 'tab-2', args: [] },
+    { method: 'viewport.set', tabId: 'tab-1', args: [] },
+    { method: 'viewport.set', tabId: 'tab-1', args: [invalidSize, 'extra argument'] },
+    { method: 'viewport.reset', tabId: 'tab-2', args: [undefined] },
+  ]);
 });
 
 test('RPC error code is available to scripts and preserved in evaluator result metadata', async t => {

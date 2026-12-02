@@ -6,6 +6,8 @@ acting; use fresh references and verify the result with another snapshot or scre
 API (all remote operations are async):
 browser.tabs.list/open(url)/get(id)/selected()/select(id)/close(id).
 tab.url()/title()/goto(url)/back()/forward()/reload()/snapshot().
+For responsive checks, await tab.viewport.set({width,height}) in CSS pixels (top-level tabs only).
+Inspect (await tab.snapshot()).viewport; await tab.viewport.reset() to follow the Panel again.
 tab.query({ref}|{role,name}|{text}|{css}) returns a locator with
 click(opts?)/dblclick(opts?)/hover(opts?)/fill(value)/type(text)/press(key)/selectOption(value)/
 check()/uncheck() (click only when needed, then verify the final state, else STATE_NOT_REACHED)/
@@ -64,7 +66,12 @@ export function createBrowserClient(invoke: BrowserTransport) {
     if (value == null) return null;
     const id = typeof value === 'string' ? value : (value as { id?: string; tabId?: string }).id ?? (value as { tabId?: string }).tabId;
     if (!id) throw new Error('Browser Host returned a tab without an id');
-    return page(id);
+    const tab = page(id);
+    tab.viewport = {
+      set: (...args: unknown[]) => invoke({ method: 'viewport.set', tabId: id, args }),
+      reset: (...args: unknown[]) => invoke({ method: 'viewport.reset', tabId: id, args }),
+    };
+    return tab;
   };
   const tabs = {
     list: () => invoke({ method: 'tabs.list', args: [] }),

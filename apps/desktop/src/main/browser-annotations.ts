@@ -4,7 +4,7 @@ import { annotationInViewport, annotationRef, classifyAnnotationBox, maxAnnotati
 import type { BrowserUiCommand } from '../../../../packages/shared/src/browser';
 import { UI_BROWSER_BLANK_URL } from '../browser-policy';
 import type { AnnotationBoxResult, AnnotationDescribed, AnnotationHit } from './browser-cdp';
-import { BrowserHostError, type BrowserRecord } from './browser-session-registry';
+import { BrowserHostError, pageViewport, type BrowserRecord } from './browser-session-registry';
 
 /** The part of the CDP adapter that annotations use. It never exposes raw CDP to callers. */
 export interface AnnotationBackend {
@@ -259,7 +259,7 @@ export class BrowserAnnotations {
    * 重新找到后句柄、位置与状态都更新。
    */
   private async relocate(tab: BrowserRecord, backend: AnnotationBackend, item: Item): Promise<'ok' | 'hidden' | 'missing' | 'ambiguous'> {
-    const viewport = { width: tab.width, height: tab.height };
+    const viewport = pageViewport(tab);
     let box: AnnotationBoxResult | null = null;
     if (item.generation === tab.generation) { try { box = await backend.annotationBox(item.hit); } catch { box = null; } }
     if (!box || ('error' in box && box.error === 'gone')) {
@@ -288,8 +288,9 @@ export class BrowserAnnotations {
       if (backend) await this.relocate(tab, backend, item).catch(() => undefined);
       const record = this.record(tab, id, item);
       listing.records.push(record);
-      if (options.screenshot && backend && item.rect && annotationInViewport(item.rect, { width: tab.width, height: tab.height })) {
-        listing.images[record.ref] = await backend.annotationCapture(item.rect, { width: tab.width, height: tab.height }).catch(() => null);
+      const viewport = pageViewport(tab);
+      if (options.screenshot && backend && item.rect && annotationInViewport(item.rect, viewport)) {
+        listing.images[record.ref] = await backend.annotationCapture(item.rect, viewport).catch(() => null);
       }
     }
     return listing;
@@ -325,11 +326,11 @@ export class BrowserAnnotations {
       await this.settle(tab, backend, item, waitMs, options.signal);
       located = await this.relocate(tab, backend, item).catch(() => 'missing' as const);
       if (located === 'ok' && item.rect) {
-        if (!annotationInViewport(item.rect, { width: tab.width, height: tab.height })) {
+        if (!annotationInViewport(item.rect, pageViewport(tab))) {
           await backend.annotationReveal(item.hit).catch(() => undefined);
           located = await this.relocate(tab, backend, item).catch(() => 'missing' as const);
         }
-        if (item.rect) after = await backend.annotationCapture(item.rect, { width: tab.width, height: tab.height }).catch(() => null);
+        if (item.rect) after = await backend.annotationCapture(item.rect, pageViewport(tab)).catch(() => null);
       }
     }
     await Promise.race([item.capture, new Promise<void>(resolve => setTimeout(resolve, imageWaitMs).unref())]);
@@ -371,7 +372,7 @@ export class BrowserAnnotations {
         let box: AnnotationBoxResult;
         try { box = await backend.annotationBox(item.hit); } catch { continue; }
         const next = classifyAnnotationBox({ generation: item.generation, currentGeneration: tab.generation, box });
-        const viewport = { width: tab.width, height: tab.height };
+        const viewport = pageViewport(tab);
         const moved = next.status !== item.status || !sameRect(next.rect, item.rect) || viewport.width !== item.viewport.width || viewport.height !== item.viewport.height;
         if (moved) { item.status = next.status; item.rect = next.rect; item.viewport = viewport; changed = true; }
       }

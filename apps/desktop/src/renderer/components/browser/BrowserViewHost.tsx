@@ -4,6 +4,7 @@ import type { RendererBrowserTab } from "../../browser/useBrowserTabs";
 import type { BrowserView } from "../../browser/browser-controller";
 import { sameNativeBounds, trackNativeViewPlacement, type NativeViewBounds } from "../../browser/native-view-placement";
 import { UI_BROWSER_BLANK_URL, UI_BROWSER_PARTITION } from "../../../browser-policy";
+import { trf } from "../../locale";
 import { BrowserAgentPointer } from "./BrowserAgentPointer";
 import { BrowserAnnotationLayer } from "./BrowserAnnotationLayer";
 
@@ -26,16 +27,25 @@ function NativeGuest({ tab, visible, command }: {
   const { error } = useSyncExternalStore(tab.controller.store.subscribe, tab.controller.store.getSnapshot);
   const failed = !!error && error.code !== "invalid-address";
   const lastBounds = useRef<NativeViewBounds | null | undefined>(undefined);
+  const [placement, setPlacement] = useState<NativeViewBounds | null>(null);
   const place = useCallback((bounds: NativeViewBounds | null) => {
     if (sameNativeBounds(lastBounds.current, bounds)) return;
     lastBounds.current = bounds;
+    setPlacement(bounds);
     command({ type: "place-native", tabId: tab.id, bounds });
   }, [tab.id, command]);
   useLayoutEffect(() => {
     if (!visible || failed) { place(null); return; }
     return trackNativeViewPlacement(tab.id, place);
   }, [visible, failed, tab.id, place]);
-  return null;
+  const fixed = tab.viewportOverride;
+  const zoom = tab.viewportZoomRatio ?? 1;
+  if (!fixed || !visible || failed || !placement || (fixed.width * zoom <= placement.width && fixed.height * zoom <= placement.height)) return null;
+  return <div className="browser-empty browser-guest-frame" role="status" style={{ position: "fixed", inset: "auto", left: placement.x,
+    top: placement.y, width: placement.width, height: placement.height, pointerEvents: "none" }}>
+    <p>{trf("面板放不下 {0} × {1} 的视口。请扩大面板，或让模型恢复跟随面板。",
+      "The {0} × {1} viewport does not fit. Enlarge the panel or ask the agent to reset the viewport.", fixed.width, fixed.height)}</p>
+  </div>;
 }
 function PersistentGuest({ tab, visible, hosted, command, onFocusTab }: {
   tab: RendererBrowserTab; visible: boolean; hosted: boolean; command: (command: BrowserUiCommand) => void; onFocusTab?: (id: string) => void;
@@ -105,7 +115,12 @@ function PersistentGuest({ tab, visible, hosted, command, onFocusTab }: {
     measure();
     return () => { cancelAnimationFrame(frame); setFrozen(null); };
   }, [visible, hosted, tab.id, command]);
-  const pinned = guestVisible ? frozen : null;
+  const fixed = tab.viewportOverride;
+  const zoom = tab.viewportZoomRatio ?? 1;
+  const scale = fixed ? Math.min(1, placement.width / (fixed.width * zoom), placement.height / (fixed.height * zoom)) : 1;
+  const width = fixed ? fixed.width * zoom * scale : placement.width;
+  const height = fixed ? fixed.height * zoom * scale : placement.height;
+  const pinned = guestVisible && !fixed ? frozen : null;
   // 面板收起、切走标签页或对话时退出批注模式；已写的批注保留。
   const annotating = !!tab.annotation?.mode;
   useEffect(() => {
@@ -113,12 +128,15 @@ function PersistentGuest({ tab, visible, hosted, command, onFocusTab }: {
   }, [annotating, guestVisible, tab.id, command]);
   return <div className="browser-guest-frame" aria-hidden={!guestVisible} inert={!guestVisible}
     onPointerDownCapture={() => focusCallback.current?.(tab.id)}
-    style={{ position: "fixed", left: guestVisible ? placement.left : -10000, top: placement.top, width: placement.width, height: placement.height,
+    style={{ position: "fixed", left: guestVisible ? placement.left + (placement.width - width) / 2 : -10000,
+      top: placement.top + (placement.height - height) / 2, width, height,
       visibility: guestVisible ? "visible" : "hidden", pointerEvents: guestVisible ? "auto" : "none" }}>
-    <webview ref={bind} className="browser-webview" style={pinned ? { position: "absolute", top: 0, right: 0, width: pinned.width, height: pinned.height } : undefined} partition={UI_BROWSER_PARTITION}
+    <webview ref={bind} className="browser-webview" style={fixed
+      ? { width: fixed.width * zoom, height: fixed.height * zoom, transformOrigin: "top left", transform: `scale(${scale})` }
+      : pinned ? { position: "absolute", top: 0, right: 0, width: pinned.width, height: pinned.height } : undefined} partition={UI_BROWSER_PARTITION}
       webpreferences="contextIsolation=yes,sandbox=yes,nodeIntegration=no" aria-label="Web content" />
-    {guestVisible && hosted && <BrowserAnnotationLayer tab={tab} width={placement.width} height={placement.height}
+    {guestVisible && hosted && <BrowserAnnotationLayer tab={tab} width={width} height={height}
       offsetX={pinned ? placement.width - pinned.width : 0} command={command} />}
-    {guestVisible && tab.agentCursor && <BrowserAgentPointer cursor={tab.agentCursor} width={placement.width} height={placement.height} />}
+    {guestVisible && tab.agentCursor && <BrowserAgentPointer cursor={tab.agentCursor} width={width} height={height} />}
   </div>;
 }

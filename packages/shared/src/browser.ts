@@ -13,6 +13,7 @@ export interface BrowserAgentCursor extends BrowserAgentAction {
   /** False while idle; the pointer stays mounted at its last position. */
   active?: boolean;
 }
+export interface BrowserViewportSize { width: number; height: number }
 /** Trusted host state projected into the local application renderer. */
 export interface BrowserTabState {
   id: string;
@@ -29,6 +30,8 @@ export interface BrowserTabState {
   error: { code: string; detail?: string; url?: string } | null;
   width: number;
   height: number;
+  viewportOverride?: BrowserViewportSize;
+  viewportZoomRatio?: number;
   agentCursor?: BrowserAgentCursor | null;
   /** 元素批注：只在开启批注模式或存在批注时出现。 */
   annotation?: BrowserTabAnnotation;

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { BrowserAgentCursor, BrowserPanelApi, BrowserTabAnnotation, BrowserUiCommand, BrowserWindowState } from "@vela/shared";
+import type { BrowserAgentCursor, BrowserPanelApi, BrowserTabAnnotation, BrowserUiCommand, BrowserViewportSize, BrowserWindowState } from "@vela/shared";
 import { BrowserController } from "./browser-controller";
 import { createLogger } from "../logger";
 import { replyStore } from "./reply-store";
 
 const log = createLogger("browser");
 
-export interface RendererBrowserTab { id: string; conversationId: string | null; controller: BrowserController; nativeView?: boolean; ownerActive?: boolean; width?: number; height?: number; agentCursor?: BrowserAgentCursor | null; annotation?: BrowserTabAnnotation }
+export interface RendererBrowserTab { id: string; conversationId: string | null; controller: BrowserController; nativeView?: boolean; ownerActive?: boolean; width?: number; height?: number; viewportOverride?: BrowserViewportSize; viewportZoomRatio?: number; agentCursor?: BrowserAgentCursor | null; annotation?: BrowserTabAnnotation }
 const empty: BrowserWindowState = { tabs: [], selected: {}, activeConversationId: null, operating: [], focusRequest: null };
 export function useBrowserTabs(conversationId: string | null = null) {
   const api: BrowserPanelApi | undefined = window.vela?.browser;

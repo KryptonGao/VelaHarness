@@ -40,6 +40,7 @@ browser_annotations lists the annotations the user has sent in this conversation
 export const browserUseInstructions = `Browser Use operates the same pages as the right-hand Browser Panel, including existing login state.
 Use browser_repl with persistent JavaScript and top-level await. Start with const browser = await agent.browsers.get("iab"); inspect browser.tabs.list() or browser.tabs.selected().
 Inspect tab.snapshot() before acting. Use tab.query({ref}), {role,name}, {text}, or {css}; locators support click, fill, type, press, selectOption. References become stale after navigation or node replacement; inspect again.
+For responsive checks, await tab.viewport.set({width,height}) in CSS pixels (top-level tabs only). Inspect (await tab.snapshot()).viewport; await tab.viewport.reset() to follow the Panel again.
 Use nodeRepl.write(value) for text and nodeRepl.emitImage(await tab.screenshot()) for real image output. Check the same page after edits/HMR. Console and network diagnostics are available via tab.console() and tab.network().
 Await all browser operations. Calls default to 30 seconds and permit at most 120 seconds. browser_repl_reset clears JavaScript bindings while retaining pages and login state.
 This Node REPL can modify local files; existing execution permissions apply. Browser REPL calls invalidate Goal validation; revalidate after using them.`;

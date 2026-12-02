@@ -421,6 +421,8 @@ const AGENT_ACTION_KINDS: Record<string, BrowserAgentAction["kind"]> = {
 
 export class BrowserCdp {
   private ready: Promise<void>;
+  private nativeMetricsQueue = Promise.resolve();
+  private nativeMetricsKey: string | null | undefined = null;
   private invocation = new AsyncLocalStorage<AbortSignal | undefined>();
   private actionObserver = new AsyncLocalStorage<{ method: string; notify?: (action: BrowserAgentAction) => void }>();
   private checkActive() {
@@ -649,6 +651,24 @@ export class BrowserCdp {
     }
     if (method === "snapshot") return { ...await this.dom(method, null, null, frame), generation: this.generation, frameId: frame.id, frames: [...this.frames.values()].map(({ id, parentId, url }) => ({ id, parentId, url })) };
     if (method === "evaluate") { if (typeof args[0] !== "string") throw new BrowserCdpError("INVALID_ARGUMENT", "evaluate requires an expression"); return this.evaluate(args.length > 1 ? `(${args[0]})(...${JSON.stringify(Array.isArray(args[1]) ? args[1] : [args[1]])})` : args[0], frame, true); }
+    if (method === "viewport.size") return this.evaluate("({width: innerWidth, height: innerHeight})", frame);
+    if (method === "viewport.native") {
+      const size = args[0];
+      const update = this.nativeMetricsQueue.then(async () => {
+        this.checkActive();
+        const zoom = this.guest.getZoomFactor();
+        const width = size ? Math.max(1, Math.round(size.width * zoom)) : 0;
+        const height = size ? Math.max(1, Math.round(size.height * zoom)) : 0;
+        const key = size ? `${width}x${height}` : null;
+        if (key === this.nativeMetricsKey) return;
+        this.nativeMetricsKey = undefined;
+        if (size) await this.send("Emulation.setDeviceMetricsOverride", { width, height, mobile: false, deviceScaleFactor: 0, dontSetVisibleSize: true });
+        else await this.send("Emulation.clearDeviceMetricsOverride");
+        this.nativeMetricsKey = key;
+      });
+      this.nativeMetricsQueue = update.catch(() => {});
+      return update;
+    }
     if (method === "query") return this.locate(method, args[0], null, frame);
     if (method === "scroll") {
       if (this.actionObserver.getStore()?.notify) {

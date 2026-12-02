@@ -1,5 +1,6 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import type { WebContents, Session } from 'electron';
-import type { BrowserAgentAction, BrowserAnnotationImages, BrowserNativeBounds, BrowserUiCommand, BrowserWindowState } from '../../../../packages/shared/src/browser';
+import type { BrowserAgentAction, BrowserAnnotationImages, BrowserNativeBounds, BrowserUiCommand, BrowserViewportSize, BrowserWindowState } from '../../../../packages/shared/src/browser';
 import type { AgentAnnotationListing, AgentAnnotationReview } from '../../../../packages/shared/src/browser-annotation';
 import { isFaviconUrl, isUiBrowserUrl } from '../browser-policy';
 import { BrowserAnnotations, type AnnotationBackend } from './browser-annotations';
@@ -16,9 +17,10 @@ interface WindowEntry {
 interface NativeSurface {
   openerTabId: string;
   openerGuestId: number;
-  place: (bounds: BrowserNativeBounds | null) => void;
+  place: (bounds: BrowserNativeBounds | null, viewport?: BrowserViewportSize) => void;
   placement: BrowserNativeBounds | null;
   focused: boolean;
+  viewportManaged?: boolean;
 }
 interface GuestEntry {
   guest: WebContents; windowId: number; tabId: string | null; native?: NativeSurface; dispose?: () => void; automation?: Automation;
@@ -32,6 +34,7 @@ export class BrowserHost {
   private readonly guests = new Map<number, GuestEntry>();
   private readonly liveNativeChildren = new Map<WebContents, number>();
   private readonly tabSignals = new Map<string, AbortController>();
+  private readonly resizing = new WeakSet<BrowserRecord>();
   private readonly navigationEpoch = new Map<string, number>();
   private readonly invocations = new Map<string, { context: BrowserInvocation; abort: AbortController }>();
   private readonly listeners = new Set<(windowId: number, state: BrowserWindowState) => void>();
@@ -81,11 +84,12 @@ export class BrowserHost {
     place(null);
     const tab = this.registry.create(source.windowId, source.conversationId, undefined, undefined, win.viewport);
     tab.nativeView = true;
+    const placeChild: NativeSurface['place'] = (bounds, hiddenSize) => place(bounds, tab.viewportOverride ?? hiddenSize);
     this.tabSignals.set(tab.id, new AbortController());
     this.liveNativeChildren.set(child, tab.windowId);
     const entry: GuestEntry = {
       guest: child, windowId: tab.windowId, tabId: null,
-      native: { openerTabId: source.id, openerGuestId: opener.id, place, placement: null, focused: false },
+      native: { openerTabId: source.id, openerGuestId: opener.id, place: placeChild, placement: null, focused: false },
     };
     this.trackGuest(entry);
     this.bindGuest(tab, entry);
@@ -94,8 +98,12 @@ export class BrowserHost {
   }
   state(windowId: number): BrowserWindowState {
     const win = this.window(windowId);
-    return { tabs: this.registry.list(windowId).map(({windowId: _w, guestId: _g, generation: _n, ...tab}) => {
+    return { tabs: this.registry.list(windowId).map(({windowId: _w, guestId, generation: _n, ...tab}) => {
         const annotation = this.annotations.state(tab.id);
+        if (tab.viewportOverride && guestId !== null) {
+          const guest = this.guests.get(guestId)?.guest;
+          if (guest && !guest.isDestroyed()) tab.viewportZoomRatio = guest.getZoomFactor() / win.embedder.getZoomFactor();
+        }
         return annotation ? {...tab, annotation} : {...tab};
       }),
       selected: {...win.selected}, activeConversationId: win.conversationId, focusRequest: win.focusRequest,
@@ -127,7 +135,7 @@ export class BrowserHost {
         this.annotations.stopWhere(this.registry.list(windowId), () => true);
       }
     } else if (input.type === 'place-native') {
-      this.placeNative(windowId, win, input);
+      await this.placeNative(windowId, win, input);
       return this.state(windowId);
     } else if (input.type === 'open') {
       this.open(windowId, win.conversationId, input.url ?? 'about:blank', input.id);
@@ -200,20 +208,26 @@ export class BrowserHost {
       if (method === 'tabs.close') { this.closeTab(tab); return; }
       if (method === 'url') return tab.url;
       if (method === 'title') return tab.title;
+      const resizing = method === 'viewport.set' || method === 'viewport.reset';
+      const viewport = resizing ? parseViewport(method, args, frameId) : undefined;
       const guest = await this.waitGuest(tab,entry.abort.signal);
       guard(); const generation = tab.generation;
       if (['goto','back','forward','reload'].includes(method)) return this.navigation(tab,method, args[0] as string);
-      if (!['snapshot','click','dblclick','hover','mouse.click','mouse.dblclick','mouse.move','mouse.wheel','mouse.drag','fill','type','press','selectOption','check','uncheck','state','waitFor','scroll','screenshot','evaluate','console','network','query','frame'].includes(method)) throw new BrowserHostError('unsupported-method', 'Unsupported Browser Client method');
+      if (!resizing && !['snapshot','click','dblclick','hover','mouse.click','mouse.dblclick','mouse.move','mouse.wheel','mouse.drag','fill','type','press','selectOption','check','uncheck','state','waitFor','scroll','screenshot','evaluate','console','network','query','frame'].includes(method)) throw new BrowserHostError('unsupported-method', 'Unsupported Browser Client method');
       guest.automation ??= this.automationFactory(guest.guest);
       const closeSignal = this.tabSignals.get(tab.id)!.signal;
       let result: unknown;
       try {
-        result = await this.cancellable(guest.automation.call(method,args,frameId,entry.abort.signal, action => {
-          // Adapter callbacks are scoped to this capability and page generation.
-          if (entry.abort.signal.aborted || closeSignal.aborted || generation !== tab.generation) return;
-          if (!['click','dblclick','hover','mouse.click','mouse.dblclick','mouse.move','mouse.wheel','mouse.drag','fill','type','press','selectOption','check','uncheck','scroll'].includes(method)) return;
-          this.showCursor(tab, context.invocationId, action);
-        }),closeSignal,'tab-closed');
+        if (!resizing && guest.native?.viewportManaged) await this.syncNativeMetrics(tab, guest, entry.abort.signal);
+        const operation = resizing
+          ? this.resizeViewport(tab, guest, viewport, AbortSignal.any([entry.abort.signal, closeSignal]))
+          : guest.automation.call(method,args,frameId,entry.abort.signal, action => {
+            // Adapter callbacks are scoped to this capability and page generation.
+            if (entry.abort.signal.aborted || closeSignal.aborted || generation !== tab.generation) return;
+            if (!['click','dblclick','hover','mouse.click','mouse.dblclick','mouse.move','mouse.wheel','mouse.drag','fill','type','press','selectOption','check','uncheck','scroll'].includes(method)) return;
+            this.showCursor(tab, context.invocationId, action);
+          });
+        result = await this.cancellable(operation,closeSignal,'tab-closed');
       } catch (error) {
         if (this.cursors.get(tab.id)?.invocationId === context.invocationId) { this.settleCursor(tab); this.publish(tab.windowId); }
         if (['CDP_DETACHED','CDP_INIT_FAILED','CDP_ALREADY_ATTACHED','RENDERER_CRASHED'].includes((error as {code?:string})?.code ?? '')) {
@@ -223,7 +237,7 @@ export class BrowserHost {
       }
       guard();
       if (this.registry.list(context.windowId).find(t=>t.id===tab.id) !== tab || guest.guest.isDestroyed()) throw new BrowserHostError('tab-closed','Page was closed during the operation');
-      if (generation !== tab.generation && !['click','dblclick','hover','mouse.click','mouse.dblclick','mouse.move','mouse.wheel','mouse.drag','check','uncheck','waitFor','press','snapshot'].includes(method)) throw new BrowserHostError('page-changed','Page navigated during the operation');
+      if (!resizing && generation !== tab.generation && !['click','dblclick','hover','mouse.click','mouse.dblclick','mouse.move','mouse.wheel','mouse.drag','check','uncheck','waitFor','press','snapshot'].includes(method)) throw new BrowserHostError('page-changed','Page navigated during the operation');
       return result;
     };
     return this.cancellable(execute(),entry.abort.signal);
@@ -309,20 +323,70 @@ export class BrowserHost {
     const native = this.registry.list(windowId, null).some(tab => tab.id === tabId && tab.nativeView);
     return this.registry.get(tabId, windowId, conversationId, !native);
   }
-  private placeNative(windowId: number, win: WindowEntry, { tabId, bounds }: Extract<BrowserUiCommand, { type: 'place-native' }>): void {
+  private async placeNative(windowId: number, win: WindowEntry, { tabId, bounds }: Extract<BrowserUiCommand, { type: 'place-native' }>): Promise<void> {
     const tab = this.registry.list(windowId).find(tab => tab.id === tabId);
     if (!tab && bounds === null) return;
     if (!tab?.nativeView) throw new BrowserHostError('invalid-native-tab', 'Tab is not a native view owned by this window');
     if (tab.conversationId !== win.conversationId || tab.guestId === null) return;
     const entry = this.guests.get(tab.guestId);
     if (!entry?.native || entry.guest.isDestroyed()) return;
-    this.setNativePlacement(entry.native, bounds === null ? null : coerceNativeBounds(bounds));
+    const placement = bounds === null ? null : coerceNativeBounds(bounds);
+    if (placement) { tab.width = placement.width; tab.height = placement.height; }
+    this.setNativePlacement(entry.native, placement);
+    if (entry.native.viewportManaged && placement && !tab.viewportOverride) await this.syncNativeMetrics(tab, entry);
   }
   private setNativePlacement(native: NativeSurface, bounds: BrowserNativeBounds | null): void {
     if (sameBounds(native.placement, bounds)) return;
     native.placement = bounds;
     if (!bounds) native.focused = false;
     native.place(bounds);
+  }
+  private panelViewport(tab: BrowserRecord, guest: WebContents): BrowserViewportSize {
+    const zoom = this.windows.get(tab.windowId)?.embedder.getZoomFactor() ?? 1;
+    const ratio = zoom / guest.getZoomFactor();
+    return { width: Math.round(tab.width * ratio), height: Math.round(tab.height * ratio) };
+  }
+  private async syncNativeMetrics(tab: BrowserRecord, entry: GuestEntry, signal?: AbortSignal): Promise<void> {
+    if (!entry.native || !entry.automation) return;
+    const size = tab.viewportOverride ?? (entry.native.placement ? null : this.panelViewport(tab, entry.guest));
+    await entry.automation.call('viewport.native', [size], undefined, signal);
+    if (!size && !tab.viewportOverride && entry.native.placement) entry.native.viewportManaged = false;
+  }
+  private async resizeViewport(tab: BrowserRecord, entry: GuestEntry, viewport: BrowserViewportSize | undefined, signal: AbortSignal): Promise<void> {
+    if (this.resizing.has(tab)) throw new BrowserHostError('VIEWPORT_BUSY', 'Another viewport change is in progress for this tab');
+    const previous = tab.viewportOverride;
+    if (!previous && !viewport) return;
+    const apply = (size: BrowserViewportSize | undefined) => {
+      tab.viewportOverride = size;
+      if (entry.native) {
+        entry.native.viewportManaged = true;
+        const bounds = entry.native.placement;
+        entry.native.place(bounds, !bounds && !size ? this.panelViewport(tab, entry.guest) : undefined);
+      }
+      this.clearCursor(tab);
+      this.publish(tab.windowId);
+    };
+    this.resizing.add(tab);
+    try {
+      apply(viewport);
+      if (entry.native) await this.syncNativeMetrics(tab, entry, signal);
+      const deadline = Date.now() + 5000;
+      for (;;) {
+        signal.throwIfAborted();
+        const actual = await entry.automation!.call('viewport.size', [], undefined, signal) as BrowserViewportSize;
+        const expected = viewport ?? this.panelViewport(tab, entry.guest);
+        const tolerance = viewport ? 0 : 1;
+        if (Math.abs(actual.width - expected.width) <= tolerance && Math.abs(actual.height - expected.height) <= tolerance) return;
+        if (Date.now() >= deadline) throw new BrowserHostError('ACTION_TIMEOUT', `Viewport is ${actual.width}×${actual.height}; expected ${expected.width}×${expected.height}`);
+        await delay(25, undefined, { signal });
+      }
+    } catch (error) {
+      if (this.tabSignals.has(tab.id) && !entry.guest.isDestroyed()) {
+        apply(previous);
+        if (entry.native) await this.syncNativeMetrics(tab, entry).catch(() => {});
+      }
+      throw error;
+    } finally { this.resizing.delete(tab); }
   }
   private selectAndRequestFocus(win: WindowEntry, tab: BrowserRecord): void {
     win.selected[tab.conversationId ?? ''] = tab.id;
@@ -474,6 +538,21 @@ export class BrowserHost {
       promise.then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort));
     });
   }
+}
+
+function parseViewport(method: string, args: unknown[], frameId?: string): BrowserViewportSize | undefined {
+  if (frameId !== undefined) throw new BrowserHostError('INVALID_ARGUMENT', 'Viewport changes apply only to a top-level tab');
+  if (method === 'viewport.reset') {
+    if (args.length) throw new BrowserHostError('INVALID_ARGUMENT', 'viewport.reset takes no arguments');
+    return undefined;
+  }
+  const size = args[0] as Partial<BrowserViewportSize> | null;
+  const validEdge = (edge: unknown): edge is number => typeof edge === 'number' && Number.isInteger(edge) && edge >= 1 && edge <= 8192;
+  if (args.length !== 1 || !size || typeof size !== 'object' || Array.isArray(size) || Object.keys(size).some(key => key !== 'width' && key !== 'height') ||
+      !validEdge(size.width) || !validEdge(size.height) || size.width * size.height > 16_777_216) {
+    throw new BrowserHostError('INVALID_ARGUMENT', 'viewport.set requires {width, height}: integer CSS pixels from 1 to 8192, at most 16,777,216 pixels in total');
+  }
+  return { width: size.width, height: size.height };
 }
 
 function sameBounds(left: BrowserNativeBounds | null, right: BrowserNativeBounds | null): boolean {

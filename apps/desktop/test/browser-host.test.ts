@@ -10,7 +10,7 @@ function makePage(id: number, session: Session, hostWebContents?: EventEmitter) 
   let closed = false;
   const navigate = (url: string) => { page.url = url; page.emit('did-navigate'); };
   const page = Object.assign(new EventEmitter(), { id, hostWebContents, session,
-    url: 'about:blank', loading: false, loads: [] as string[], navigate,
+    url: 'about:blank', loading: false, loads: [] as string[], navigate, getZoomFactor: () => 1,
     isDestroyed: () => closed, getURL: () => page.url, getTitle: (): string => page.url === 'about:blank' ? '' : 'Fixture', isLoading: () => page.loading,
     navigationHistory: {canGoBack:()=>false,canGoForward:()=>false,goBack(){},goForward(){}},
     loadURL: async (url: string) => { page.loads.push(url); navigate(url); },
@@ -42,6 +42,62 @@ test('manual and agent share the registered guest, logical IDs only',async()=>{
   assert.deepEqual(await host.invoke(context,'tabs.list'),[{id:'tab',url:guest.getURL(),title:'Fixture'}]);
   revoke();await assert.rejects(host.invoke(context,'title','tab'),/no longer active/);host.dispose();
 });
+test('viewport changes validate arguments and ownership before touching a page', async () => {
+  const { host, command, context } = fixture();
+  await command({ type: 'activate', conversationId: 'one' });
+  await command({ type: 'open', id: 'tab' });
+  const revoke = host.beginInvocation(context);
+  try {
+    for (const args of [[], [null], [[]], [{width: 500}], [{width: '500', height: 300}], [{width: 2.5, height: 1}],
+      [{width: 8193, height: 1}], [{width: 8192, height: 8192}], [{width: 1, height: 1, mobile: true}], [{width: 1, height: 1}, {}]]) {
+      await assert.rejects(host.invoke(context, 'viewport.set', 'tab', args), { code: 'INVALID_ARGUMENT' });
+    }
+    await assert.rejects(host.invoke(context, 'viewport.reset', 'tab', [null]), { code: 'INVALID_ARGUMENT' });
+    await assert.rejects(host.invoke(context, 'viewport.reset', 'tab', [], 'inner'), { code: 'INVALID_ARGUMENT' });
+    await command({ type: 'activate', conversationId: 'two' });
+    await command({ type: 'open', id: 'foreign' });
+    await assert.rejects(host.invoke(context, 'viewport.set', 'foreign', [{width: 390, height: 844}]), { code: 'wrong-conversation' });
+    assert.ok(host.state(10).tabs.every(tab => tab.viewportOverride === undefined));
+  } finally { revoke(); host.dispose(); }
+});
+
+test('viewport changes wait for the guest, keep natural panel sizes separate, and roll back failed resizes', async () => {
+  const { host, guest, command, context } = fixture();
+  await command({ type: 'activate', conversationId: 'one' });
+  await command({ type: 'open', id: 'tab' });
+  await command({ type: 'bind', tabId: 'tab', guestId: guest.id });
+  const natural = { width: 860, height: 540 };
+  const fixed = { width: 390, height: 844 };
+  let measure: () => Promise<unknown>;
+  (host as any).automationFactory = () => ({ call: (method: string) => { assert.equal(method, 'viewport.size'); return measure(); }, dispose() {} });
+  const revoke = host.beginInvocation(context);
+  try {
+    const reading = Promise.withResolvers<void>();
+    const resized = Promise.withResolvers<unknown>();
+    measure = () => { reading.resolve(); return resized.promise; };
+    const pending = host.invoke(context, 'viewport.set', 'tab', [fixed]);
+    await reading.promise;
+    await assert.rejects(host.invoke(context, 'viewport.reset', 'tab'), { code: 'VIEWPORT_BUSY' });
+    await command({ type: 'viewport', tabId: 'tab', ...natural });
+    assert.deepEqual(host.state(10).tabs[0].viewportOverride, fixed);
+    const other = await host.invoke(context, 'tabs.open') as {id:string};
+    const otherTab = host.state(10).tabs.find(tab => tab.id === other.id)!;
+    assert.equal(otherTab.viewportOverride, undefined);
+    assert.deepEqual([otherTab.width, otherTab.height], [natural.width, natural.height]);
+    resized.resolve(fixed); await pending;
+    guest.navigate('https://example.com/next');
+    assert.deepEqual(host.state(10).tabs[0].viewportOverride, fixed);
+    measure = async () => { throw new Error('Measurement failed'); };
+    await assert.rejects(host.invoke(context, 'viewport.set', 'tab', [{width: 1280, height: 800}]), /Measurement failed/);
+    assert.deepEqual(host.state(10).tabs[0].viewportOverride, fixed);
+    measure = async () => natural;
+    await host.invoke(context, 'viewport.reset', 'tab');
+    assert.equal(host.state(10).tabs[0].viewportOverride, undefined);
+    await host.invoke(context, 'viewport.reset', 'tab');
+    assert.equal(host.state(10).selected.one, other.id);
+  } finally { revoke(); host.dispose(); }
+});
+
 test('rejects guest IPC, subframe IPC, forged guest and duplicate binding',async()=>{
   const {host,guest,embedder,command}=fixture();await command({type:'activate',conversationId:'one'});await command({type:'open',id:'tab'});
   await assert.rejects(host.command(10,asGuest(guest),true,{type:'state'}),/main frame/);
