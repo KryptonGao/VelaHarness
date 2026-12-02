@@ -4,6 +4,7 @@ import type { AppLocale } from "../hooks/usePreferences";
 const zh = {
   title: "设置",
   done: "完成",
+  close: "关闭",
   open: "设置",
   groups: {
     general: "通用",
@@ -125,6 +126,8 @@ const zh = {
     notInstallable: "这份安装无法自动更新（例如在安装镜像里运行，或没有替换应用的权限）。请到发布页下载新版本。",
     openReleasePage: "前往发布页",
     notes: "更新内容",
+    viewNotes: "查看更新内容",
+    originalEnglish: "英文原文",
     autoTitle: "自动更新",
     autoHint: "在后台检查 GitHub Release；发现新版本后自动下载并验证签名，完成后提示你重启。关闭后只在你手动检查时才会联网。",
     errors: {
@@ -1118,6 +1121,7 @@ const zh = {
 const en: typeof zh = {
   title: "Settings",
   done: "Done",
+  close: "Close",
   open: "Settings",
   groups: {
     general: "General",
@@ -1238,6 +1242,8 @@ const en: typeof zh = {
     notInstallable: "This installation can't update itself (for example it runs from a disk image, or Vela can't replace the app here). Download the new version from the release page.",
     openReleasePage: "Open release page",
     notes: "What's new",
+    viewNotes: "View release notes",
+    originalEnglish: "English original",
     autoTitle: "Automatic updates",
     autoHint: "Checks GitHub Releases in the background, downloads new versions and verifies their signature, then asks you to restart. When off, Vela only goes online when you check manually.",
     errors: {

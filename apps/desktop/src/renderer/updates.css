@@ -40,13 +40,30 @@
   background: var(--accent-blue);
   transition: width var(--transition-smooth);
 }
-.update-notes summary { cursor: pointer; font-size: calc(15px * var(--ui-scale)); color: var(--text-secondary); }
-.update-notes-body {
-  margin-top: 10px;
-  max-height: 320px;
-  overflow: auto;
-  font-size: calc(15px * var(--ui-scale));
+.update-notes-trigger { align-self: flex-start; }
+.update-notes-heading { display: flex; align-items: center; gap: 8px; }
+.update-notes-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-tint);
+  color: var(--accent-blue);
 }
+dialog.update-notes-dialog .modal-head.is-ruled { padding-block: 12px; }
+dialog.update-notes-dialog .modal-foot.is-ruled { padding-block: 8px; }
+dialog.update-notes-dialog .modal-body {
+  padding-block-start: var(--modal-pad);
+  padding-inline: clamp(16px, 5vw, 32px);
+  overscroll-behavior: contain;
+  font-size: calc(13.5px * var(--ui-scale));
+}
+.update-notes-dialog .md-content h1 { font-size: 2.1em; line-height: 1.2; }
+.update-notes-dialog .md-content h1 + p { color: var(--text-secondary); }
+.update-notes-dialog .md-content h2 { margin-top: 1.5em; }
+.update-notes-dialog .md-content li + li { margin-top: 0.55em; }
+.update-notes-language { margin-inline-end: auto; color: var(--text-muted); font-size: calc(12px * var(--ui-scale)); }
 
 .update-notice {
   position: fixed;

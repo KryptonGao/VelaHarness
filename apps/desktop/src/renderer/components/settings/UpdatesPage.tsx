@@ -1,9 +1,60 @@
 import { intlLocale, type AppLocale, type UpdateState } from "@vela/shared";
-import { useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { fillTemplate, useUpdates } from "../../hooks/useUpdates";
+import { Icon } from "../icons";
 import { Markdown } from "../Markdown";
 import type { SettingsCopy } from "../settings-copy";
 import { SettingsBlock, SettingsGroup, SettingsSwitch } from "./primitives";
+import "../../updates.css";
+
+function ReleaseNotesButton({ notes, copy }: { notes: string; copy: SettingsCopy }) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const close = () => setOpen(false);
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!open || !dialog) return;
+    const trigger = triggerRef.current;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    };
+  }, [open]);
+
+  return <>
+    <button ref={triggerRef} type="button" className="settings-secondary update-notes-trigger" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      {copy.updates.viewNotes}
+    </button>
+    {open && createPortal(
+      <dialog ref={dialogRef} className="modal modal-lg update-notes-dialog" aria-labelledby={titleId}
+        onCancel={event => { event.preventDefault(); close(); }}
+        onKeyDown={event => {
+          event.stopPropagation();
+          if (event.key === "Escape" && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault();
+        }}
+        onMouseDown={event => { if (event.target === event.currentTarget) close(); }}>
+        <header className="modal-head is-ruled">
+          <h2 id={titleId} className="update-notes-heading">
+            <span className="update-notes-icon"><Icon name="document" size={16} /></span>
+            {copy.updates.notes}
+          </h2>
+          <button type="button" className="modal-close" aria-label={copy.close} onClick={close}><Icon name="close" size={18} /></button>
+        </header>
+        <div className="modal-body" lang="en" translate="no" tabIndex={0}>
+          <Markdown text={notes} />
+        </div>
+        <footer className="modal-foot is-ruled">
+          <span className="update-notes-language">{copy.updates.originalEnglish}</span>
+          <button type="button" className="modal-btn modal-btn-primary" onClick={close}>{copy.done}</button>
+        </footer>
+      </dialog>, document.body)}
+  </>;
+}
 
 function percent(state: UpdateState): number | null {
   const progress = state.progress;
@@ -64,10 +115,8 @@ export function UpdatesPage({ copy, locale, onReplayIntro, onRestartOnboarding }
             </button>
           </div>
         </div>
-        {state.notes && state.version && (state.status === "available" || state.status === "downloading" || state.status === "ready") ? <details className="update-notes">
-          <summary>{text.notes} · {state.version}</summary>
-          <div className="update-notes-body"><Markdown text={state.notes} /></div>
-        </details> : null}
+        {state.notes?.trim() && state.version && (state.status === "available" || state.status === "downloading" || state.status === "ready")
+          ? <ReleaseNotesButton key={state.version} notes={state.notes} copy={copy} /> : null}
       </div>
     </SettingsBlock>
     <SettingsBlock id="update-auto" title={text.autoTitle} hint={text.autoHint} layout="inline">

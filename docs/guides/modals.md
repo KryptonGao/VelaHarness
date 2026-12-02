@@ -158,6 +158,7 @@ These are not built on `.modal` because they follow a different pattern:
 | Recent edits across chats | `ConflictDialog` | `modal-xl` |
 | PR review response | `PrInboxResponse` | `modal-lg`, `modal-xl` when wide |
 | Checkpoints | `CheckpointTimelineDialog` | `modal-lg` |
+| Update release notes | `settings/UpdatesPage` (`ReleaseNotesButton`) | `modal-lg` |
 | Skill details | `settings/SkillsPage` | 560px |
 | Skill migration | `SkillMigrationDialog` | 640px |
 | Push | `version-control/PushDialog` | `modal-sm` |

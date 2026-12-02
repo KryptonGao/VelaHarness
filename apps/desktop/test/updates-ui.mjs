@@ -10,6 +10,18 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(resolve(here, "../package.json"));
+const releaseNotes = [
+  "## Startup improvements",
+  "",
+  "- Faster **startup**",
+  "- See the [upgrade guide](https://example.test/upgrade).",
+  "",
+  "| Area | Change |",
+  "| --- | --- |",
+  "| Startup | Less waiting |",
+  "",
+  ...Array.from({ length: 24 }, (_, index) => `Note ${index + 1}: Your workspace opens where you left off.\n`),
+].join("\n");
 
 const mockScript = String.raw`
 (() => {
@@ -55,11 +67,16 @@ if (!process.versions.electron) {
       import { UpdatesPage } from './apps/desktop/src/renderer/components/settings/UpdatesPage';
       import { UpdateNotice } from './apps/desktop/src/renderer/components/UpdateNotice';
       import { settingsCopy } from './apps/desktop/src/renderer/components/settings-copy';
+      import { AppLocaleProvider, setActiveLocale } from './apps/desktop/src/renderer/locale';
       const root = createRoot(document.getElementById('root'));
-      window.renderUpdates = (locale) => root.render(<>
-        <div className="settings-content"><UpdatesPage copy={settingsCopy(locale)} locale={locale} /></div>
-        <UpdateNotice key={locale} locale={locale} />
-      </>);
+      window.renderUpdates = (locale) => {
+        setActiveLocale(locale);
+        document.documentElement.lang = locale;
+        root.render(<AppLocaleProvider locale={locale}>
+          <div className="settings-content"><UpdatesPage copy={settingsCopy(locale)} locale={locale} /></div>
+          <UpdateNotice key={locale} locale={locale} />
+        </AppLocaleProvider>);
+      };
       window.renderUpdates('en');
     `,
         resolveDir: resolve(here, "../../.."),
@@ -122,6 +139,29 @@ if (!process.versions.electron) {
         writeFileSync(join(process.env.VELA_UPDATES_UI_CAPTURE, name + ".png"), (await win.webContents.capturePage()).toPNG());
       };
 
+      const notesTrigger = `document.querySelector('.update-card button[aria-haspopup="dialog"]')`;
+      const dialog = "dialog.modal:modal";
+      const notesBody = `${dialog} .modal-body`;
+      const notesClosed = "![...document.querySelectorAll('.modal')].some(node => node.matches('[open]') || node.checkVisibility())";
+      const assertNotesUnavailable = async (reason) => {
+        assert.equal(await evaluate(`!${notesTrigger}`), true, `${reason}: no release-notes button`);
+        assert.equal(await evaluate(notesClosed), true, `${reason}: no visible release-notes dialog`);
+      };
+      const openNotes = async (label) => {
+        assert.equal(await evaluate(notesClosed), true, "release notes do not open on their own");
+        assert.deepEqual(await evaluate(`(() => {
+          const button = ${notesTrigger};
+          return button && [button.textContent, button.classList.contains('settings-secondary'), button.disabled];
+        })()`), [label, true, false]);
+        await evaluate(`(() => { const button = ${notesTrigger}; button.focus(); button.click(); })()`);
+        await until(`!!document.querySelector('${dialog}')`);
+        assert.ok(await evaluate(`document.querySelector('${dialog}').contains(document.activeElement)`), "focus enters the dialog");
+      };
+      const assertNotesDismissed = async () => {
+        await until(notesClosed);
+        await until(`document.activeElement === ${notesTrigger}`);
+      };
+
       await until("!!document.querySelector('.update-card')");
       assert.match(await page(), /Vela 1\.0\.5/);
       assert.match(await page(), /Choose “Check for updates”/);
@@ -136,18 +176,98 @@ if (!process.versions.electron) {
       assert.deepEqual(await evaluate("fixture.calls.map(call => call.method)"), ["check"]);
       console.log("PASS manual check walks through checking to up to date");
 
-      await evaluate("fixture.set({ status: 'available', version: '1.0.6', autoUpdate: false, installable: true, notes: '## What\\'s new\\n\\n- Faster **startup**' })");
-      await until("[...document.querySelectorAll('.update-card button')].some(node => node.textContent === 'Download update')");
+      for (const [reason, version, notes] of [
+        ["missing notes", "1.0.6-rc.1"],
+        ["empty notes", "1.0.6-rc.2", ""],
+        ["whitespace-only notes", "1.0.6-rc.3", " \t\n "],
+      ]) {
+        await evaluate(`fixture.set(${JSON.stringify({ status: "available", version, autoUpdate: false, notes })})`);
+        await until(`document.querySelector('.update-status')?.textContent.includes(${JSON.stringify(version)})`);
+        await assertNotesUnavailable(reason);
+      }
+      await evaluate(`fixture.set({ version: undefined, notes: ${JSON.stringify(releaseNotes)} })`);
+      await until("!document.querySelector('.update-status').textContent.includes('1.0.6-rc.3')");
+      await assertNotesUnavailable("missing version");
+      console.log("PASS release notes require nonblank notes and a version");
+
+      await evaluate("fixture.set({ version: '1.0.6' })");
+      await until("document.querySelector('.update-status')?.textContent.includes('1.0.6')");
       assert.match(await page(), /Version 1\.0\.6 is available to download\./);
       assert.equal(await noticeText(), null, "installable updates wait for consent without a popup");
-      await evaluate("document.querySelector('.update-notes summary').click()");
-      assert.match(await evaluate("document.querySelector('.update-notes-body').textContent"), /Faster startup/);
+      assert.equal(await evaluate("!!document.querySelector('.update-card details')"), false, "no inline release-notes disclosure");
+      win.show();
+      win.focus();
+      win.webContents.focus();
+      await until("document.hasFocus()");
+      await openNotes("View release notes");
+      assert.equal(await evaluate(`document.querySelector('${dialog} .modal-head h2').textContent`), "What's new");
+      assert.ok(await evaluate(`!!document.querySelector('${dialog} .modal-close')`));
+      assert.equal(await evaluate(`document.querySelector('${dialog} .modal-foot button').textContent`), "Done");
+      assert.deepEqual(await evaluate(`(() => {
+        const body = document.querySelector('${notesBody}');
+        const markdown = body.querySelector('.md-content');
+        const texts = (selector) => Array.from(markdown.querySelectorAll(selector), node => node.textContent);
+        return {
+          lang: body.getAttribute('lang'),
+          heading: texts('h2'), list: texts('ul li'), emphasis: texts('li strong'),
+          link: markdown.querySelector('li a')?.getAttribute('href'),
+          columns: texts('table thead th'), cells: texts('table tbody td'),
+        };
+      })()`), {
+        lang: "en",
+        heading: ["Startup improvements"], list: ["Faster startup", "See the upgrade guide."], emphasis: ["startup"],
+        link: "https://example.test/upgrade", columns: ["Area", "Change"], cells: ["Startup", "Less waiting"],
+      });
+      const englishNotes = await evaluate(`document.querySelector('${notesBody}').textContent`);
+      win.webContents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+      win.webContents.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
+      await assertNotesDismissed();
+
+      await openNotes("View release notes");
+      await evaluate(`document.querySelector('${dialog} .modal-close').click()`);
+      await assertNotesDismissed();
+
+      await evaluate("window.renderUpdates('zh-CN')");
+      await until(`${notesTrigger}?.textContent === '查看更新内容'`);
+      await openNotes("查看更新内容");
+      assert.equal(await evaluate(`document.querySelector('${dialog} .modal-head h2').textContent`), "更新内容");
+      assert.match(await evaluate(`document.querySelector('${dialog} .modal-foot').textContent`), /英文原文/);
+      assert.equal(await evaluate(`document.querySelector('${notesBody}').getAttribute('lang')`), "en");
+      assert.equal(await evaluate(`document.querySelector('${notesBody}').textContent`), englishNotes, "release notes stay verbatim in Chinese UI");
+      await capture("release-notes-zh");
+
+      const scroll = await evaluate(`(() => {
+        const modal = document.querySelector('${dialog}');
+        const body = modal.querySelector('.modal-body');
+        const bounds = () => ['.modal-head', '.modal-foot'].map(selector => {
+          const { top, bottom } = modal.querySelector(selector).getBoundingClientRect();
+          return { top, bottom };
+        });
+        const before = bounds();
+        const start = body.scrollTop;
+        body.scrollBy({ top: 200, behavior: 'instant' });
+        return { overflow: getComputedStyle(body).overflowY, moved: body.scrollTop > start,
+          before, after: bounds(), viewport: innerHeight };
+      })()`);
+      assert.match(scroll.overflow, /^(auto|scroll)$/);
+      assert.ok(scroll.moved, "long notes scroll within the dialog body");
+      assert.ok(scroll.before.every(({ top, bottom }) => top >= 0 && bottom > top && bottom <= scroll.viewport), "header and footer fit in the viewport");
+      assert.deepEqual(scroll.after, scroll.before, "scrolling leaves the header and footer in place");
+      await click(`${dialog} .modal-foot button`, "完成");
+      await assertNotesDismissed();
+      assert.deepEqual(await evaluate("fixture.calls.map(call => call.method)"), ["check"], "release-notes controls do not invoke update actions");
+      console.log("PASS release-notes Markdown, localization, scrolling, and dismissal with focus return");
+
+      await evaluate("window.renderUpdates('en')");
+      await until(`${notesTrigger}?.textContent === 'View release notes'`);
       await click(".update-card button", "Download update");
       await until("document.querySelector('[role=progressbar]')?.getAttribute('aria-valuenow') === '42'");
       assert.equal(await evaluate("document.querySelector('[role=progressbar] span').style.width"), "42%");
-      assert.deepEqual((await buttons()).filter((label) => label !== "Check for updates"), []);
+      assert.deepEqual((await buttons()).sort(), ["Check for updates", "View release notes"]);
+      assert.equal(await evaluate(`${notesTrigger}.disabled`), false, "notes remain available during download");
       assert.equal(await evaluate("[...document.querySelectorAll('.update-card button')].find(node => node.textContent === 'Check for updates').disabled"), true);
-      console.log("PASS download button, release notes and progress bar");
+      assert.equal(await evaluate("fixture.calls.at(-1).method"), "download");
+      console.log("PASS download button and progress bar");
       await capture("downloading");
 
       await evaluate("fixture.set({ status: 'ready', progress: undefined, autoUpdate: true })");
@@ -155,6 +275,8 @@ if (!process.versions.electron) {
       assert.match(await noticeText(), /Vela 1\.0\.6 has been downloaded/);
       assert.match(await page(), /downloaded and its signature verified/);
       assert.match(await page(), /installs automatically when you quit/);
+      assert.equal(await evaluate(`${notesTrigger}?.disabled`), false, "notes remain available when ready");
+      assert.equal(await evaluate(notesClosed), true, "update state changes do not open release notes");
       await capture("ready");
       await click(".update-notice button", "Later");
       await until("!document.querySelector('.update-notice')");
@@ -178,8 +300,9 @@ if (!process.versions.electron) {
       await capture("manual");
       console.log("PASS installations that cannot replace themselves point to the release page");
 
-      await evaluate("fixture.set({ status: 'error', version: undefined, installable: true, error: { code: 'signature', message: 'SHA256SUMS.txt signature does not match' } })");
-      await until("!document.querySelector('.update-notice')");
+      await evaluate("fixture.set({ status: 'error', installable: true, error: { code: 'signature', message: 'SHA256SUMS.txt signature does not match' } })");
+      await until("!document.querySelector('.update-notice') && document.querySelector('.update-status').classList.contains('error')");
+      await assertNotesUnavailable("error status with stale version and notes");
       assert.match(await page(), /signature could not be verified/);
       assert.match(await page(), /SHA256SUMS\.txt signature does not match/);
       assert.equal(await evaluate("document.querySelector('.update-status').classList.contains('error')"), true);
