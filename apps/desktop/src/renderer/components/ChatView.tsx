@@ -266,6 +266,7 @@ export interface ChatViewProps {
   floatingInfo?: boolean;
   /** 悬浮信息布局下，用可排序的信息卡片栈代替单张环境卡片。 */
   infoCards?: boolean;
+  infoCardsToggleRef?: RefObject<HTMLButtonElement | null>;
   workbenchPhase?: "open" | "closing";
   onResumeGoal?: () => void;
   environmentCollapsed?: boolean;
@@ -340,6 +341,7 @@ export function ChatView({
   onToggleRight,
   floatingInfo = false,
   infoCards = false,
+  infoCardsToggleRef,
   workbenchPhase,
   onResumeGoal,
   environmentCollapsed = false,
@@ -760,8 +762,14 @@ export function ChatView({
   }, [messages, state?.activeConversationId, scheduleLayout, view, windowed]);
   useLayoutEffect(() => () => jumpLockRef.current?.cancel(), [messageSurfaceKey]);
 
-  const [infoCardsConcealed, setInfoCardsConcealed] = useState<boolean | null>(null);
-  const drawerMeasured = infoCardsConcealed !== null;
+  const [needsCardOverlay, setNeedsCardOverlay] = useState<boolean | null>(null);
+  const [cardOverlayOpen, setCardOverlayOpen] = useState(false);
+  const cardsInChat = floatingInfo && infoCards && !emptyConversation && view === "chat";
+  const usesCardOverlay = cardsInChat && needsCardOverlay === true;
+  const showingCardOverlay = usesCardOverlay && cardOverlayOpen;
+  const cardsConcealed = cardsInChat && needsCardOverlay !== false ? !showingCardOverlay : environmentCollapsed;
+  const drawerMeasured = needsCardOverlay !== null;
+  useLayoutEffect(() => { setCardOverlayOpen(false); }, [needsCardOverlay, messageSurfaceKey, view, visible]);
   useLayoutEffect(() => {
     const pane = scrollerRef.current?.parentElement;
     if (!drawerMeasured || !pane) return;
@@ -775,11 +783,11 @@ export function ChatView({
   useLayoutEffect(() => {
     const pane = scrollerRef.current?.parentElement;
     if (!floatingInfo || !pane) {
-      setInfoCardsConcealed(null);
+      setNeedsCardOverlay(null);
       return;
     }
 
-    const stage = infoCards && !environmentCollapsed ? pane.closest<HTMLElement>(".main-stage-pane") : null;
+    const stage = infoCards && !environmentCollapsed && !showingCardOverlay ? pane.closest<HTMLElement>(".main-stage-pane") : null;
     const chat = pane.parentElement;
     const canvas = workbenchPhase && stage?.querySelector<HTMLElement>(":scope > .workbench-clip > .workbench-panel > .workbench-canvas");
     let moving = !!canvas && !!pane.querySelector(workbenchPhase === "closing"
@@ -847,9 +855,8 @@ export function ChatView({
       }
       const plan = measure();
       if (!plan) return;
-      setInfoCardsConcealed((moving && workbenchPhase === "open") || plan.concealed);
-      // 只写完全展开时的几何。自动收起时沿用上一次目标，CSS 会随抽屉进度平滑归零。
-      if (!plan.concealed) {
+      setNeedsCardOverlay((moving && workbenchPhase === "open") || plan.concealed);
+      if (!plan.concealed || showingCardOverlay) {
         pane.style.setProperty("--info-lane-shift", `${plan.shift}px`);
         pane.style.setProperty("--info-lane-shrink", `${plan.shrink}px`);
       }
@@ -868,7 +875,7 @@ export function ChatView({
       const card = pane.querySelector<HTMLElement>(".floating-environment, .info-card-stack");
       if (card) observer.observe(card);
       else {
-        setInfoCardsConcealed(null);
+        setNeedsCardOverlay(null);
         pane.style.removeProperty("--info-lane-shift");
         pane.style.removeProperty("--info-lane-shrink");
       }
@@ -884,7 +891,7 @@ export function ChatView({
       pane.style.removeProperty("--info-lane-shift");
       pane.style.removeProperty("--info-lane-shrink");
     };
-  }, [floatingInfo, infoCards, messageSurfaceKey, workbenchPhase, environmentCollapsed]);
+  }, [floatingInfo, infoCards, messageSurfaceKey, workbenchPhase, environmentCollapsed, showingCardOverlay]);
 
   const enterTrack = useRef<EnterTrack | null>(null);
   enterTrack.current = trackEnteredMessages(
@@ -896,7 +903,7 @@ export function ChatView({
   const mod = modKeyLabel(platform);
   const rightLabel = floatingInfo
     ? infoCards
-      ? (environmentCollapsed ? tr("展开信息卡片", "Show info cards") : tr("收起信息卡片", "Hide info cards"))
+      ? (cardsConcealed ? tr("展开信息卡片", "Show info cards") : tr("收起信息卡片", "Hide info cards"))
       : (environmentCollapsed ? tr("展开环境卡片", "Expand environment card") : tr("折叠环境卡片", "Collapse environment card"))
     : rightCollapsed ? tr("展开右侧面板", "Expand right panel") : tr("收起右侧面板", "Collapse right panel");
   const { agents: roster, openAgent } = useAgentWorkspace();
@@ -1116,10 +1123,11 @@ export function ChatView({
     {!embedded && !emptyConversation && floatingInfo ? <button
       className="icon-btn-ghost"
       type="button"
+      ref={cardsInChat ? infoCardsToggleRef : undefined}
       title={`${rightLabel} (${mod}J)`}
       aria-label={rightLabel}
-      aria-pressed={!rightCollapsed}
-      onClick={onToggleRight}
+      aria-pressed={infoCards ? !cardsConcealed : !rightCollapsed}
+      onClick={usesCardOverlay ? () => setCardOverlayOpen(open => !open) : onToggleRight}
     >
       {infoCards ? <Icon name="cards" size={14} /> : <Icon name="list" size={14} />}
     </button> : null}
@@ -1130,7 +1138,16 @@ export function ChatView({
     <ThinkingSummaryContext.Provider value={thinkingSummaries ?? null}>
     {floatingChat && floatHidden && <button ref={restoreFloatRef} type="button" className="floating-chat-restore"
       aria-label={floatShowLabel} title={floatShowLabel} onClick={toggleFloatHidden}><Icon name="chat" size={20} /></button>}
-    <main ref={chatRef} hidden={floatingChat && floatHidden} inert={floatingChat && floatHidden} className={`main-chat-view${embedded ? " panel-chat-view" : ""}`} data-actions-hosted={!floatingChat && actionsHost ? "" : undefined} data-floating-chat={floatingChat ? (floatExpanded ? "expanded" : "collapsed") : undefined} data-tool-display={toolDisplay} tabIndex={-1}>
+    <main ref={chatRef} hidden={floatingChat && floatHidden} inert={floatingChat && floatHidden} className={`main-chat-view${embedded ? " panel-chat-view" : ""}`} data-actions-hosted={!floatingChat && actionsHost ? "" : undefined} data-floating-chat={floatingChat ? (floatExpanded ? "expanded" : "collapsed") : undefined} data-tool-display={toolDisplay} tabIndex={-1}
+      data-info-card-overlay={showingCardOverlay || undefined}
+      onClickCapture={showingCardOverlay ? event => {
+        const target = event.target;
+        if (!(target instanceof Element) || !event.currentTarget.contains(target) ||
+            target.closest(".info-card-stack") || infoCardsToggleRef?.current?.contains(target)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setCardOverlayOpen(false);
+      } : undefined}>
       {!floatingChat && !actionsHost && view === "chat" && !emptyConversation ?
         <div className="chat-transcript-title-fade pane-info-header" aria-hidden="true" /> : null}
       {floatingChat && <div className="floating-chat-resize" role="separator" aria-orientation="horizontal" tabIndex={0}
@@ -1183,7 +1200,7 @@ export function ChatView({
       {activeHomeStyle === "classic" ? <VelaMark /> : null}
       {activeHomeStyle === "atelier" ? <AtelierBackdrop /> : null}
       {floatingInfo && infoCards && !emptyConversation ? (
-        <InfoCardStack concealed={environmentCollapsed || infoCardsConcealed !== false} state={state} project={project} messageStore={messageStore} planDraft={planDraft}
+        <InfoCardStack concealed={cardsConcealed} state={state} project={project} messageStore={messageStore} planDraft={planDraft}
           backgroundShells={backgroundShells} onOpenBackgroundTasks={onOpenBackgroundTasks} changesActive={changesActive} onOpenChanges={onOpenChanges} onOpenPlan={onOpenPlan}
           onResumeGoal={onResumeGoal} onOpenAgentDirectory={onOpenAgentDirectory} />
       ) : null}

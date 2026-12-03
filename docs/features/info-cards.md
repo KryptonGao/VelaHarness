@@ -22,7 +22,7 @@
 - 点击卡片标题折叠或展开；折叠后只剩一行摘要。
 - 悬停卡片时右上角出现「隐藏」；隐藏的卡片从「添加卡片 · n」托盘找回，找回的卡片放在列表末尾；托盘里还有「恢复默认布局」。
 - 卡片栈超出可用高度时在栈内滚动，底部渐隐提示；它避开输入框，不会盖住它。
-- 对话区会按卡片栈的左边缘让出空间，逻辑与「浮动」布局共用（`ChatView` 的 `planChatLane`）。
+- When there is room, the conversation makes space for the cards. If the pane is too narrow, the cards fold away. Use **Show info cards** to open them over the transcript without moving the messages or composer. Click anywhere in the chat outside the cards to dismiss them. This temporary overlay does not change your wide-layout preference.
 - 尊重 `prefers-reduced-motion`：关闭位移动画。
 
 ## 存储

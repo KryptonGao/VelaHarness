@@ -245,6 +245,7 @@ export function App() {
   const conversationEmpty = useMessagesEmpty(session.messageStore, session.activeConversationId);
   const contextSidebarOpen = !floatingInfo && !rightCollapsed && !conversationEmpty && !scheduledTasksOpen && !recipesOpen && !prInboxOpen && !agentInboxOpen && overviewWorkspace === null;
   const [environmentCollapsed, setEnvironmentCollapsed] = useStoredState("vela.environmentCollapsed", true, isBoolean);
+  const infoCardsToggleRef = useRef<HTMLButtonElement>(null);
   const toggleInfo = useCallback(() => {
     if (floatingInfo) setEnvironmentCollapsed(value => !value);
     else setRightCollapsed(value => !value);
@@ -1074,7 +1075,10 @@ export function App() {
       case "new-tab": showHomeThen(openStartTab); break;
       case "toggle-settings": toggleSettings(); break;
       case "toggle-sidebar": toggleLeft(); break;
-      case "toggle-info": toggleInfo(); break;
+      case "toggle-info":
+        if (chatsVisible && infoCardsToggleRef.current) infoCardsToggleRef.current.click();
+        else toggleInfo();
+        break;
       case "go-back": goBack(); break;
       case "go-forward": goForward(); break;
       case "go-home": goHome(); break;
@@ -1246,6 +1250,7 @@ export function App() {
                           onToggleRight={toggleInfo}
                           floatingInfo={floatingInfo && !floatingChat}
                           infoCards={infoCards}
+                          infoCardsToggleRef={infoCardsToggleRef}
                           workbenchPhase={workbenchExit && !revealingCards ? "closing" : workbenchVisible && !fullscreen ? "open" : undefined}
                           onResumeGoal={resumeGoal}
                           environmentCollapsed={environmentCollapsed}

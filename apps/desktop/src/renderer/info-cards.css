@@ -61,6 +61,9 @@
   scroll-padding-top: calc(var(--chat-header-overlap) + var(--titlebar-tail));
   z-index: 2; /* Above the dock backing, below the title even with a composer menu open. */
 }
+.main-chat-view[data-info-card-overlay] :is(.chat-scroll-area, .chat-dock-wrapper) :is(iframe, :disabled) {
+  pointer-events: none;
+}
 .info-card-stack::-webkit-scrollbar { display: none; }
 .info-card-stack.is-empty { width: auto; }
 .info-card-list { position: relative; display: flex; flex-direction: column; gap: 10px; }

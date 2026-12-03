@@ -86,20 +86,38 @@ if (!process.versions.electron) {
     const natural = Math.min(surface.getBoundingClientRect().width, parseFloat(paneStyle.getPropertyValue('--chat-lane-max')) || 760);
     const x = style.transform === 'none' ? 0 : new DOMMatrixReadOnly(style.transform).m41;
     const message = pane.querySelector('.user-msg-container');
-    const messageWidth = message.getBoundingClientRect().width;
+    const { left: messageLeft, width: messageWidth } = message.getBoundingClientRect();
+    const reply = pane.querySelector('.assistant-block').getBoundingClientRect();
     const composer = pane.querySelector('.floating-input-card').getBoundingClientRect();
     return { paneWidth: pane.getBoundingClientRect().width, rootWidth: root.offsetWidth, cardWidth, gap, region, natural,
       textWidth: Math.min(natural, region - gap * 2), threshold: cardWidth * 1.25,
       concealed: root.dataset.concealed === 'true', inert: root.inert, ariaHidden: root.getAttribute('aria-hidden'),
       shift: parseFloat(getComputedStyle(message).marginRight) / 2, shrink: natural - messageWidth,
-      messageWidth, replyRight: pane.querySelector('.assistant-block').getBoundingClientRect().right,
-      composerCenter: composer.left + composer.width / 2,
+      messageWidth, messageCenter: messageLeft + messageWidth / 2, replyRight: reply.right, replyWidth: reply.width,
+      composerCenter: composer.left + composer.width / 2, composerWidth: composer.width,
       x, opacity: parseFloat(style.opacity), visibility: style.visibility, transition: style.transitionDuration,
       sameRoot: window.__infoRoot === root };
   })()`;
   const metrics = () => evaluate(metricsCode);
+  const cardsToggle = '.main-chat-header button[aria-label*="信息卡片"]';
+  const hitTarget = (selector, across = 0.5) => `(() => {
+    const element = document.querySelector(${JSON.stringify(selector)});
+    if (!element) return null;
+    const rect = element.getBoundingClientRect();
+    const point = { x: rect.left + rect.width * ${across}, y: rect.top + rect.height / 2 };
+    return element.contains(document.elementFromPoint(point.x, point.y)) ? point : null;
+  })()`;
   const settled = async concealed => {
     await until(`(() => { const m = ${metricsCode}; return m && m.concealed === ${concealed} && m.opacity === ${concealed ? 0 : 1} && m.visibility === '${concealed ? "hidden" : "visible"}' && ${concealed ? "m.x > m.rootWidth" : "Math.abs(m.x) < 0.01"}; })()`, `卡片${concealed ? "隐藏" : "显示"}动画完成`);
+  };
+  const settledCards = async concealed => {
+    await settled(concealed);
+    const state = await evaluate(`(() => {
+      const button = document.querySelector(${JSON.stringify(cardsToggle)});
+      return [button?.getAttribute('aria-label'), button?.getAttribute('aria-pressed')];
+    })()`);
+    assert.deepEqual(state, concealed ? ['展开信息卡片', 'false'] : ['收起信息卡片', 'true'],
+      'The toggle label and pressed state reflect effective card visibility');
   };
   const resize = async (width, height = 1000) => {
     win.setContentSize(Math.round(width), height);
@@ -313,11 +331,7 @@ if (!process.versions.electron) {
       const [top, middle, below] = light.map((v, i) => v - dark[i]);
       assert.ok(top < 15 && middle > top + 20 && middle < below - 20 && below > 245,
         `Card fades continuously beneath the title: ${[top, middle, below]}`);
-      assert.ok(await evaluate(`(() => {
-        const button = document.querySelector('.main-chat-header button[aria-label*="信息卡片"]');
-        const r = button.getBoundingClientRect();
-        return button.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
-      })()`), 'Scrolled cards must not intercept titlebar controls');
+      assert.ok(await evaluate(hitTarget(cardsToggle)), 'Scrolled cards must not intercept titlebar controls');
     };
     await checkTitleFade();
     // Compare the painted fade, not hit testing: the opaque dock backing ignores pointer events.
@@ -334,11 +348,7 @@ if (!process.versions.electron) {
     ]) {
       const click = () => evaluate(`document.querySelector('.chat-dock-wrapper ${trigger}').click(); true`);
       await click();
-      await until(`(() => {
-        const el = document.querySelector('${menu}'); if (!el) return false;
-        const r = el.getBoundingClientRect();
-        return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
-      })()`, `Visible and interactive ${menu}`);
+      await until(hitTarget(menu), `Visible and interactive ${menu}`);
       await checkTitleFade();
       assert.ok(baseline.equals(await fadePixels()), `${menu} must not cover the info card fade`);
       await click();
@@ -417,18 +427,18 @@ if (!process.versions.electron) {
       const frames = await capture(() => evaluate(`document.querySelector('.workbench-tab-close').click()`));
       assert.ok(frames.every(f => f.concealed && f.inert && f.opacity === 0), `${label}: keep the cards hidden throughout the close`);
     };
-    const toggleCards = () => evaluate(`document.querySelector('.main-chat-header button[aria-label*="信息卡片"]').click()`);
+    const toggleCards = () => evaluate(`document.querySelector(${JSON.stringify(cardsToggle)}).click()`);
     await toggleCards();
-    await settled(true);
+    await settledCards(true);
     await checkNoReveal('Manually hidden');
     await toggleCards();
-    await settled(false);
+    await settledCards(false);
     await resize(narrow);
-    await settled(true);
+    await settledCards(true);
     await checkNoReveal('Too narrow even without the workbench');
     assert.ok((await metrics()).textWidth < (await metrics()).threshold);
     await resize(wide);
-    await settled(false);
+    await settledCards(false);
     console.log("PASS Real Electron window automatically hides and restores cards across wide → narrow → wide transitions");
 
     // 精确边界单独用 pane 的 CSS 宽度测试,无需窗口系统支持恰好某个整数尺寸。
@@ -570,6 +580,82 @@ if (!process.versions.electron) {
         `Fullscreen close must not move or fade the cards: ${JSON.stringify({ f, resting })}`);
     }
     console.log('PASS Closing the last fullscreen tab reveals stationary, fully opaque cards');
+
+    const input = win.webContents.debugger;
+    const clickTarget = async (selector, across) => {
+      const point = await evaluate(hitTarget(selector, across));
+      assert.ok(point, `Expected an unobstructed click target: ${selector}`);
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        await input.sendCommand('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+      }
+      return point;
+    };
+    const transcript = '.main-chat-view .chat-scroll-area';
+    const cardTitle = '.info-card-stack .info-card-title';
+    const clickCards = () => clickTarget(cardsToggle);
+    const clickTranscript = () => clickTarget(transcript, 0.25);
+    const pressCardsShortcut = async () => {
+      for (const type of ['rawKeyDown', 'keyUp']) {
+        await input.sendCommand('Input.dispatchKeyEvent', { type, key: 'j', code: 'KeyJ', modifiers: 4, windowsVirtualKeyCode: 74 });
+      }
+    };
+    const checkNarrowToggle = async (action, concealed, label) => {
+      const before = await metrics();
+      assert.ok(before.textWidth < before.threshold, `${label}: the cards must not fit beside chat`);
+      const frames = await capture(action);
+      await settledCards(concealed);
+      const laneKeys = ['messageWidth', 'messageCenter', 'replyWidth', 'replyRight', 'composerWidth', 'composerCenter'];
+      const moved = [before, ...frames, await metrics()].find(frame => frame.shift !== 0 || Math.abs(frame.shrink) >= 0.1 ||
+        laneKeys.some(key => Math.abs(frame[key] - before[key]) >= 0.1));
+      assert.ok(!moved, `${label}: the transcript and composer must stay at their natural widths and positions: ${JSON.stringify({ before, moved })}`);
+    };
+    input.attach('1.3');
+    try {
+      await settledCards(false);
+      await resize(narrow);
+      await settledCards(true);
+      await checkNarrowToggle(clickCards, false, 'One button press opens auto-hidden cards');
+      const expanded = await evaluate(`document.querySelector('${cardTitle}').getAttribute('aria-expanded') === 'true'`);
+      let cardPoint;
+      const interaction = await capture(async () => { cardPoint = await clickTarget(cardTitle); });
+      await until(`document.querySelector('${cardTitle}').getAttribute('aria-expanded') === '${!expanded}'`, 'The overlaid card responds to a click');
+      assert.ok(interaction.every(frame => !frame.concealed && frame.opacity === 1), 'Clicking inside a card must not dismiss it');
+      await settledCards(false);
+      await checkNarrowToggle(clickTranscript, true, 'An exposed transcript click dismisses the cards');
+      assert.ok(await evaluate(`document.querySelector('${transcript}').contains(document.elementFromPoint(${cardPoint.x}, ${cardPoint.y}))`),
+        'The visible card covered part of the transcript without moving the lane');
+      await checkNarrowToggle(clickCards, false, 'The button reopens the cards without a resize');
+      await checkNarrowToggle(() => clickTarget('.chat-dock-wrapper [role="textbox"]'), true, 'A composer click also dismisses the reopened cards');
+
+      await resize(wide);
+      await settledCards(false);
+      const wideLane = await metrics();
+      assert.ok(wideLane.textWidth >= wideLane.threshold && wideLane.shrink > 1, 'Cards are docked beside chat again');
+      const docked = await capture(clickTranscript);
+      assert.ok(docked.every(frame => !frame.concealed && frame.opacity === 1), 'The same chat click must not dismiss docked cards');
+      await settledCards(false);
+
+      await resize(narrow);
+      await settledCards(true);
+      await checkNarrowToggle(pressCardsShortcut, false, 'The shortcut opens auto-hidden cards');
+      await checkNarrowToggle(pressCardsShortcut, true, 'The shortcut closes the cards');
+      await checkNarrowToggle(clickCards, false, 'The button reopens the cards after toggle-info');
+      await checkNarrowToggle(clickCards, true, 'The button also closes the overlay');
+
+      await resize(wide);
+      await settledCards(false);
+      await clickCards();
+      await settledCards(true);
+      await evaluate(`document.querySelector('${panelToggle}').click()`);
+      await until(`!!document.querySelector('.workbench-restore')`, 'Return to the saved fullscreen workbench');
+      await capture(() => evaluate(`document.querySelector('.workbench-restore').click()`));
+      await settledCards(true);
+      await checkNarrowToggle(clickCards, false, 'The narrow split can overlay cards even when normally folded');
+      await checkNarrowToggle(() => clickTarget('.chat-dock-wrapper [role="textbox"]'), true, 'A split-chat click dismisses only the overlay');
+      await capture(() => evaluate(`document.querySelector('.workbench-tab-close').click()`));
+      await settledCards(true);
+    } finally { input.detach(); }
+    console.log('PASS Narrow cards overlay the transcript without shifting or shrinking chat, respond to clicks, and dismiss independently of docked cards');
 
     // Match the reported layout: 52px navigation rail, 6px inset and 264px sidebar.
     await evaluate(`localStorage.setItem('vela.navLayout', JSON.stringify('rail'));
