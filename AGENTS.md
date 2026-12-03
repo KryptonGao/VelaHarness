@@ -78,9 +78,10 @@ Commit on `main`, following the historical commit message format: `feat: <change
 pnpm package:mac
 ```
 
-This produces `Vela-X.Y.Z-arm64.dmg` and `Vela-X.Y.Z-arm64.zip` in `apps/desktop/dist`. Verify that:
+This produces `Vela-X.Y.Z-arm64.dmg` and `Vela-X.Y.Z-arm64.zip` in `apps/desktop/dist`. Because `mac.identity` is `null`, electron-builder does not sign the app itself; the `afterPack` hook `apps/desktop/scripts/adhoc-sign-mac.mjs` ad-hoc signs `Vela.app` (`codesign --force --deep --sign -`) before the dmg and zip are built. Do not remove the hook: without it, the bundle carries only the linker's signature and fails strict verification. Verify that:
 
 - `plutil -extract CFBundleShortVersionString raw -o - apps/desktop/dist/mac-arm64/Vela.app/Contents/Info.plist` equals `X.Y.Z`, and `CFBundleIdentifier` is `com.vela.desktop`.
+- `codesign --verify --deep --strict apps/desktop/dist/mac-arm64/Vela.app` succeeds, and `codesign -dv` reports `Identifier=com.vela.desktop` with sealed resources. Check the copies inside the zip and the dmg the same way.
 - The zip contains only one top-level item, `Vela.app`, and the dmg mounts successfully.
 
 ### 6. Sign

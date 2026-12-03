@@ -16,6 +16,8 @@ files:
   # @vela/* 是工作区源码包,已由 electron-vite 打进 out,不需要进 asar
   - "!node_modules/@vela/**"
 npmRebuild: false
+# Ad-hoc sign the app before the dmg and zip are built (skipped when an identity is set).
+afterPack: scripts/adhoc-sign-mac.mjs
 asarUnpack:
   - "**/*.node"
   - "**/*.wasm"
