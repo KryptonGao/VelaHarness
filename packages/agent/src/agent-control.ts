@@ -11,7 +11,7 @@ import { emptyAgentUsage, isAgentBusy, thinkingLevels, type CustomSubagentProfil
 import { thinkingLevelsFor } from "./thinking-level";
 import { artisticAgentName } from "./subagent-naming";
 import { randomUUID } from "node:crypto";
-import { Type } from "typebox";
+import { Type, type Static } from "typebox";
 import { normalizeStoredAgents, storedAgentInfo, type StoredAgent } from "./agent-history";
 import {
   clipText,
@@ -35,6 +35,19 @@ export const maxAgentsPerTree = 16;
 export const maxConcurrentAgents = 4;
 
 const mutatingToolNames = new Set(["bash", "edit", "write", "browser_repl"]);
+
+const sendMessageParameters = Type.Object({
+  agent_id: Type.String({ description: "The target agent's id or path, such as /root/backend" }),
+  message: Type.String({ description: "The message to deliver. For interrupt, say what to stop and what to do next." }),
+  mode: Type.Union([Type.Literal("queue"), Type.Literal("interrupt")], {
+    description: "Choose explicitly for each message: queue if the current work is still useful or you are unsure; interrupt only to stop the current subagent turn.",
+  }),
+});
+
+type SendMessageParams = Static<typeof sendMessageParameters>;
+type MessageMode = SendMessageParams["mode"];
+type MessageDelivery = "queued" | "scheduled" | "paused" | "interrupt_requested";
+type MessageReceipt = AgentInfo & { mode: MessageMode; delivery: MessageDelivery };
 
 /** 子代理继承父上下文的策略：不继承、全量、或最近 N 轮。 */
 export type ContextFork = "none" | "all" | number;
@@ -108,11 +121,13 @@ interface AgentTaskOutcome {
   status: Exclude<AgentStatus, "idle" | "running" | "paused">;
   text: string;
   error: string | null;
+  interrupted?: true;
 }
 
 interface AgentTask {
   text: string;
   sender: string;
+  mode?: MessageMode;
   rootToolCallId?: string;
   /** 入队时的中断代际；abortAll 之后旧任务直接作废。 */
   generation: number;
@@ -123,6 +138,13 @@ interface AgentTask {
   consume: ((outcome: AgentTaskOutcome) => boolean) | null;
 }
 
+interface ActiveAgentTask extends AgentTask {
+  stopReason?: "interrupt" | "cancel";
+  abortDrain?: Promise<void>;
+  interruptOnResume?: boolean;
+  phase: "preflight" | "started" | "settled";
+}
+
 interface ManagedAgent {
   info: AgentInfo;
   customProfile?: CustomSubagentProfile;
@@ -131,12 +153,10 @@ interface ManagedAgent {
   sessionPromise: Promise<AgentSession> | null;
   unsubscribe: (() => void) | null;
   queue: AgentTask[];
-  activeTask?: AgentTask;
+  activeTask?: ActiveAgentTask;
   pendingInput?: AgentTask;
   firstOutputAt?: number;
   processing: boolean;
-  running: boolean;
-  aborted: boolean;
   disposed: boolean;
   /** 用户请求暂停；到下一次工具调用前生效，继续或取消时清除。 */
   paused: boolean;
@@ -172,7 +192,7 @@ export class AgentControl {
       const info = storedAgentInfo(stored);
       this.agents.set(info.id, {
         info, customProfile: stored.profileDefinition, sessionFile: stored.sessionFile, session: null, sessionPromise: null, unsubscribe: null,
-        queue: [], processing: false, running: false, aborted: false,
+        queue: [], processing: false,
         disposed: false, paused: false, slot: false, slotPending: null, waits: 0, resumeWaiters: [], generation: 0, fork: "none", notify: false,
       });
     }
@@ -208,8 +228,6 @@ export class AgentControl {
       unsubscribe: null,
       queue: [],
       processing: false,
-      running: false,
-      aborted: false,
       disposed: false,
       paused: false,
       slot: false,
@@ -228,7 +246,7 @@ export class AgentControl {
   /** Actual child turns (including paused ones) or session creation, not historical nodes or tasks awaiting a slot. */
   hasRunningChildren(): boolean {
     for (const agent of this.agents.values()) {
-      if (agent.info.kind !== "root" && (agent.running || (agent.processing && !agent.session))) return true;
+      if (agent.info.kind !== "root" && (agent.activeTask || (agent.processing && !agent.session))) return true;
     }
     return false;
   }
@@ -316,24 +334,24 @@ export class AgentControl {
     const sendMessage = defineTool({
       name: sendMessageToolName,
       label: "发消息给子代理",
-      description:
-        "Send a message to an agent in the agent tree without blocking. agent_id can be the id returned by spawn_agent or a path (such as /root/backend). The message is handled after the recipient's current turn ends; any conclusion it produces still comes back to you.",
-      promptSnippet: "Send a message to an existing subagent without waiting for the result",
-      parameters: Type.Object({
-        agent_id: Type.String({ description: "The target agent's id or path, such as /root/backend" }),
-        message: Type.String({ description: "The message or additional requirement to send" }),
-      }),
+      description: [
+        "Send by id or path without waiting. You, the sending model, must choose mode explicitly on every call, not the user or recipient. First ask: If they finish the current turn, will that work still be useful?",
+        "queue: Yes, or you are unsure. Add information, requirements, or next steps in arrival order. Example: 'After the tests finish, list the failing cases.'",
+        "interrupt: No: the direction is wrong, the task was withdrawn, or continuing risks incorrect edits. Say what to stop and what to do next. Example: 'Wrong target directory. Stop writing and verify the workspace first.' Never interrupt just to hurry someone up.",
+        "A running target's receipt means cancellation was requested, not a confirmed stop. The same session handles the priority message after the old turn and its tools finish. No queue clearing, descendant cancellation, or rollback. Idle targets are scheduled immediately; user-paused targets only receive mail until resumed. Never interrupt the main agent.",
+      ].join("\n"),
+      promptSnippet: "Send without waiting; explicitly choose queue for useful ongoing work (or when unsure) or interrupt to stop a misdirected subagent turn",
+      parameters: sendMessageParameters,
+      prepareArguments: (raw): SendMessageParams => {
+        const params = raw as SendMessageParams;
+        return params && params.mode === undefined ? { ...params, mode: "queue" } : params;
+      },
       execute: async (toolCallId, params) => {
-        const info = this.send(callerId, params.agent_id, params.message, toolCallId);
+        const info = this.send(callerId, params.agent_id, params.message, toolCallId, params.mode);
         return {
-          content: [
-            {
-              type: "text",
-              text: `已把消息发给 ${info.path}；它会在当前回合结束后处理，结论仍会回到你这里。`,
-            },
-          ],
+          content: [{ type: "text", text: messageReceiptText(info) }],
           details: {
-            agentId: info.id, path: info.path, kind: info.kind, status: info.status,
+            agentId: info.id, path: info.path, kind: info.kind, status: info.status, mode: info.mode, delivery: info.delivery,
             ...(info.customProfile && { customProfile: info.customProfile }),
             model: info.model, thinkingLevel: info.effectiveThinkingLevel ?? info.thinkingLevel,
           },
@@ -345,7 +363,7 @@ export class AgentControl {
       name: followupTaskToolName,
       label: "追加任务并等待",
       description:
-        "Add a task for a subagent and wait for it to finish, then return its final conclusion. Use it when you need the subagent's result to continue; use send_message for extra requirements when you do not need to wait. It can only target subagents, never the main agent.",
+        "Add a task for a subagent and wait for it to finish, then return its final conclusion. Use it when you need the subagent's result to continue; use send_message when you do not need to wait. If that task is interrupted, this returns an interrupted outcome, not the replacement task's result. It can only target subagents, never the main agent.",
       promptSnippet: "Add a task for a subagent and wait for it to finish; returns the final conclusion",
       parameters: Type.Object({
         agent_id: Type.String({ description: "The target subagent's id or path, such as /root/backend" }),
@@ -361,6 +379,7 @@ export class AgentControl {
             kind: result.agent.kind,
             ...(result.agent.customProfile && { customProfile: result.agent.customProfile }),
             status: result.status,
+            ...(result.interrupted && { interrupted: true }),
             model: result.agent.model,
             thinkingLevel: result.agent.effectiveThinkingLevel ?? result.agent.thinkingLevel,
             steps: result.agent.steps,
@@ -445,8 +464,6 @@ export class AgentControl {
       unsubscribe: null,
       queue: [],
       processing: false,
-      running: false,
-      aborted: false,
       disposed: false,
       paused: false,
       slot: false,
@@ -498,12 +515,14 @@ export class AgentControl {
   }
 
   /** 给目标代理投递消息，立即返回；目标是 root 时交给运行时决定唤醒方式。 */
-  send(callerId: string, targetRef: string, message: string, toolCallId?: string): AgentInfo {
+  send(callerId: string, targetRef: string, message: string, toolCallId?: string, mode: MessageMode = "queue"): MessageReceipt {
     const caller = this.requireAgent(callerId);
     const target = this.requireTarget(caller, targetRef);
     const text = message.trim();
     if (!text) throw new Error("消息不能为空。");
+    if (mode !== "queue" && mode !== "interrupt") throw new Error('send_message.mode must be "queue" or "interrupt".');
     if (target.info.kind === "root") {
+      if (mode === "interrupt") throw new Error("不能打断主代理；给主代理发消息请用 queue。");
       this.options.host.deliverToRoot({
         conversationId: this.options.conversationId,
         message: {
@@ -514,13 +533,20 @@ export class AgentControl {
           text,
         },
       });
-      return cloneAgent(target.info);
+      return { ...cloneAgent(target.info), mode, delivery: "queued" };
     }
+    const turn = target.activeTask;
+    let delivery: MessageDelivery = target.paused ? "paused"
+      : mode === "queue" && (turn || target.queue.length) ? "queued" : "scheduled";
     this.enqueue(target, {
       text, sender: caller.info.path, rootToolCallId: this.taskRootToolCallId(caller, toolCallId),
-      generation: target.generation, consume: null,
+      mode, generation: target.generation, consume: null,
     });
-    return cloneAgent(target.info);
+    if (mode === "interrupt" && turn) {
+      if (target.paused) turn.interruptOnResume = true;
+      else if (this.stopTurn(target, turn, "interrupt")) delivery = "interrupt_requested";
+    }
+    return { ...cloneAgent(target.info), mode, delivery };
   }
 
   /**
@@ -573,22 +599,21 @@ export class AgentControl {
     this.waitEdges.add(edge);
     this.beginWait(caller);
     let abandoned = false;
-    const outcome = await new Promise<AgentTaskOutcome>((resolve) => {
+    const outcome = await new Promise<AgentTaskOutcome & { agent: AgentInfo }>((resolve) => {
       let settled = false;
       const finish = (value: AgentTaskOutcome): boolean => {
         if (settled) return false;
         settled = true;
-        resolve(value);
+        signal?.removeEventListener("abort", onAbort);
+        resolve({ ...value, agent: cloneAgent(target.info) });
         return true;
       };
-      if (signal) {
-        const onAbort = (): void => {
-          abandoned = true;
-          finish(stoppedOutcome());
-        };
-        if (signal.aborted) onAbort();
-        else signal.addEventListener("abort", onAbort, { once: true });
-      }
+      const onAbort = (): void => {
+        abandoned = true;
+        finish(stoppedOutcome());
+      };
+      if (signal?.aborted) onAbort();
+      else signal?.addEventListener("abort", onAbort, { once: true });
       this.enqueue(target, {
         text,
         sender: caller.info.path,
@@ -600,7 +625,7 @@ export class AgentControl {
       this.waitEdges.delete(edge);
     });
     await this.endWait(caller);
-    return { ...outcome, agent: cloneAgent(target.info) };
+    return outcome;
   }
 
   /** from 是否已经（直接或经由别的代理）在等 to；是的话 to 再去等 from 就成环。 */
@@ -629,7 +654,9 @@ export class AgentControl {
   /** 等待结束：最后一个等待返回前重新抢回槽位，再继续这个回合。root 不占槽位。 */
   private async endWait(agent: ManagedAgent): Promise<void> {
     agent.waits -= 1;
-    if (agent.waits === 0 && agent.info.kind !== "root") await this.ensureSlot(agent);
+    if (agent.waits === 0 && agent.activeTask && !agent.activeTask.stopReason && agent.info.status !== "paused" && !agent.disposed) {
+      await this.ensureSlot(agent);
+    }
   }
 
   private releaseSlot(agent: ManagedAgent): void {
@@ -652,7 +679,7 @@ export class AgentControl {
     for (const agent of this.agents.values()) {
       if (agent.info.kind === "root" || agent.disposed) continue;
       this.abortAgent(agent);
-      if (!agent.running) agent.info.status = "aborted";
+      if (!agent.activeTask) agent.info.status = "aborted";
     }
     this.emit();
   }
@@ -663,7 +690,7 @@ export class AgentControl {
    */
   pause(agentId: string): AgentInfo {
     const agent = this.requireChild(agentId);
-    if (agent.info.status !== "running" || !agent.running) throw new Error("只能暂停正在运行的子代理。");
+    if (agent.info.status !== "running" || !agent.activeTask) throw new Error("只能暂停正在运行的子代理。");
     if (agent.paused) throw new Error("这个子代理已经在暂停了。");
     agent.paused = true;
     agent.info.pauseRequested = true;
@@ -679,7 +706,13 @@ export class AgentControl {
     agent.paused = false;
     agent.info.pauseRequested = false;
     agent.info.updatedAt = Date.now();
+    const turn = agent.activeTask;
+    if (turn?.interruptOnResume) this.stopTurn(agent, turn, "interrupt");
     this.releasePauseWaiters(agent);
+    if (!turn) {
+      agent.info.status = "idle";
+      void this.processQueue(agent);
+    }
     this.emit();
     return cloneAgent(agent.info);
   }
@@ -696,7 +729,7 @@ export class AgentControl {
       if (agent.disposed || !(isAgentBusy(agent.info.status) || agent.queue.length > 0 || agent.processing)) continue;
       touched = true;
       this.abortAgent(agent);
-      if (!agent.running) agent.info.status = "aborted";
+      if (!agent.activeTask) agent.info.status = "aborted";
     }
     if (!touched) throw new Error("这个子代理没有在运行。");
     this.emit();
@@ -729,17 +762,27 @@ export class AgentControl {
 
   /** 终止一个代理当前和排队中的工作；调用方负责 emit。 */
   private abortAgent(agent: ManagedAgent): void {
-    this.options.host.cancelChildActivity?.(agent.info.id);
-    agent.aborted = true;
     agent.generation += 1;
     agent.paused = false;
     agent.info.pauseRequested = false;
+    if (agent.activeTask) this.stopTurn(agent, agent.activeTask, "cancel");
+    else this.options.host.cancelChildActivity?.(agent.info.id);
     this.releasePauseWaiters(agent);
-    if (agent.running) void agent.session?.abort();
     while (agent.queue.length > 0) {
       const task = agent.queue.shift();
       task?.consume?.({ status: "aborted", text: "", error: null });
     }
+  }
+
+  private stopTurn(agent: ManagedAgent, turn: ActiveAgentTask, reason: "interrupt" | "cancel"): boolean {
+    const session = agent.session;
+    if (agent.activeTask !== turn || !session) return false;
+    if (turn.stopReason) return true;
+    if (turn.phase === "settled" || (turn.phase === "started" && session.isIdle)) return false;
+    turn.stopReason = reason;
+    this.options.host.cancelChildActivity?.(agent.info.id);
+    if (!session.isIdle) turn.abortDrain = session.abort();
+    return true;
   }
 
   private releasePauseWaiters(agent: ManagedAgent): void {
@@ -838,13 +881,15 @@ export class AgentControl {
       task.consume?.({ status: "aborted", text: "", error: null });
       return;
     }
-    agent.queue.push(task);
+    const firstNormal = task.mode === "interrupt" ? agent.queue.findIndex(queued => queued.mode !== "interrupt") : -1;
+    if (firstNormal < 0) agent.queue.push(task);
+    else agent.queue.splice(firstNormal, 0, task);
     void this.processQueue(agent);
   }
 
   /** 每个 agent 一个串行 worker：队列里的任务依次跑，跑之前先抢全局并发槽位。 */
   private async processQueue(agent: ManagedAgent): Promise<void> {
-    if (agent.processing || agent.disposed) return;
+    if (agent.processing || agent.disposed || agent.paused) return;
     agent.processing = true;
     try {
       let session: AgentSession;
@@ -854,11 +899,11 @@ export class AgentControl {
         this.failAgent(agent, error);
         return;
       }
-      while (agent.queue.length > 0 && !agent.disposed) {
-        const task = agent.queue.shift();
-        if (!task) break;
+      while (agent.queue.length > 0 && !agent.disposed && !agent.paused) {
         await this.ensureSlot(agent);
         try {
+          const task = agent.queue.shift();
+          if (!task) break;
           if (agent.disposed || task.generation !== agent.generation) {
             task.consume?.({ status: "aborted", text: "", error: null });
             continue;
@@ -876,7 +921,7 @@ export class AgentControl {
       }
     } finally {
       agent.processing = false;
-      if (agent.queue.length > 0 && !agent.disposed && agent.session) void this.processQueue(agent);
+      if (agent.queue.length > 0 && !agent.disposed && !agent.paused && agent.session) void this.processQueue(agent);
     }
   }
 
@@ -929,6 +974,7 @@ export class AgentControl {
   }
 
   private handleSessionEvent(agent: ManagedAgent, event: AgentSessionEvent): void {
+    if (event.type === "agent_settled" && agent.activeTask) agent.activeTask.phase = "settled";
     const input = agent.pendingInput;
     if (event.type === "message_end" && event.message.role === "user" && input) {
       // Pi persists this same message immediately after notifying subscribers.
@@ -995,10 +1041,8 @@ export class AgentControl {
     task: AgentTask,
     session: AgentSession,
   ): Promise<AgentTaskOutcome> {
-    agent.activeTask = task;
-    agent.running = true;
-    agent.aborted = false;
-    agent.paused = false;
+    const turn: ActiveAgentTask = { ...task, phase: "preflight" };
+    agent.activeTask = turn;
     agent.info.pauseRequested = false;
     agent.info.status = "running";
     this.beginRun(agent);
@@ -1011,44 +1055,45 @@ export class AgentControl {
     let failure = "";
     agent.pendingInput = task;
     try {
-      await session.prompt(task.text, { expandPromptTemplates: false });
+      await session.prompt(task.text, {
+        expandPromptTemplates: false,
+        preflightResult: disposition => {
+          if (disposition !== "started" || agent.activeTask !== turn) return;
+          turn.phase = "started";
+          if (turn.stopReason && !turn.abortDrain) turn.abortDrain = session.abort();
+        },
+      });
     } catch (error) {
-      if (!agent.aborted) {
-        failure = error instanceof Error ? error.message : "子代理执行失败";
-      }
+      if (!turn.stopReason) failure = error instanceof Error ? error.message : "子代理执行失败";
     } finally {
+      turn.phase = "settled";
+      if (turn.abortDrain) await turn.abortDrain;
       delete agent.pendingInput;
       delete agent.activeTask;
     }
-    const text = lastAssistantText(session.messages);
-    const sessionError =
-      !failure && !agent.aborted
-        ? session.agent.state.errorMessage?.trim() ?? ""
-        : "";
+    const interrupted = turn.stopReason === "interrupt";
+    const text = interrupted ? "" : lastAssistantText(session.messages);
+    const sessionError = !failure && !turn.stopReason ? session.agent.state.errorMessage?.trim() ?? "" : "";
     const errorText = failure || sessionError;
-    const status: AgentTaskOutcome["status"] = agent.aborted
-      ? "aborted"
-      : errorText
-        ? "failed"
-        : "completed";
+    const status: AgentTaskOutcome["status"] = turn.stopReason ? "aborted" : errorText ? "failed" : "completed";
 
-    agent.running = false;
-    agent.paused = false;
+    agent.paused = agent.paused && agent.queue.length > 0;
     agent.info.pauseRequested = false;
     this.endRun(agent);
     this.refreshUsage(agent);
-    agent.info.status = status;
+    agent.info.status = agent.paused ? "paused" : status;
     agent.info.error = status === "failed" ? errorText || "子代理执行失败" : null;
     agent.info.finalText = text || null;
     agent.info.updatedAt = Date.now();
     this.emit();
 
+    if (interrupted) return { status, interrupted: true, text: `${agent.info.path} 的这轮任务已被打断，已停止。`, error: null };
     const report = formatAgentReport({
       agent: agent.info.kind,
       path: agent.info.path,
       text,
       failure: errorText,
-      stopped: agent.aborted,
+      stopped: Boolean(turn.stopReason),
     });
     return { status, text: report.text, error: errorText || null };
   }
@@ -1091,7 +1136,8 @@ export class AgentControl {
    * 继续后重新抢槽位再放行；取消时返回 false，让这次工具调用被拦下，由已触发的 abort 收尾。
    */
   private async checkpoint(agent: ManagedAgent): Promise<boolean> {
-    if (agent.aborted || agent.disposed) return false;
+    const turn = agent.activeTask;
+    if (!turn || turn.stopReason || agent.disposed) return false;
     if (!agent.paused) return true;
     this.endRun(agent);
     agent.info.status = "paused";
@@ -1099,13 +1145,13 @@ export class AgentControl {
     agent.info.updatedAt = Date.now();
     this.releaseSlot(agent);
     this.emit();
-    while (agent.paused && !agent.aborted && !agent.disposed) {
+    while (agent.paused && !turn.stopReason && !agent.disposed) {
       await new Promise<void>((resolve) => agent.resumeWaiters.push(resolve));
     }
-    if (agent.aborted || agent.disposed) return false;
+    if (turn.stopReason || agent.disposed) return false;
     // 暂停期间还有并行的 followup_task 在等时，槽位由等待结束时领回。
     if (agent.waits === 0) await this.ensureSlot(agent);
-    if (agent.aborted || agent.disposed) return false;
+    if (turn.stopReason || agent.disposed) return false;
     agent.info.status = "running";
     this.beginRun(agent);
     agent.info.updatedAt = Date.now();
@@ -1238,6 +1284,15 @@ function trimUnresolvedTail(messages: AgentMessage[]): AgentMessage[] {
     result.pop();
   }
   return result;
+}
+
+function messageReceiptText(info: MessageReceipt): string {
+  switch (info.delivery) {
+    case "interrupt_requested": return `已请求打断 ${info.path} 的当前回合；等该回合和工具收尾后，会优先处理新消息。`;
+    case "paused": return `${info.path} 已收件；用户已请求暂停，只有用户继续后才会处理。`;
+    case "scheduled": return info.status === "aborted" ? `${info.path} 的旧回合已停止，已调度新消息。` : `已为 ${info.path} 调度新消息。`;
+    case "queued": return `已把消息发给 ${info.path}，按队列顺序处理。`;
+  }
 }
 
 function stoppedOutcome(): AgentTaskOutcome {

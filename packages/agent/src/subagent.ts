@@ -62,7 +62,7 @@ export function createAgentPauseExtension(beforeToolCall: () => Promise<boolean>
   return (pi) => {
     pi.on("tool_call", async () => {
       if (await beforeToolCall()) return undefined;
-      return { block: true, reason: "子代理已被用户取消。" };
+      return { block: true, reason: "子代理回合已收到停止请求，跳过本次工具调用。" };
     });
   };
 }

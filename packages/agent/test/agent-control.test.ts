@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { setImmediate as nextEventLoopTurn } from "node:timers/promises";
 import { describe, it } from "node:test";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { validateToolArguments, type ToolCall } from "@earendil-works/pi-ai";
 import type { AgentSession, AgentSessionEvent, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import type { CustomSubagentProfile, ModelRef, SubagentModelRef, SubagentLimits, SubagentNamingStyle } from "@vela/shared";
+import type { AgentStatus, CustomSubagentProfile, ModelRef, SubagentModelRef, SubagentLimits, SubagentNamingStyle } from "@vela/shared";
 import {
   AgentControl,
   maxConcurrentAgents,
@@ -65,7 +67,7 @@ class FakeSession {
 
   async abort(): Promise<void> {
     this.aborted = true;
-    this.release?.();
+    this.releaseBlockedPrompt();
   }
 
   dispose(): void {
@@ -78,6 +80,11 @@ class FakeSession {
       this.release = resolve;
     });
   }
+
+  releaseBlockedPrompt(): void {
+    this.release?.();
+    this.release = null;
+  }
 }
 
 class FakeHost implements AgentControlHost {
@@ -85,7 +92,12 @@ class FakeHost implements AgentControlHost {
   readonly sessions = new Map<string, FakeSession>();
   readonly requests: AgentSessionRequest[] = [];
   readonly agentEvents: Array<Parameters<AgentControlHost["onAgentEvent"]>[0]> = [];
+  readonly cancelledActivity: string[] = [];
   sessionFactory: ((input: AgentSessionRequest) => FakeSession) | null = null;
+
+  cancelChildActivity(agentId: string): void {
+    this.cancelledActivity.push(agentId);
+  }
 
   async createChildSession(input: AgentSessionRequest): Promise<AgentSession> {
     this.requests.push(input);
@@ -618,6 +630,392 @@ function childInputs(host: FakeHost, path: string) {
   return host.sessions.get(path)?.messages.flatMap(message => message.role === "user"
     ? [[message.content, inputAttribution(message).inputSender, inputAttribution(message).rootToolCallId]] : []);
 }
+
+describe("send_message delivery modes", () => {
+  async function send(tools: ToolDefinition[], agentId: string, message: string, mode?: "queue" | "interrupt") {
+    const pending = runAgentTool(tools, "send_message", `send-${message}`, {
+      agent_id: agentId, message, ...(mode === undefined ? {} : { mode }),
+    });
+    const receipt = await Promise.race([pending, nextEventLoopTurn()]);
+    assert.ok(receipt, `send_message must acknowledge ${message} without waiting for the recipient`);
+    return receipt;
+  }
+
+  function textOf(result: Awaited<ReturnType<typeof runAgentTool>>): string {
+    return result.content.map(item => item.type === "text" ? item.text : "").join("\n");
+  }
+
+  function assertDelivery(
+    receipt: Awaited<ReturnType<typeof send>>,
+    mode: "queue" | "interrupt",
+    delivery: "queued" | "scheduled" | "paused" | "interrupt_requested",
+    status: AgentStatus,
+  ) {
+    assert.deepEqual(
+      [receipt.details.mode, receipt.details.delivery, receipt.details.status],
+      [mode, delivery, status],
+    );
+  }
+
+  it("requires mode in the tool declaration and defaults only missing legacy mode before Pi validation", async (context) => {
+    const { control, host } = createControl();
+    context.after(() => control.dispose());
+    const child = control.spawn("root-id", { kind: "general", name: "worker", task: "initial" });
+    await waitFor(() => host.rootMessages.some(message => message.kind === "result"), "initial turn completes");
+    const tool = control.createAgentTools("root-id").find(tool => tool.name === "send_message");
+    assert.ok(tool?.prepareArguments);
+    const call: ToolCall = {
+      type: "toolCall", name: tool.name, id: "legacy-send",
+      arguments: { agent_id: child.id, message: "legacy message" },
+    };
+    assert.throws(() => validateToolArguments(tool, call), /mode/);
+    const prepareAndValidate = (args: ToolCall["arguments"]) =>
+      validateToolArguments(tool, { ...call, arguments: tool.prepareArguments!(args) });
+    const prepared = prepareAndValidate(call.arguments);
+    assert.deepEqual(prepared, { ...call.arguments, mode: "queue" });
+    assert.equal(prepareAndValidate({ ...call.arguments, mode: "interrupt" }).mode, "interrupt");
+    for (const mode of ["invalid", "", null]) {
+      assert.throws(() => prepareAndValidate({ ...call.arguments, mode }), /mode/);
+    }
+    const receipt = await tool.execute(call.id, prepared, undefined, undefined, undefined as never);
+    assertDelivery(receipt, "queue", "scheduled", "completed");
+    await waitFor(() => host.rootMessages.length >= 2, "prepared legacy call completes");
+    assert.deepEqual(host.sessions.get(child.path)?.prompts, ["initial", "legacy message"]);
+  });
+
+  it("queues legacy and explicit queue messages in one FIFO without aborting", async (context) => {
+    const { control, host } = createControl();
+    const initial = Promise.withResolvers<void>();
+    context.after(() => {
+      initial.resolve();
+      return control.dispose();
+    });
+    const session = new FakeSession();
+    session.responder = async (text) => {
+      if (text === "initial") await initial.promise;
+      return `done: ${text}`;
+    };
+    host.sessionFactory = () => session;
+    const child = control.spawn("root-id", { kind: "general", name: "worker", task: "initial" });
+    const tools = control.createAgentTools("root-id");
+    await waitFor(() => session.prompts.length === 1, "initial prompt is gated");
+
+    assertDelivery(await send(tools, child.id, "legacy-1"), "queue", "queued", "running");
+    assertDelivery(await send(tools, child.path, "explicit", "queue"), "queue", "queued", "running");
+    assertDelivery(await send(tools, child.id, "legacy-2"), "queue", "queued", "running");
+    assert.equal(session.aborted, false);
+    assert.deepEqual(session.prompts, ["initial"]);
+
+    initial.resolve();
+    await waitFor(() => host.rootMessages.length >= 4, "all four turns report to root");
+    assert.deepEqual(session.prompts, ["initial", "legacy-1", "explicit", "legacy-2"]);
+    assert.deepEqual(host.rootMessages.map(message => message.status), Array(4).fill("completed"));
+    assert.equal(session.aborted, false);
+  });
+
+  for (const phase of ["output", "tool"] as const) {
+    it(`interrupts an active ${phase} turn immediately, then drains a contiguous interrupt batch serially`, async (context) => {
+      const { control, host } = createControl();
+      const abortSignal = Promise.withResolvers<void>();
+      const promptCleanup = Promise.withResolvers<void>();
+      const abortCleanup = Promise.withResolvers<void>();
+      context.after(() => {
+        abortSignal.resolve();
+        promptCleanup.resolve();
+        abortCleanup.resolve();
+        return control.dispose();
+      });
+      const session = new FakeSession();
+      const abort = context.mock.method(session, "abort", async () => {
+        abortSignal.resolve();
+        await abortCleanup.promise;
+      });
+      const trace: string[] = [];
+      const promptSession = session.prompt.bind(session);
+      context.mock.method(session, "prompt", async (text: string) => {
+        trace.push(`start:${text}`);
+        await promptSession(text);
+        trace.push(`end:${text}`);
+      });
+      const stage = phase === "output"
+        ? { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "partial" } } as AgentSessionEvent
+        : { type: "tool_execution_start", toolCallId: "held-call", toolName: "read", args: {} } satisfies AgentSessionEvent;
+      session.responder = async (text) => {
+        if (text === "initial") {
+          session.emit(stage);
+          await abortSignal.promise;
+          trace.push(`abort:${phase}`);
+          await promptCleanup.promise;
+        }
+        return `done: ${text}`;
+      };
+      host.sessionFactory = () => session;
+      const child = control.spawn("root-id", { kind: "general", name: "worker", task: "initial" });
+      const tools = control.createAgentTools("root-id");
+      await waitFor(() => host.agentEvents.some(({ event }) => event.type === stage.type), `${phase} is in progress`);
+
+      await send(tools, child.id, "normal-1", "queue");
+      const first = await send(tools, child.id, "interrupt-1", "interrupt");
+      assertDelivery(first, "interrupt", "interrupt_requested", "running");
+      assert.match(textOf(first), /已请求打断/);
+      assert.doesNotMatch(textOf(first), /已被打断|已打断|已停止|已中止/);
+      assert.deepEqual(trace, ["start:initial", `abort:${phase}`]);
+      assert.equal(abort.mock.callCount(), 1);
+
+      const second = send(tools, child.id, "interrupt-2", "interrupt");
+      const third = send(tools, child.id, "interrupt-3", "interrupt");
+      await Promise.all([second, third]);
+      await send(tools, child.id, "normal-2");
+      assert.deepEqual(session.prompts, ["initial"], "pending cleanup must exclude every successor prompt");
+      assert.equal(host.rootMessages.length, 0);
+
+      promptCleanup.resolve();
+      await nextEventLoopTurn();
+      assert.deepEqual(trace, ["start:initial", `abort:${phase}`, "end:initial"]);
+      assert.deepEqual(session.prompts, ["initial"], "abort cleanup must finish before the replacement starts");
+
+      abortCleanup.resolve();
+      const replies = ["interrupt-1", "interrupt-2", "interrupt-3", "normal-1", "normal-2"];
+      await waitFor(() => host.rootMessages.length >= replies.length, "interrupts and queued messages have all finished");
+      assert.deepEqual(session.prompts, ["initial", ...replies]);
+      assert.deepEqual(trace, [
+        "start:initial", `abort:${phase}`, "end:initial",
+        ...replies.flatMap(text => [`start:${text}`, `end:${text}`]),
+      ]);
+      assert.equal(abort.mock.callCount(), 1, "only the original turn is aborted");
+      assert.deepEqual(host.rootMessages.map(message => message.status), Array(replies.length).fill("completed"));
+    });
+  }
+
+  it("schedules an interrupt at the completion edge without aborting the next turn", async (context) => {
+    const { control, host } = createControl();
+    const initial = Promise.withResolvers<void>();
+    const returnFromPrompt = Promise.withResolvers<void>();
+    const next = Promise.withResolvers<void>();
+    context.after(() => {
+      initial.resolve();
+      returnFromPrompt.resolve();
+      next.resolve();
+      return control.dispose();
+    });
+    const session = new FakeSession();
+    const prompt = session.prompt.bind(session);
+    context.mock.method(session, "prompt", async (text: string) => {
+      await prompt(text);
+      if (text === "initial") {
+        session.emit({ type: "agent_settled", aborted: false });
+        await returnFromPrompt.promise;
+      }
+    });
+    session.responder = async (text) => {
+      await (text === "initial" ? initial.promise : next.promise);
+      return `done: ${text}`;
+    };
+    host.sessionFactory = () => session;
+    const child = control.spawn("root-id", { kind: "general", name: "worker", task: "initial" });
+    const tools = control.createAgentTools("root-id");
+    await waitFor(() => session.prompts.length === 1, "initial prompt starts");
+    initial.resolve();
+    await waitFor(() => host.agentEvents.some(({ event }) => event.type === "agent_settled"), "SDK settled but prompt has not returned");
+    assertDelivery(await send(tools, child.id, "edge", "interrupt"), "interrupt", "scheduled", "running");
+    assert.equal(session.aborted, false);
+    assert.ok(!host.cancelledActivity.includes(child.id));
+    assert.deepEqual(session.prompts, ["initial"]);
+
+    returnFromPrompt.resolve();
+    await waitFor(() => session.prompts.length === 2, "edge message begins its own turn");
+    assert.equal(session.aborted, false);
+
+    next.resolve();
+    await waitFor(() => host.rootMessages.length >= 2, "both turns report successfully");
+    assert.deepEqual(session.prompts, ["initial", "edge"]);
+    assert.deepEqual(host.rootMessages.map(message => message.status), ["completed", "completed"]);
+    assert.equal(session.aborted, false);
+
+    assertDelivery(await send(tools, child.id, "idle", "interrupt"), "interrupt", "scheduled", "completed");
+    await waitFor(() => host.rootMessages.length >= 3, "idle recipient handles the new message");
+    assert.deepEqual(session.prompts, ["initial", "edge", "idle"]);
+    assert.equal(host.rootMessages.at(-1)?.status, "completed");
+    assert.equal(session.aborted, false);
+  });
+
+  it("receives messages while user-paused without aborting or resuming the recipient", async (context) => {
+    const { control, host } = createControl();
+    const approachTool = Promise.withResolvers<void>();
+    const oldTool = context.mock.fn();
+    const status = () => control.list().find(agent => agent.id === child.id)?.status;
+    let resumed = false;
+    context.after(() => {
+      approachTool.resolve();
+      if (!resumed && status() === "paused") control.resume(child.id);
+      return control.dispose();
+    });
+    const session = new FakeSession();
+    host.sessionFactory = ({ beforeToolCall }) => {
+      assert.ok(beforeToolCall);
+      session.responder = async (text) => {
+        if (text === "initial") {
+          await approachTool.promise;
+          if (!await beforeToolCall()) return "tool skipped";
+          oldTool();
+        }
+        return `done: ${text}`;
+      };
+      return session;
+    };
+    const child = control.spawn("root-id", { kind: "general", name: "worker", task: "initial" });
+    const tools = control.createAgentTools("root-id");
+    await waitFor(() => session.prompts.length === 1, "initial prompt is before the tool checkpoint");
+    control.pause(child.id);
+    assertDelivery(await send(tools, child.id, "also-paused", "queue"), "queue", "paused", "running");
+    assertDelivery(await send(tools, child.id, "pause-pending", "interrupt"), "interrupt", "paused", "running");
+    assert.equal(control.list().find(agent => agent.id === child.id)?.pauseRequested, true);
+    assert.equal(session.aborted, false);
+    approachTool.resolve();
+    await waitFor(() => status() === "paused", "user pause is effective");
+
+    assertDelivery(await send(tools, child.id, "while-paused", "interrupt"), "interrupt", "paused", "paused");
+    assert.equal(status(), "paused");
+    assert.equal(session.aborted, false);
+    assert.deepEqual(session.prompts, ["initial"]);
+    assert.equal(host.rootMessages.length, 0);
+
+    control.resume(child.id);
+    resumed = true;
+    await waitFor(() => session.prompts.length >= 4 && !control.hasRunningChildren(), "received messages run after resume");
+    assert.deepEqual(session.prompts, ["initial", "pause-pending", "while-paused", "also-paused"]);
+    assert.equal(oldTool.mock.callCount(), 0, "the old turn must not execute its paused tool after resume");
+    assert.equal(session.aborted, true);
+    assert.equal(status(), "completed");
+  });
+
+  it("enforces caller permissions and refuses interrupts to root without affecting normal root delivery", async (context) => {
+    const { control, host, root } = createControl();
+    const release = Promise.withResolvers<void>();
+    context.after(() => {
+      release.resolve();
+      return control.dispose();
+    });
+    host.sessionFactory = () => {
+      const session = new FakeSession();
+      session.responder = async () => {
+        await release.promise;
+        return "done";
+      };
+      return session;
+    };
+    const explorer = control.spawn("root-id", { kind: "explore", name: "reader", task: "explore" });
+    const worker = control.spawn("root-id", { kind: "general", name: "worker", task: "work" });
+    const readerTools = control.createAgentTools(explorer.id);
+    const workerTools = control.createAgentTools(worker.id);
+    await waitFor(() => host.sessions.get(worker.path)?.prompts.length === 1, "worker has a turn to protect");
+    const session = host.sessions.get(worker.path)!;
+
+    await assert.rejects(send(readerTools, worker.id, "forbidden", "interrupt"), /explore/);
+    await assert.rejects(send(workerTools, worker.id, "self", "interrupt"), /自己/);
+    await assert.rejects(send(workerTools, "/root", "no-root-interrupt", "interrupt"), /主代理|root/i);
+    assert.equal(root.aborted, false);
+    assert.equal(session.aborted, false);
+    assert.deepEqual(host.rootMessages, []);
+
+    await send(workerTools, "/root", "normal-root-message");
+    assert.deepEqual(host.rootMessages.map(message => [message.kind, message.path, message.text]), [
+      ["message", worker.path, "normal-root-message"],
+    ]);
+    release.resolve();
+    await waitFor(() => host.rootMessages.some(message => message.kind === "result"), "protected worker finishes normally");
+    assert.deepEqual(session.prompts, ["work"]);
+    assert.equal(root.aborted, false);
+  });
+
+  it("interrupts only the recipient, not its running descendant", async (context) => {
+    const { control, host } = createControl();
+    const childGate = Promise.withResolvers<void>();
+    context.after(() => {
+      childGate.resolve();
+      host.sessions.get("/root/parent")?.releaseBlockedPrompt();
+      return control.dispose();
+    });
+    host.sessionFactory = ({ path }) => {
+      const session = new FakeSession();
+      session.responder = async (text) => {
+        if (text === "parent task") await session.blockUntilReleased();
+        if (path === "/root/parent/child") await childGate.promise;
+        return `done: ${text}`;
+      };
+      return session;
+    };
+    const parent = control.spawn("root-id", { kind: "general", name: "parent", task: "parent task" });
+    const child = control.spawn(parent.id, { kind: "general", name: "child", task: "child task" });
+    await waitFor(() => host.sessions.get(child.path)?.prompts.length === 1, "descendant runs concurrently");
+    const parentSession = host.sessions.get(parent.path)!;
+    const childSession = host.sessions.get(child.path)!;
+    const tools = control.createAgentTools("root-id");
+
+    await send(tools, parent.id, "replacement", "interrupt");
+    assert.equal(parentSession.aborted, true);
+    await waitFor(() => host.rootMessages.some(message => message.text.includes("done: replacement")), "parent handles interrupt");
+    assert.equal(childSession.aborted, false);
+    assert.ok(!host.cancelledActivity.includes(child.id));
+    assert.equal(control.list().find(agent => agent.id === child.id)?.status, "running");
+
+    childGate.resolve();
+    await waitFor(() => control.list().find(agent => agent.id === child.id)?.status === "completed", "descendant completes independently");
+    assert.deepEqual(childSession.prompts, ["child task"]);
+  });
+
+  it("reports the active followup as interrupted, not replaced, and preserves queued work", async (context) => {
+    const { control, host } = createControl();
+    const cleanup = Promise.withResolvers<void>();
+    const replacement = Promise.withResolvers<void>();
+    const session = new FakeSession();
+    context.after(() => {
+      session.releaseBlockedPrompt();
+      cleanup.resolve();
+      replacement.resolve();
+      return control.dispose();
+    });
+    session.responder = async (text) => {
+      if (text === "active followup") {
+        await session.blockUntilReleased();
+        await cleanup.promise;
+      }
+      if (text === "replacement") await replacement.promise;
+      return `done: ${text}`;
+    };
+    host.sessionFactory = () => session;
+    const child = control.spawn("root-id", { kind: "general", name: "worker", task: "initial" });
+    const tools = control.createAgentTools("root-id");
+    await waitFor(() => host.rootMessages.some(message => message.kind === "result"), "initial turn completes");
+
+    const active = runAgentTool(tools, "followup_task", "active", { agent_id: child.id, task: "active followup" });
+    await waitFor(() => session.prompts.includes("active followup"), "followup is the active turn");
+    const queued = runAgentTool(tools, "followup_task", "queued", { agent_id: child.id, task: "queued followup" });
+    await send(tools, child.id, "queued message", "queue");
+    await send(tools, child.id, "replacement", "interrupt");
+    assert.equal(session.aborted, true);
+    cleanup.resolve();
+
+    await waitFor(() => session.prompts.includes("replacement"), "replacement starts but cannot finish");
+    const interrupted = await Promise.race([active, nextEventLoopTurn()]);
+    assert.ok(interrupted, "active followup must settle without waiting for the replacement result");
+    assert.equal(interrupted.details.status, "aborted");
+    assert.equal(interrupted.details.interrupted, true);
+    assert.doesNotMatch(interrupted.details.finalText, /replacement/);
+    assert.match(textOf(interrupted), /已被打断/);
+    assert.doesNotMatch(textOf(interrupted), /done: (?:active followup|replacement)/);
+    assert.deepEqual(session.prompts, ["initial", "active followup", "replacement"]);
+
+    replacement.resolve();
+    await waitFor(() => host.rootMessages.some(message => message.text.includes("done: queued message")), "queued message runs last");
+    const completed = await Promise.race([queued, nextEventLoopTurn()]);
+    assert.ok(completed, "queued followup must retain its own waiter");
+    assert.equal(completed.details.status, "completed");
+    assert.match(textOf(completed), /done: queued followup/);
+    assert.deepEqual(session.prompts, ["initial", "active followup", "replacement", "queued followup", "queued message"]);
+    assert.equal(host.rootMessages.length, 3);
+  });
+});
 
 describe("子代理任务归属", () => {
   it("separates queued root calls and direct user inputs on the same child", async () => {
