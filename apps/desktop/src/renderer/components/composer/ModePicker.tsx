@@ -10,6 +10,7 @@ import {
   type CombinedModeId,
 } from "./combined-mode";
 import { Icon } from "../icons";
+import { TitledPickerPopover } from "./TitledPickerPopover";
 
 const labels: Record<CombinedModeId, [string, string]> = {
   auto: ["自动", "Auto"],
@@ -198,8 +199,7 @@ export function ModePicker({
         {current === "goal" && <span className="mode-pill-permission">· {permissionLabel}</span>}
       </button>
       <PopoverPresence present={open}>
-        <div className="dock-popover composer-popover up mode-popover">
-          <div className="composer-popover-title">{tr("模式", "Mode")}</div>
+        <TitledPickerPopover title={tr("模式", "Mode")} className="mode-popover combined-mode-picker">
           {permissionOptions.map((option, index) => {
             const lockedOut = Boolean(sandboxLocked && option.sandbox !== sandboxMode);
             return (
@@ -208,6 +208,7 @@ export function ModePicker({
                 key={option.id}
                 className={`mode-option${option.id === current ? " active" : ""}`}
                 disabled={lockedOut}
+                aria-current={option.id === current || undefined}
                 aria-keyshortcuts={String(index + 1)}
                 onClick={() => select(option.id)}
               >
@@ -230,6 +231,7 @@ export function ModePicker({
                 type="button"
                 className={`mode-option mode-option-compact${row.active ? " active" : ""}`}
                 title={row.title}
+                aria-current={row.active || undefined}
                 aria-keyshortcuts={String(firstCompactKey + index)}
                 aria-expanded={row.id === "goal" ? row.active : undefined}
                 aria-controls={row.id === "goal" && row.active ? goalPermissionsId : undefined}
@@ -270,7 +272,7 @@ export function ModePicker({
           {sandboxLocked ? (
             <div className="composer-popover-footnote">{tr("此对话使用配方启动时的权限快照；应用默认权限不受影响。", "This chat uses the permission snapshot from its recipe launch. App defaults are unchanged.")}</div>
           ) : null}
-        </div>
+        </TitledPickerPopover>
       </PopoverPresence>
     </div>
   );

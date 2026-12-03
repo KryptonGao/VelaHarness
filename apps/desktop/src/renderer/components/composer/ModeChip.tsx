@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useDismissable } from "../../hooks/useDismissable";
 import { tr, trf } from "../../locale";
 import { Icon } from "../icons";
+import { TitledPickerPopover } from "./TitledPickerPopover";
 
 const modes: InteractionMode[] = ["agent", "plan", "goal"];
 
@@ -73,13 +74,13 @@ export function ModeChip({
         <span>{modeLabels[mode]}</span>
       </button>
       <PopoverPresence present={open}>
-        <div className="dock-popover composer-popover up mode-popover">
-          <div className="composer-popover-title">{tr("对话模式", "Chat mode")}</div>
+        <TitledPickerPopover title={tr("对话模式", "Chat mode")} className="mode-popover">
           {modes.map((candidate) => (
             <button
               type="button"
               key={candidate}
               className={`mode-option${candidate === mode ? " active" : ""}`}
+              aria-current={candidate === mode || undefined}
               onClick={() => {
                 onChange(candidate);
                 setOpen(false);
@@ -110,7 +111,7 @@ export function ModeChip({
               ) : null}
             </>
           ) : null}
-        </div>
+        </TitledPickerPopover>
       </PopoverPresence>
     </div>
   );

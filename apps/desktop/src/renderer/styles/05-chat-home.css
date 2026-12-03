@@ -95,9 +95,6 @@
   position-area: top span-right;
   justify-self: start;
 }
-.chat-conversation-pane[data-home] .composer-popover[popover] :is(.branch-list, .workspace-recent-list):has(button) {
-  min-height: 3lh;
-}
 .chat-conversation-pane[data-home] .floating-input-card { margin-right: 0; }
 /* The start page uses a softer shadow around the capsule. */
 .chat-conversation-pane[data-home] .composer-capsule {

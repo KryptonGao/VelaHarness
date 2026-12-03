@@ -1244,7 +1244,7 @@ export const Composer = forwardRef<HTMLDivElement, ComposerProps>(function Compo
   );
 
   return (
-    <div className="chat-dock-wrapper" ref={ref}>
+    <div className="chat-dock-wrapper" data-new-chat={newChat && !floatingChat ? "" : undefined} ref={ref}>
       {/* 审批条是独立的卡片,放在输入框之外:它回答的是 Agent 的请求,不是输入框的一部分。 */}
       <div className="dock-approval">
         <ApprovalSlot approval={project.approval} onReply={project.replyApproval} />

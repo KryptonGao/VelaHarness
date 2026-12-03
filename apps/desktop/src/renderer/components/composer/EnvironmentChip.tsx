@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { SelectableEnvironmentKind, WorktreeHandoffResult } from "@vela/shared";
 import { localizeError, tr, trf } from "../../locale";
 import { Icon } from "../icons";
+import { TitledPickerPopover } from "./TitledPickerPopover";
 
 function handoffText(result: WorktreeHandoffResult): string {
   if (result.status === "applied") return trf("已交接 {0} 个文件到本地", "Handed off {0} files to Local", result.files);
@@ -72,11 +73,11 @@ export function EnvironmentChip({ project }: { project: ProjectApi }) {
         <span>{activeLabel}</span>
       </button>
       <PopoverPresence present={open}>
-        <div className="dock-popover composer-popover up">
-          <div className="composer-popover-title">{tr("执行环境", "Execution environment")}</div>
+        <TitledPickerPopover title={tr("执行环境", "Execution environment")} className="environment-picker">
           <button
             type="button"
             className={`environment-row${worktreeActive ? "" : " active"}`}
+            aria-current={!worktreeActive || undefined}
             disabled={Boolean(pending) || !worktreeActive}
             onClick={() => void switchTo("local")}
           >
@@ -92,10 +93,11 @@ export function EnvironmentChip({ project }: { project: ProjectApi }) {
           <button
             type="button"
             className={`environment-row${worktreeActive ? " active" : ""}`}
+            aria-current={worktreeActive || undefined}
             disabled={Boolean(pending) || worktreeActive}
             onClick={() => void switchTo("worktree")}
           >
-            <Icon name="monitor" size={14} />
+            <Icon name="branch" size={14} />
             <div className="environment-text">
               <span className="environment-name">{tr("工作树", "Worktree")}{pending === "worktree" ? tr(" · 创建中", " · Creating…") : ""}</span>
               <span className="environment-path" title={worktree?.path}>
@@ -114,6 +116,7 @@ export function EnvironmentChip({ project }: { project: ProjectApi }) {
                 disabled={Boolean(pending)}
                 onClick={() => void handOffToLocal()}
               >
+                <Icon name="arrow-right" size={14} />
                 <div className="environment-text">
                   <span className="environment-name">
                     {pending === "handoff" ? tr("交接中…", "Handing off…") : tr("交接改动到本地", "Hand off changes to Local")}
@@ -129,15 +132,15 @@ export function EnvironmentChip({ project }: { project: ProjectApi }) {
             </>
           ) : null}
           {(["sandbox", "remote"] as const).map((kind) => (
-            <div className="environment-row disabled" key={kind}>
-              <Icon name="monitor" size={14} />
+            <div className="environment-row disabled" key={kind} aria-disabled="true">
+              <Icon name={kind === "sandbox" ? "cube" : "cloud"} size={14} />
               <div className="environment-text">
                 <span className="environment-name">{kind === "sandbox" ? tr("沙箱", "Sandbox") : tr("远程", "Remote")}</span>
               </div>
               <span className="environment-soon">{tr("即将支持", "Coming soon")}</span>
             </div>
           ))}
-        </div>
+        </TitledPickerPopover>
       </PopoverPresence>
     </div>
   );

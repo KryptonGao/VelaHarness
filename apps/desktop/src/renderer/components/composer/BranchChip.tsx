@@ -57,14 +57,14 @@ export function BranchPickerContent({
 
   return (
     <div className="branch-picker">
-      <div className="branch-current-row">
-        <Icon name="branch" size={16} />
-        <span className="branch-current-name" title={git?.upstream ?? undefined}>
-          {git?.branch ?? "HEAD"}
-        </span>
-        <BranchAheadBehind ahead={git?.ahead ?? 0} behind={git?.behind ?? 0} />
+      <div className="branch-summary">
+        <div className="branch-current-row">
+          <Icon name="branch" size={16} />
+          <span className="branch-current-name" title={git?.branch ?? "HEAD"}>{git?.branch ?? "HEAD"}</span>
+          <BranchAheadBehind ahead={git?.ahead ?? 0} behind={git?.behind ?? 0} />
+        </div>
+        {git?.upstream ? <div className="branch-upstream-row" title={git.upstream}>{git.upstream}</div> : null}
       </div>
-      {git?.upstream ? <div className="branch-upstream-row">{git.upstream}</div> : null}
 
       <div className="branch-create-row">
         <input
@@ -106,13 +106,15 @@ export function BranchPickerContent({
         />
       </div>
 
-      <div className="branch-list">
+      <div className="branch-list picker-scroll">
         {filtered.local.length > 0 ? <div className="composer-popover-section">{tr("本地", "Local")}</div> : null}
         {filtered.local.map((branch) => (
           <button
             type="button"
             key={branch.name}
             className={`branch-item${branch.current ? " active" : ""}`}
+            title={branch.name}
+            aria-current={branch.current || undefined}
             onClick={() => switchTo(branch.name)}
           >
             <Icon name="branch" size={12} />
@@ -122,7 +124,7 @@ export function BranchPickerContent({
         ))}
         {filtered.remote.length > 0 ? <div className="composer-popover-section">{tr("远程", "Remote")}</div> : null}
         {filtered.remote.map((branch) => (
-          <button type="button" key={branch.name} className="branch-item remote" onClick={() => switchTo(branch.name)}>
+          <button type="button" key={branch.name} className="branch-item remote" title={branch.name} onClick={() => switchTo(branch.name)}>
             <Icon name="branch" size={12} />
             <span className="branch-item-name">{branch.name}</span>
           </button>
@@ -157,7 +159,7 @@ export function BranchChip({ project }: { project: ProjectApi }) {
         <BranchAheadBehind ahead={project.git.ahead} behind={project.git.behind} />
       </button>
       <PopoverPresence present={open}>
-        <div className="dock-popover composer-popover up">
+        <div className="dock-popover composer-popover up composer-picker branch-picker-menu">
           <BranchPickerContent project={project} onClose={() => setOpen(false)} />
         </div>
       </PopoverPresence>

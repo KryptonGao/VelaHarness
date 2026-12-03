@@ -7,7 +7,9 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkHomePickers } from "./workbench-chat-picker-checks.mjs";
 
+const homePickersOnly = process.argv.includes("--home-pickers");
 const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(resolve(here, "../package.json"));
 if (!process.versions.electron) {
@@ -23,7 +25,7 @@ if (!process.versions.electron) {
     writeFileSync(join(temporary, "index.html"), '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="ui.css"></head><body><div id="root"></div><script src="ui.js"></script></body></html>');
     const env = { ...process.env, VELA_WORKBENCH_CHAT_TEMP: temporary };
     delete env.ELECTRON_RUN_AS_NODE;
-    const child = spawn(require("electron"), [fileURLToPath(import.meta.url)], { env, stdio: "inherit" });
+    const child = spawn(require("electron"), [fileURLToPath(import.meta.url), ...(homePickersOnly ? ["--home-pickers"] : [])], { env, stdio: "inherit" });
     const timer = setTimeout(() => child.kill("SIGKILL"), 55000);
     try {
       const code = await new Promise((done, reject) => { child.once("error", reject); child.once("exit", done); });
@@ -69,7 +71,15 @@ if (!process.versions.electron) {
     };
     const directoryOption = ".workbench-tabpanel:not(.is-inactive) .start-options:not(.start-conversation-options) > .start-option:first-child";
     const chatOption = ".workbench-tabpanel:not(.is-inactive) [data-fixture-create-chat]";
+    const runHomePickers = () => checkHomePickers({ win, evaluate, until, click, capture,
+      load: query => win.loadFile(join(temporary, 'index.html'), { query }) });
     try {
+      if (homePickersOnly) {
+        await runHomePickers();
+        assert.equal(errors.length, 0, errors.join("\n"));
+        win.destroy(); app.exit(0);
+        return;
+      }
       await win.loadFile(join(temporary, 'index.html'));
       await until("document.querySelector('.chat-active-title')?.textContent === '主聊天'");
       // A failed branch is one action, not a persistent composer error. Even identical failures stack independently.
@@ -1149,6 +1159,8 @@ if (!process.versions.electron) {
         assert.ok(await hitCenter(card), `${mode}: pinned info cards stay interactive below the tab bar`);
         console.log(`PASS ${mode} workbench and pinned-chat title fade, scroll, menus, keyboard focus and information cards`);
       }
+      win.setContentSize(1440, 900);
+      await runHomePickers();
       assert.equal(errors.length, 0, errors.join("\n"));
       console.log("PASS chat creation, isolated streams/controls, shared rewind history, retained drafts, keyboard tabs, failure/retry and close races");
       win.destroy(); app.exit(0);

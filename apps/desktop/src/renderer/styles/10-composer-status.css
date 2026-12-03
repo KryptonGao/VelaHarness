@@ -31,6 +31,7 @@
   overflow: visible;
 }
 .composer-popover.up { top: auto; bottom: calc(100% + 8px); }
+.composer-picker > .picker-options { display: contents; }
 .composer-popover-title { padding: 6px 10px 4px; font-size: calc(15px * var(--ui-scale)); color: var(--text-muted); }
 .composer-popover-section { padding: 8px 10px 4px; font-size: calc(15px * var(--ui-scale)); color: var(--text-muted); }
 .composer-popover-footnote {
@@ -383,7 +384,7 @@ button.environment-row:not(:disabled):hover { background: var(--bg-surface-subtl
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.mode-popover > * { flex-shrink: 0; }
+.mode-popover > *, .mode-popover > .picker-options > * { flex-shrink: 0; }
 .mode-popover .mode-option { padding-top: 7px; padding-bottom: 7px; }
 .mode-popover .mode-option-desc { font-size: calc(13.5px * var(--ui-scale)); line-height: 1.4; }
 .mode-option {

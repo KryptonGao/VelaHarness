@@ -35,7 +35,7 @@ export function WorkspaceChip({ project }: { project: ProjectApi }) {
         <span>{current ? workspaceTitle(recents, current) : tr("选择工作区", "Choose workspace")}</span>
       </button>
       <PopoverPresence present={open}>
-        <div className="dock-popover composer-popover up workspace-picker">
+        <div className="dock-popover composer-popover up composer-picker workspace-picker">
           <label className="workspace-search">
             <Icon name="search" size={14} />
             <input
@@ -46,13 +46,14 @@ export function WorkspaceChip({ project }: { project: ProjectApi }) {
               onChange={(event) => setQuery(event.target.value)}
             />
           </label>
-          <div className="workspace-recent-list">
+          <div className="workspace-recent-list picker-scroll">
             {visible.map((recent) => (
               <button
                 type="button"
                 key={recent.path}
                 className={`workspace-recent-main${recent.path === current ? " active" : ""}`}
                 title={recent.path}
+                aria-current={recent.path === current || undefined}
                 onClick={() => {
                   setOpen(false);
                   if (recent.path !== current) void project.selectRecentWorkspace(recent.path);

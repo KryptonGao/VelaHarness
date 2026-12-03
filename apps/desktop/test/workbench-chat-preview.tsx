@@ -1,9 +1,11 @@
 /** 真实 App 与内存会话服务；聊天标签的 Electron 交互夹具。 */
 import React from "react";
 import { createRoot } from "react-dom/client";
-import type { AgentStreamEvent, AppState, AskUserQuestionEvent, ImageAttachment, SessionSnapshot, TranscriptMessage, VelaApi } from "@vela/shared";
+import type { AgentStreamEvent, AppState, AskUserQuestionEvent, ExecutionEnvironment, GitStatusSnapshot, ImageAttachment, SandboxMode, SessionSnapshot, TranscriptMessage, VelaApi, WorkspaceEvent, WorkspaceState } from "@vela/shared";
 import { defaultContextLimitSettings, defaultTaskBudgetSettings, emptyConflictsState } from "@vela/shared";
 import { App } from "../src/renderer/App";
+import { setCombinedModePicker } from "../src/renderer/hooks/useCombinedModePicker";
+import { setStartPageStyle } from "../src/renderer/hooks/useStartPageStyle";
 import "../src/renderer/styles.css";
 import "../src/renderer/info-cards.css";
 import "../src/renderer/components/intelligent-ui/intelligent-ui.css";
@@ -86,6 +88,53 @@ const fixture = {
 };
 (window as unknown as { chatFixture: typeof fixture }).chatFixture = fixture;
 const subscribe = () => () => {};
+function homePickerApi(): Partial<VelaApi> {
+  const recents = [{ path: cwd, name: "VelaHarness", lastUsedAt: 26 },
+    ...Array.from({ length: 24 }, (_, index) => ({ path: `/projects/demo-${index}`, name: `Demo ${index}`, lastUsedAt: 25 - index })),
+    { path: "/projects/only-workspace", name: "only-workspace", displayName: "Only Workspace", lastUsedAt: 1 }];
+  let workspace: WorkspaceState = { current: cwd, folders: [], recents };
+  let kind: ExecutionEnvironment["kind"] = "local";
+  let permission: SandboxMode = "ask";
+  let branch = "main";
+  const branchNames = [branch, ...Array.from({ length: 24 }, (_, index) => `feature/demo-${index}`), "origin/only-branch"];
+  const listeners = new Set<(event: WorkspaceEvent) => void>();
+  const environments = (): ExecutionEnvironment[] => workspace.current ? [
+    { kind: "local", label: "Local", path: workspace.current, available: true },
+    { kind: "worktree", label: "Worktree", path: `${workspace.current}-worktree`, available: true },
+  ] : [];
+  const environment = () => environments().find(entry => entry.kind === kind) ?? null;
+  const selectWorkspace = (path: string | null) => {
+    workspace = { ...workspace, current: path };
+    for (const listener of listeners) listener({ type: "changed", workspace, environment: environment() });
+    return workspace;
+  };
+  const git = (): GitStatusSnapshot | null => workspace.current ? {
+    workspace: workspace.current, repo: { root: workspace.current, name: "Fixture", remoteUrl: null, subdir: null, empty: false },
+    branch, upstream: `origin/${branch}`, ahead: 1, behind: 0, detached: false, files: [], addedLines: 0, deletedLines: 0,
+    lastFetchAt: null, operation: null, identity: { name: null, email: null, configured: false }, remotes: [],
+  } : null;
+  return {
+    getWorkspaceState: async () => workspace,
+    onWorkspaceEvent: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    openWorkspaceDialog: async () => { calls.push({ name: "openWorkspaceDialog" }); return workspace; },
+    selectWorkspace: async path => { calls.push({ name: "selectWorkspace", text: path }); return selectWorkspace(path); },
+    closeWorkspace: async () => selectWorkspace(null),
+    getEnvironment: async () => environment(), listEnvironments: async () => environments(),
+    setEnvironment: async next => { kind = next; return environment()!; },
+    handoffWorktree: async () => ({ ok: true, status: "applied", files: 2, conflicts: [] }),
+    getGitStatus: async () => git(),
+    listBranches: async () => branchNames.map(name => ({ name, current: name === branch, remote: name.startsWith("origin/"),
+      upstream: null, worktreePath: null, lastCommitSha: null, lastCommitAt: null })),
+    switchBranch: async name => { calls.push({ name: "switchBranch", text: name }); branch = name; return git(); },
+    createBranch: async name => { branchNames.push(name); branch = name; return git(); },
+    getSandboxMode: async () => permission, setSandboxMode: async next => (permission = next),
+  };
+}
+const pickerStyle = params.get("homePickers");
+if (pickerStyle === "atelier" || pickerStyle === "classic") {
+  setStartPageStyle(pickerStyle);
+  setCombinedModePicker(pickerStyle === "atelier");
+}
 window.vela = {
   conflicts: { list: async () => conflictState, subscribe: listener => { conflictListeners.add(listener); return () => { conflictListeners.delete(listener); }; },
     moveToWorktree: async () => { throw new Error("Not implemented"); } },
@@ -145,5 +194,6 @@ window.vela = {
     return { state: state(), messages: structuredClone(messages.get(id)!) };
   },
   listWorkspaceFiles: async () => ({ root: cwd, files: [] }),
+  ...(pickerStyle && homePickerApi()),
 } as VelaApi;
 createRoot(document.getElementById("root")!).render(<React.StrictMode><App /></React.StrictMode>);
