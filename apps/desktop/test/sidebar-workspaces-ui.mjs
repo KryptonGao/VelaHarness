@@ -320,7 +320,104 @@ if (!process.versions.electron) {
     await until(`${rows}.length === 1`);
     await evaluate("window.setChats([])");
     await until("document.querySelectorAll('.session-group').length === 0 && document.querySelector('.sidebar-empty-hint')");
-    console.log('Passed sidebar workspace checks: folder states, 5/6+ overflow, independent expansion, selected older chat, running chats in collapsed workspaces, live updates, empty state, five locales, show-more reset on reopen, animation frames, interrupted transitions, reduced motion, workspace hover card, pinning.');
+    await reducedMotion('reduce');
+    const chat = (name, createdAt, updatedAt) => ({ id: name, title: name, cwd: `/order/${name}`, createdAt, updatedAt, archivedAt: null, status: 'ready' });
+    const atlas = chat('Atlas', 10, 90), birch = chat('Birch', 20, 30), cedar = chat('Cedar', 40, 50);
+    const loadChats = items => evaluate(`window.setChats(${JSON.stringify(items)})`);
+    const workspaceOrder = `[...document.querySelectorAll('[data-workspace-cwd]')].filter(row => !row.closest('[inert]')).map(row => row.querySelector('.session-group-name').textContent).join(',')`;
+    const expectOrder = names => until(`${workspaceOrder} === ${JSON.stringify(names)}`);
+    const workspaceRow = name => `document.querySelector('[data-workspace-cwd="/order/${name}"]')`;
+    const workspaceHeader = name => `${workspaceRow(name)}.querySelector('.session-group-header')`;
+    const pointAt = (element, fraction = 0.5) => evaluate(`(() => { const rect = ${element}.getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height * ${fraction} }; })()`);
+    const mouse = (type, position) => win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+      type, ...position, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1,
+    });
+    const key = (key, code, modifiers = 0) => win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key, code, modifiers });
+    const drag = async (source, destination, placement, cancel = false) => {
+      const start = await pointAt(workspaceHeader(source));
+      const end = await pointAt(workspaceHeader(destination), placement === 'after' ? 0.75 : 0.25);
+      const before = await evaluate(workspaceOrder);
+      await movePointer(start);
+      await mouse('mousePressed', start);
+      await mouse('mouseMoved', end);
+      await until(`${workspaceRow(source)}.hasAttribute('data-workspace-dragging')`);
+      const target = workspaceRow(destination);
+      const marker = `${target}.querySelector('[data-workspace-drop]')`;
+      assert.equal(await evaluate(`${marker}?.dataset.workspaceDrop ?? null`), placement);
+      let release = end;
+      if (placement === 'after') {
+        assert.ok(await evaluate(`${marker}.getBoundingClientRect().top >= ${target}.querySelector('.session-group-content').getBoundingClientRect().bottom`),
+          'The insertion line sits below the entire workspace, including its visible chats');
+        if (process.env.VELA_SIDEBAR_DROP_SCREENSHOT && await evaluate(`${target}.dataset.workspaceSection === 'pinned'`)) {
+          writeFileSync(process.env.VELA_SIDEBAR_DROP_SCREENSHOT, (await win.webContents.capturePage()).toPNG());
+        }
+        release = await pointAt(marker);
+        await mouse('mouseMoved', release);
+        await until(`${marker}?.dataset.workspaceDrop === 'after'`);
+      } else if (placement === 'before') {
+        assert.equal(await evaluate(`${marker}.getBoundingClientRect().top === ${target}.getBoundingClientRect().top`), true);
+      }
+      assert.equal(await evaluate(workspaceOrder), before);
+      if (cancel) await key('Escape', 'Escape');
+      await mouse('mouseReleased', release);
+      await until(`!document.querySelector('[data-workspace-dragging]')`);
+      assert.equal(await evaluate(`${workspaceHeader(source)}.ariaExpanded`), 'true', 'Dragging must not fold the source');
+    };
+    await loadChats([atlas, birch]);
+    await expectOrder('Birch,Atlas');
+    await evaluate(`window.selectChat('Atlas'); window.setChats(items => items.map(item => item.id === 'Atlas' ? {...item, updatedAt: 100} : item))`);
+    await expectOrder('Birch,Atlas');
+    await loadChats([atlas, birch, cedar]);
+    await expectOrder('Cedar,Birch,Atlas');
+    await drag('Cedar', 'Atlas', 'after');
+    await expectOrder('Birch,Atlas,Cedar');
+    await evaluate(`${workspaceHeader('Atlas')}.click()`);
+    await until(`${workspaceRow('Atlas')}.querySelector('.session-group-content').getBoundingClientRect().height === 0`);
+    await drag('Birch', 'Atlas', 'after', true);
+    await evaluate(`${workspaceHeader('Atlas')}.click()`);
+    await drag('Atlas', 'Birch', 'before');
+    await expectOrder('Atlas,Birch,Cedar');
+    await drag('Cedar', 'Atlas', 'before', true);
+    await expectOrder('Atlas,Birch,Cedar');
+
+    await win.loadFile(join(process.env.VELA_SIDEBAR_TEMP, 'index.html'));
+    await until(`typeof window.setChats === 'function' && document.querySelector('.session-group-row')`);
+    await loadChats([cedar, { ...birch, updatedAt: 200 }, atlas]);
+    await expectOrder('Atlas,Birch,Cedar');
+    const dogwood = chat('Dogwood', 250, 250);
+    await loadChats([atlas, birch, cedar, dogwood]);
+    await expectOrder('Dogwood,Atlas,Birch,Cedar');
+    const nextChat = { ...cedar, id: 'cedar-next', title: 'Follow-up', createdAt: 300, updatedAt: 300 };
+    await loadChats([atlas, birch, cedar, dogwood, nextChat]);
+    await until(`${workspaceRow('Cedar')}.closest('.session-group').querySelector('.subchat-title').textContent === 'Follow-up'`);
+    await expectOrder('Dogwood,Atlas,Birch,Cedar');
+
+    const pin = async name => {
+      await movePointer(await pointAt(workspaceHeader(name)));
+      const button = `${workspaceRow(name)}.querySelector('.workspace-hover-card-pin')`;
+      await until(button);
+      await evaluate(`${button}.click()`);
+      await until(`${workspaceRow(name)}.dataset.workspaceSection === 'pinned'`);
+    };
+    await pin('Cedar');
+    await expectOrder('Cedar,Dogwood,Atlas,Birch');
+    await drag('Birch', 'Cedar', null);
+    await expectOrder('Cedar,Dogwood,Atlas,Birch');
+    await pin('Birch');
+    await expectOrder('Birch,Cedar,Dogwood,Atlas');
+    await drag('Birch', 'Cedar', 'after');
+    await expectOrder('Cedar,Birch,Dogwood,Atlas');
+    await evaluate(`${workspaceHeader('Birch')}.focus()`);
+    await key('ArrowUp', 'ArrowUp', 8);
+    await expectOrder('Birch,Cedar,Dogwood,Atlas');
+    const moveDown = `${workspaceRow('Birch')}.querySelector('[data-workspace-move="down"]')`;
+    await until(moveDown);
+    const buttonPoint = await pointAt(moveDown);
+    await movePointer(buttonPoint);
+    await mouse('mousePressed', buttonPoint);
+    await mouse('mouseReleased', buttonPoint);
+    await expectOrder('Cedar,Birch,Dogwood,Atlas');
+    console.log('Passed sidebar workspace checks: folders, overflow, focus, live updates, locales, motion, hover cards, pinning, creation order, drag and keyboard reordering, cancellation, reload persistence.');
     app.exit(0);
   } catch (error) { console.error(error); app.exit(1); }
   });

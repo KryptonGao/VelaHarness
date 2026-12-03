@@ -4,7 +4,7 @@ import { positionSidePopover } from "./popover-position";
 import { Icon } from "./icons";
 
 /** 侧边栏工作区悬停信息卡:用原生 top layer 弹出,不被侧边栏滚动区裁切。 */
-export function WorkspaceHoverCard({ anchor, name, cwd, folders, chatCount, pinned, onTogglePin, onEdit }: {
+export function WorkspaceHoverCard({ anchor, name, cwd, folders, chatCount, pinned, onTogglePin, onEdit, onMoveUp, onMoveDown }: {
   anchor: RefObject<HTMLElement | null>;
   name: string;
   cwd: string;
@@ -14,6 +14,8 @@ export function WorkspaceHoverCard({ anchor, name, cwd, folders, chatCount, pinn
   pinned: boolean;
   onTogglePin: () => void;
   onEdit?: () => void;
+  onMoveUp?: (keyboard: boolean) => void;
+  onMoveDown?: (keyboard: boolean) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -63,11 +65,25 @@ export function WorkspaceHoverCard({ anchor, name, cwd, folders, chatCount, pinn
           {folders.map(folder => <span key={folder} className="workspace-hover-card-path" title={folder}>{folder}</span>)}
         </div>
       </div>
-      {onEdit ? <button className="workspace-hover-card-edit" type="button" onClick={onEdit}>
-        <EditIcon /><span>{tr("编辑工作区", "Edit workspace")}</span>
-      </button> : null}
+      {onEdit || onMoveUp || onMoveDown ? <div className="workspace-hover-card-actions">
+        {onEdit ? <button className="workspace-hover-card-edit" type="button" onClick={onEdit}>
+          <EditIcon /><span>{tr("编辑工作区", "Edit workspace")}</span>
+        </button> : null}
+        {onMoveUp || onMoveDown ? <div className="workspace-hover-card-order">
+          <MoveButton direction="up" name={name} onMove={onMoveUp} />
+          <MoveButton direction="down" name={name} onMove={onMoveDown} />
+        </div> : null}
+      </div> : null}
     </div>
   );
+}
+
+function MoveButton({ direction, name, onMove }: { direction: "up" | "down"; name: string; onMove?: (keyboard: boolean) => void }) {
+  const label = direction === "up" ? tr("上移工作区", "Move workspace up") : tr("下移工作区", "Move workspace down");
+  return <button type="button" className="workspace-hover-card-move" data-workspace-move={direction}
+    title={label} aria-label={`${label} · ${name}`} disabled={!onMove} onClick={event => onMove?.(event.detail === 0)}>
+    <Icon name={direction === "up" ? "arrow-up" : "arrow-down"} size={14} />
+  </button>;
 }
 
 export function PinIcon({ filled = false }: { filled?: boolean }) {

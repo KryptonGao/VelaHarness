@@ -73,6 +73,7 @@ import { isBoolean, isBooleanRecord, readStoredState, useStoredState } from "./h
 import { actionForEvent, acceleratorMap, isShortcutRecording, resolveBindings, useShortcutOverrides, useShortcutRecording } from "./shortcuts";
 import { adjacentConversation, nextAttentionConversation, sidebarConversationOrder } from "./conversation-nav";
 import { isSidebarView } from "./components/conversation-activity";
+import { isWorkspaceOrder, workspaceOrderKey } from "./components/workspace-group-order";
 import { useProject } from "./hooks/useProject";
 import { usePrInboxBackgroundRefresh } from "./hooks/usePrInboxCache";
 import { useSidebarItems } from "./hooks/useSidebarItems";
@@ -1057,7 +1058,12 @@ export function App() {
   const sidebarOrder = () => sidebarConversationOrder(
     session.conversations,
     readStoredState("vela.sidebarView", "activity", isSidebarView),
-    { priorityConversations: readStoredState<Record<string, boolean>>("vela.priorityConversations", {}, isBooleanRecord), waitingConversationIds: session.waitingConversationIds },
+    {
+      priorityConversations: readStoredState<Record<string, boolean>>("vela.priorityConversations", {}, isBooleanRecord),
+      waitingConversationIds: session.waitingConversationIds,
+      workspaceOrder: readStoredState(workspaceOrderKey, [], isWorkspaceOrder),
+      pinnedWorkspaces: readStoredState("vela.pinnedWorkspaces", {}, isBooleanRecord),
+    },
     tr("新对话", "New chat"),
   );
   const openConversationFromShortcut = (id: string) => showHomeThen(() => openMainConversation(id));

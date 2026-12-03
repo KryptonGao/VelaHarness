@@ -365,14 +365,32 @@
   50% { opacity: 0.25; }
 }
 
-.session-group + .session-group {
-  margin-top: 2px;
+.session-group {
+  position: relative;
+  padding-bottom: 2px;
 }
 
 .session-group-row {
   display: flex;
   align-items: stretch;
 }
+.session-group-header[data-workspace-sortable] {
+  cursor: grab;
+  user-select: none;
+}
+.sidebar-scroll-area[data-workspace-sorting],
+.sidebar-scroll-area[data-workspace-sorting] * { cursor: grabbing; }
+.session-group > [data-workspace-drop] {
+  position: absolute;
+  z-index: 1;
+  inset-inline: 4px;
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-blue);
+  pointer-events: none;
+}
+.session-group > [data-workspace-drop="before"] { top: 0; }
+.session-group > [data-workspace-drop="after"] { bottom: 0; }
 .session-group-row .session-group-header {
   width: auto;
   flex: 1;
@@ -400,6 +418,10 @@
 .session-group-header:hover {
   background: var(--bg-sidebar-hover);
   color: var(--text-secondary);
+}
+.session-group[data-workspace-dragging] .session-group-header {
+  background: var(--accent-tint);
+  color: var(--text-primary);
 }
 .session-group-folder {
   display: flex;
@@ -572,18 +594,41 @@
 .workspace-hover-card-pin:hover { background: var(--bg-sidebar-hover); color: var(--text-primary); }
 .workspace-hover-card-pin[aria-pressed="true"] { color: var(--accent-blue); }
 .workspace-hover-card-pin svg { color: inherit; }
+.workspace-hover-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+}
+.workspace-hover-card-order {
+  display: flex;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+.workspace-hover-card-move {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.workspace-hover-card-move svg { color: inherit; }
+.workspace-hover-card-move:disabled { opacity: 0.35; cursor: default; }
 .workspace-hover-card-edit {
+  flex: 1;
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 2px;
   padding: 6px;
   border-radius: var(--radius-md);
   color: var(--text-secondary);
   text-align: left;
   cursor: pointer;
 }
-.workspace-hover-card-edit:hover { background: var(--bg-sidebar-hover); color: var(--text-primary); }
+.workspace-hover-card-edit:hover,
+.workspace-hover-card-move:enabled:hover { background: var(--bg-sidebar-hover); color: var(--text-primary); }
 .workspace-hover-card :focus-visible { outline: 2px solid var(--accent-blue); outline-offset: -2px; }
 @media (prefers-reduced-motion: reduce) { .workspace-hover-card { transition: none; } }
 

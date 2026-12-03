@@ -269,7 +269,7 @@ if (!process.versions.electron) {
       }
 
       // Sidebar: the folder icon opens the overview, the name still folds the group.
-      const group = "document.querySelector('.session-group')";
+      const group = "document.querySelector('[data-workspace-cwd=\"/projects/VelaHarness\"]').closest('.session-group')";
       assert.equal(await count(".session-group-overview"), 2, "Every workspace group gets its own folder button");
       assert.equal(await evaluate(`${group}.querySelector('.session-group-header .session-group-folder')`), null, "The icon is not inside the fold button");
       await evaluate(`${group}.querySelector('.session-group-overview').click()`);
@@ -280,7 +280,7 @@ if (!process.versions.electron) {
       await until(`${group}.querySelector('.session-group-header').getAttribute('aria-expanded') === 'false'`);
       assert.equal(await evaluate("window.overviewOpened.length"), 1, "Folding does not open the overview");
       await evaluate("window.renderFixture({ overview: '/projects/VelaHarness' })");
-      await until("document.querySelector('.session-group-overview')?.getAttribute('aria-current') === 'page'");
+      await until(`${group}.querySelector('.session-group-overview')?.getAttribute('aria-current') === 'page'`);
 
       // Not a repository, and a workspace without chats.
       await evaluate("window.snapshot = { workspace: window.snapshot.workspace, git: null, generatedAt: Date.now() }; window.renderFixture({ workspace: '/projects/Plain' })");

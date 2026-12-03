@@ -45,7 +45,17 @@ export function groupActiveConversations(
     list.push(conversation);
     byWorkspace.set(workspace, list);
   }
-  return [...byWorkspace].map(([cwd, list]) => ({ cwd, name: workspaceName(cwd), conversations: list }));
+  const firstChatAt = new Map<string, number>();
+  for (const conversation of conversations) {
+    if (conversation.hasWorkspace === false || !Number.isFinite(conversation.createdAt)) continue;
+    const cwd = conversationWorkspace(conversation);
+    firstChatAt.set(cwd, Math.min(firstChatAt.get(cwd) ?? Infinity, conversation.createdAt));
+  }
+  return [...byWorkspace].sort(([left], [right]) => {
+    const leftAt = firstChatAt.get(left), rightAt = firstChatAt.get(right);
+    if (leftAt === undefined && rightAt === undefined) return 0;
+    return (rightAt ?? -Infinity) - (leftAt ?? -Infinity) || left.localeCompare(right);
+  }).map(([cwd, list]) => ({ cwd, name: workspaceName(cwd), conversations: list }));
 }
 
 export type DatePreset = "any" | "day" | "week" | "month" | "quarter" | "custom";

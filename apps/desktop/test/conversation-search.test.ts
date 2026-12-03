@@ -7,17 +7,17 @@ import {
 } from "../src/renderer/components/conversation-search.ts";
 
 const conversations: ConversationSummary[] = [
-  { id: "old", title: "修复登录", cwd: "/projects/Vela", updatedAt: 1, archivedAt: null, status: "ready" },
-  { id: "archived", title: "修复登录", cwd: "/projects/Vela", updatedAt: 9, archivedAt: 5, status: "ready" },
-  { id: "other", title: "Release notes", cwd: "C:\\projects\\DESKTOP", updatedAt: 4, archivedAt: null, status: "streaming" },
-  { id: "recent", title: "侧边栏搜索", cwd: "/projects/Vela", updatedAt: 5, archivedAt: null, status: "ready" },
-  { id: "empty", title: "", cwd: "/other/Untitled", updatedAt: 2, archivedAt: null, status: "ready" },
+  { id: "old", title: "修复登录", cwd: "/projects/Vela", createdAt: 1, updatedAt: 1, archivedAt: null, status: "ready" },
+  { id: "archived", title: "修复登录", cwd: "/projects/Vela", createdAt: 0, updatedAt: 9, archivedAt: 5, status: "ready" },
+  { id: "other", title: "Release notes", cwd: "C:\\projects\\DESKTOP", createdAt: 4, updatedAt: 4, archivedAt: null, status: "streaming" },
+  { id: "recent", title: "侧边栏搜索", cwd: "/projects/Vela", createdAt: 5, updatedAt: 5, archivedAt: null, status: "ready" },
+  { id: "empty", title: "", cwd: "/other/Untitled", createdAt: 2, updatedAt: 2, archivedAt: null, status: "ready" },
 ];
 
 describe("sidebar conversation search", () => {
   it("keeps chats without a workspace searchable by title and out of workspace groups", () => {
     const unassigned: ConversationSummary = { ...conversations[0]!, id: "unassigned", title: "Hello", cwd: "/Applications/Vela.app/Contents", hasWorkspace: false, updatedAt: 10, messageCount: 1 };
-    const actualWorkspace = { ...unassigned, id: "actual-workspace", cwd: "/projects/Contents", hasWorkspace: true, updatedAt: 8 };
+    const actualWorkspace = { ...unassigned, id: "actual-workspace", cwd: "/projects/Contents", hasWorkspace: true, createdAt: 8, updatedAt: 8 };
     const items = [...conversations, unassigned, actualWorkspace,
       { ...unassigned, id: "older-unassigned", updatedAt: 6 },
       { ...unassigned, id: "draft-unassigned", messageCount: 0 },
@@ -58,12 +58,22 @@ describe("sidebar conversation search", () => {
     assert.deepEqual(searchActiveConversations(conversations, "登录", "新对话").map(item => item.id), ["old"]);
     assert.deepEqual(conversations, original);
   });
-  it("keeps workspace and conversation recency, excludes archived chats, and does not mutate input", () => {
+  it("orders workspaces by their first chat but keeps each workspace's chats most-recent-first", () => {
     const original = structuredClone(conversations);
     const groups = groupActiveConversations(conversations, "   ", "新对话");
-    assert.deepEqual(groups.map(group => group.name), ["Vela", "DESKTOP", "Untitled"]);
-    assert.deepEqual(groups[0]!.conversations.map(item => item.id), ["recent", "old"]);
+    assert.deepEqual(groups.map(group => group.name), ["DESKTOP", "Untitled", "Vela"]);
+    assert.deepEqual(groups[2]!.conversations.map(item => item.id), ["recent", "old"]);
+    const updated = conversations.map(item => item.id === "old" ? { ...item, updatedAt: 20 } : item);
+    const after = groupActiveConversations(updated, "", "新对话");
+    assert.deepEqual(after.map(group => group.cwd), groups.map(group => group.cwd));
+    assert.deepEqual(after[2]!.conversations.map(item => item.id), ["old", "recent"]);
     assert.deepEqual(conversations, original);
+  });
+  it("uses archived worktree history for the repository's age without showing an extra workspace", () => {
+    const history = { ...conversations[1]!, cwd: "/worktrees/old", worktree: { repository: "/projects/Vela", baseSha: "abc", branch: null } };
+    const groups = groupActiveConversations([conversations[2]!, conversations[3]!, history], "", "New chat");
+    assert.deepEqual(groups.map(group => group.name), ["DESKTOP", "Vela"]);
+    assert.deepEqual(groups[1]!.conversations.map(item => item.id), ["recent"]);
   });
   it("finds Chinese titles and case-insensitive workspace names or full paths", () => {
     assert.deepEqual(groupActiveConversations(conversations, "  登录  ", "新对话")[0]!.conversations.map(item => item.id), ["old"]);

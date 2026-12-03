@@ -37,8 +37,8 @@ describe("keyboard chat navigation", () => {
 
   it("orders like the sidebar: activity view by attention, workspace view by project", () => {
     const list = [
-      chat("old", { cwd: "/work/a", updatedAt: 10 }),
-      chat("fresh", { cwd: "/work/b", updatedAt: 5000 }),
+      chat("old", { cwd: "/work/a", createdAt: 1, updatedAt: 10 }),
+      chat("fresh", { cwd: "/work/b", createdAt: 20, updatedAt: 5000 }),
       chat("alone", { hasWorkspace: false, updatedAt: 7000 }),
       chat("archived", { archivedAt: 1 }),
       chat("empty", { messageCount: 0 }),
@@ -48,5 +48,13 @@ describe("keyboard chat navigation", () => {
     assert.deepEqual(activity, ["old", "alone", "fresh"]);
     const workspaces = sidebarConversationOrder(list, "workspaces", {}, "New chat", now).map(item => item.id);
     assert.deepEqual(workspaces, ["fresh", "old", "alone"]);
+  });
+
+  it("follows manual workspace order within pin sections without changing activity navigation", () => {
+    const list = [chat("alpha", { cwd: "/alpha", createdAt: 1 }), chat("beta", { cwd: "/beta", createdAt: 2 }),
+      chat("gamma", { cwd: "/gamma", createdAt: 3 }), chat("loose", { hasWorkspace: false })];
+    const options = { workspaceOrder: ["/beta", "/gamma", "/alpha"], pinnedWorkspaces: { "/alpha": true, "/gamma": true } };
+    assert.deepEqual(sidebarConversationOrder(list, "workspaces", options, "New chat").map(item => item.id), ["gamma", "alpha", "beta", "loose"]);
+    assert.deepEqual(sidebarConversationOrder(list, "activity", options, "New chat", 2000), sidebarConversationOrder(list, "activity", {}, "New chat", 2000));
   });
 });
