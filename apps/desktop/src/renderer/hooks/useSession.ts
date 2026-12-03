@@ -72,7 +72,7 @@ export type MessageBuckets = Record<string, UiMessage[]>;
 /** conversationId -> agentId -> 子代理自己的消息流，供右侧 Agent Pane 渲染。 */
 export type AgentMessageBuckets = Record<string, Record<string, UiMessage[]>>;
 
-type StreamUpdate = Exclude<AgentStreamEvent, { type: "state" } | { type: "trace" }>;
+type StreamUpdate = Exclude<AgentStreamEvent, { type: "state" | "trace" | "async_compaction" }>;
 type RewindResult = { state: AppState; messages: TranscriptMessage[] };
 // 主区和 Panel 可以同时查看同一对话；本地发送与回退也须同步，后端流由各视图自行订阅。
 const transcriptListeners = new Set<(source: MessageStore, id: string, messages: UiMessage[], rewind?: RewindResult) => void>();
@@ -291,6 +291,17 @@ export function useSession(notify: NotifySound = noSound, fixedConversationId?: 
         // 会话可能比界面晚就绪。桶还是空的就再读一次历史，避免启动竞态丢掉工具内容。
         const id = fixedConversationId ?? event.state.activeConversationId;
         if (id) void loadTranscript(id);
+        return;
+      }
+      if (event.type === "async_compaction") {
+        setRawState((current) => current?.activeConversationId === event.conversationId ? {
+          ...current,
+          context: {
+            ...current.context,
+            asyncCompactAt: event.asyncCompaction === null ? null : current.context.asyncCompactAt,
+            asyncCompaction: event.asyncCompaction,
+          },
+        } : current);
         return;
       }
       if (event.type === "error") {

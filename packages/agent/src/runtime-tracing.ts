@@ -1,4 +1,6 @@
 import type { AgentSession, AgentSessionEvent, SessionManager } from "@earendil-works/pi-coding-agent";
+import type { StreamFn } from "@earendil-works/pi-agent-core";
+import type { Usage } from "@earendil-works/pi-ai";
 import type { TraceUpdate } from "@vela/shared";
 import { join } from "node:path";
 import { TraceRecorder } from "./trace";
@@ -153,6 +155,15 @@ export class ConversationTraces {
     if (warning) throw new Error(warning);
     this.trimCold();
   }
+}
+
+export function meteredSummaryStream(stream: StreamFn, record: (usage: Usage) => void): StreamFn {
+  return async (model, context, options) => {
+    const response = await stream(model, context, options);
+    const message = await response.result();
+    if (message.usage) record(message.usage);
+    return response;
+  };
 }
 
 /** Compaction 使用原始 stream function 引用判断认证方式，结束后恢复主代理追踪。 */

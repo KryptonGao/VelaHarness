@@ -21,6 +21,9 @@ import { checkpointUsage, cleanCheckpoints, defaultCheckpointPolicy, deleteAllCh
 import { CheckpointSettingsStore } from "./checkpoint-settings";
 import type { TraceRecorder } from "./trace";
 import { ConversationTraces, subscribeTracedSession } from "./runtime-tracing";
+import { RootAsyncCompaction } from "./async-compaction-extension";
+import type { AsyncCompactionJob, AsyncCompactionSettlement } from "./async-compaction";
+import type { AsyncCompactionStreamEvent } from "@vela/shared";
 import { SkillLibrary } from "./runtime-skills";
 import { loadCustomCommands } from "./custom-commands";
 import { ToolLoadout } from "./runtime-tools";
@@ -230,6 +233,7 @@ function assistantModelMetadata(message: AgentMessage | undefined): { model?: st
 }
 
 export type RuntimeEvent =
+  | AsyncCompactionStreamEvent
   | TraceUpdate
   | { type: "status"; conversationId: string }
   | { type: "prompt_idle"; conversationId: string }
@@ -470,6 +474,7 @@ interface Conversation {
   agentMutationsSeen: Set<string>;
   /** 当前（或刚到上限的）任务的用量账本；没有启用用量上限时为空。 */
   budget?: TaskBudgetTask;
+  asyncCompaction?: RootAsyncCompaction;
   /** 这个对话自己的用量上限；没有时沿用全局设置。 */
   budgetSettings?: TaskBudgetSettings;
   /** 这个对话自己的上下文上限；没有时沿用全局设置。 */
@@ -550,6 +555,9 @@ export class AgentRuntime {
   /** 渲染层「运行视图」偏好的镜像:开启后要求模型提交待办清单。只在内存里,每次启动由渲染层同步。 */
   private runView = false;
   private recommendedActions = false;
+  private asyncCompactionEnabled = false;
+  private readonly changingProviders = new Set<string>();
+  private readonly summaryTokens = new WeakMap<SessionManager, number>();
   private readonly taskBudgetSettings: TaskBudgetSettingsStore;
   private readonly modelPrices: ModelPriceStore;
   private readonly taskCostHistory: TaskCostHistoryStore;
@@ -879,6 +887,7 @@ export class AgentRuntime {
       this.applyActiveTools(entry);
     }
     const restoreRecovery = stage ? suspendAutomaticRecovery(entry.session.settingsManager) : null;
+    if (stage) entry.asyncCompaction?.cancel("structured recipe stage");
     const outcome = new RecipeSubmitOutcome(entry.id, Boolean(stage));
     const leaf = entry.sessionManager?.getLeafId();
     const unsubscribe = this.subscribe(event => outcome.observe(event));
@@ -1164,6 +1173,7 @@ export class AgentRuntime {
     const { model, thinkingLevel } = this.executionSelection(await this.readyDirectory(), execution);
     const current = session.model;
     if (model && (!current || current.provider !== model.provider || current.id !== model.id)) {
+      entry.asyncCompaction?.cancel("model changed");
       await session.setModel(model);
       this.enforceContextLimit(session);
     }
@@ -1295,6 +1305,7 @@ export class AgentRuntime {
           finally { this.rewindingWorkspaces.delete(source.snapshot.cwd); }
         }
       }
+      source.asyncCompaction?.historyChanged();
       const branchedFile = manager.createBranchedSession(leaf);
       if (!branchedFile) throw new Error("无法创建分支会话");
       // 默认按值继承原对话已锁定的基础提示词；「用最新提示词分支」则在下次发送时用当前默认设置重新锁定。
@@ -1871,6 +1882,7 @@ export class AgentRuntime {
     const session = entry.session;
     if (!session) throw new Error("对话不存在或已结束");
     if (session.isCompacting) throw new Error("正在压缩上下文");
+    if (instructions?.trim()) entry.asyncCompaction?.cancel("custom compaction instructions");
     entry.driving = true;
     this.emitStatus(entry);
     try {
@@ -1886,6 +1898,7 @@ export class AgentRuntime {
     const entry = conversationId ? this.conversations.get(conversationId) : this.activeConversation();
     if (!entry) return;
     entry.stopRequested = true;
+    entry.asyncCompaction?.cancel("user stopped");
     this.hooks.cancel(entry.id);
     try { this.options.onRecipeStop?.(entry.id); } catch (error) { log.error("recipe stop notification failed", error); }
     // 停止一并撤销还没投递的排队/调整指令,避免下一次发言时意外继续。
@@ -2171,7 +2184,7 @@ export class AgentRuntime {
   }
 
   private async saveCustomModel(directory: ModelDirectory, input: CustomModelInput) {
-    const added = await directory.addCustom(input);
+    const added = await this.changingProvider(input.providerId.trim(), () => directory.addCustom(input));
     const updated = directory.runtime.getModel(added.providerId, added.modelId);
     if (!updated) return added;
     for (const entry of this.conversations.values()) {
@@ -2189,7 +2202,7 @@ export class AgentRuntime {
     return this.exclusive(async () => {
       const active = this.activeConversation();
       const directory = await this.readyDirectory();
-      await directory.removeCustom(provider, id);
+      await this.changingProvider(provider, () => directory.removeCustom(provider, id));
       if (active?.session?.model?.provider === provider && active.session.model.id === id) {
         clearSessionModel(active.session);
       }
@@ -2215,7 +2228,7 @@ export class AgentRuntime {
   removeProviderAccount(id: string): Promise<void> {
     return this.exclusive(async () => {
       const directory = await this.readyDirectory();
-      await directory.removeProviderAccount(id);
+      await this.changingProvider(id, () => directory.removeProviderAccount(id));
       for (const entry of this.conversations.values()) {
         if (entry.session?.model?.provider !== id) continue;
         if (!directory.isAvailable(entry.session.model)) clearSessionModel(entry.session);
@@ -2227,7 +2240,7 @@ export class AgentRuntime {
   logout(providerId: string): Promise<SessionSnapshot> {
     return this.exclusive(async () => {
       const directory = await this.readyDirectory();
-      await directory.logout(providerId);
+      await this.changingProvider(providerId, () => directory.logout(providerId));
       const active = this.activeConversation();
       if (active) this.syncFromSession(active);
       return this.getSnapshot();
@@ -2237,7 +2250,7 @@ export class AgentRuntime {
   login(providerId: string, type: AuthMethodType): Promise<"ok" | "cancelled"> {
     return this.exclusive(async () => {
       const directory = await this.readyDirectory();
-      const result = await directory.login(providerId, type);
+      const result = await this.changingProvider(providerId, () => directory.login(providerId, type));
       if (result === "ok") {
         const active = this.activeConversation();
         if (active?.session?.model && directory.isAvailable(active.session.model)) this.syncFromSession(active);
@@ -2282,6 +2295,9 @@ export class AgentRuntime {
       cacheHitRate: sessionUsage.cacheHitRate,
       outputSpeed: session ? outputSpeed(entry) : null,
       ...this.contextLimitUsage(entry, session, measured.contextWindow),
+      ...(this.asyncCompactionEnabled && entry?.asyncCompaction ? {
+        asyncCompactAt: entry.asyncCompaction.threshold, asyncCompaction: entry.asyncCompaction.update,
+      } : {}),
     };
   }
 
@@ -3372,6 +3388,19 @@ export class AgentRuntime {
         }),
       });
       entry.promptAssembly = assembly;
+      const asyncCompaction = new RootAsyncCompaction({
+        allowed: () => !this.disposed && entry.asyncCompaction === asyncCompaction && !entry.stopRequested &&
+          !entry.budget?.exhausted && Boolean(entry.session?.model && !this.changingProviders.has(entry.session.model.provider) && directory.isAvailable(entry.session.model)),
+        taskId: () => entry.budget?.id,
+        track: (job, model) => this.trackSummary(entry, sessionManager, job, model),
+        trace: state => {
+          const trace = this.trace(entry.id);
+          trace.capture(() => trace.recordCompactionJob(state.job.jobId, state.status, state.job.startedAt));
+        },
+        publish: asyncCompaction => {
+          if (!this.disposed && this.conversations.get(entry.id) === entry) this.emit({ type: "async_compaction", conversationId: entry.id, asyncCompaction });
+        },
+      });
       const resourceLoader = new DefaultResourceLoader({
         cwd,
         agentDir: this.options.agentDir,
@@ -3380,7 +3409,8 @@ export class AgentRuntime {
         skillsOverride: (base) => this.skills.withoutDisabled(base),
         ...this.preambleOverride(),
         ...this.contextFilesOverride(entry),
-        extensionFactories: [{ name: "vela-prompt-resolve", hidden: true, factory: assembly.resolve },
+        extensionFactories: [{ name: "vela-async-compaction", hidden: true, factory: asyncCompaction.extension },
+          { name: "vela-prompt-resolve", hidden: true, factory: assembly.resolve },
           ...this.rulesExtension(() => this.isResident(entry.id) ? "resident" : entry.snapshot.mode, {
             modular: () => assembly.modular(),
             kind: () => this.isResident(entry.id) ? "resident" : "agent",
@@ -3532,6 +3562,8 @@ export class AgentRuntime {
       mcp.attach(session);
       this.mcpBridges.set(session, mcp);
       this.attachEntry(entry, session, sessionManager);
+      entry.asyncCompaction = asyncCompaction;
+      asyncCompaction.attach(session, this.asyncCompactionEnabled);
       entry.control = control;
       await session.bindExtensions({ onError: event => { log.debug("extension error", event.event); } });
       if (this.disposed) { await this.closeSession(session); await control.dispose(); throw new Error("Vela runtime has closed"); }
@@ -3642,7 +3674,10 @@ export class AgentRuntime {
     if (!session) return;
     entry.ultra = isUltra(level);
     const effective = modelThinkingLevel(model ?? session.model, level);
-    if (session.thinkingLevel !== effective) session.setThinkingLevel(effective);
+    if (session.thinkingLevel !== effective) {
+      entry.asyncCompaction?.cancel("thinking level changed");
+      session.setThinkingLevel(effective);
+    }
   }
 
   private async applyModel(model: Model<Api>, thinkingLevel: ThinkingLevel, conversationId?: string): Promise<void> {
@@ -3652,6 +3687,7 @@ export class AgentRuntime {
     if (entry.recipeWorkflowActive) throw new Error("配方执行期间不能更换模型或思考强度");
     const current = session.model;
     if (!current || current.provider !== model.provider || current.id !== model.id) {
+      entry.asyncCompaction?.cancel("model changed");
       await session.setModel(model);
       this.enforceContextLimit(session);
     }
@@ -3674,6 +3710,8 @@ export class AgentRuntime {
   private async detachEntry(entry: Conversation): Promise<void> {
     this.hooks.cancel(entry.id);
     this.hookFailures.delete(entry.id);
+    const summarySettled = entry.asyncCompaction?.close();
+    entry.asyncCompaction = undefined;
     this.endTaskBudget(entry);
     entry.unsubscribe?.();
     entry.unsubscribe = null;
@@ -3681,7 +3719,7 @@ export class AgentRuntime {
     const session = entry.session;
     entry.control = null;
     entry.session = null;
-    await Promise.all([control?.dispose(), session ? this.closeSession(session) : undefined]);
+    await Promise.all([summarySettled, control?.dispose(), session ? this.closeSession(session) : undefined]);
   }
 
   private assistantMetadata(key: string, phase: "start" | "update" | "end", message: AgentMessage | undefined): { model?: string; provider?: string } | null {
@@ -3698,6 +3736,7 @@ export class AgentRuntime {
   private handlePiEvent(conversationId: string, event: AgentSessionEvent): void {
     const recorder = this.trace(conversationId);
     recorder.capture(() => recorder.handle(event));
+    this.conversations.get(conversationId)?.asyncCompaction?.handle(event);
     if (event.type === "turn_end") {
       const entry = this.conversations.get(conversationId);
       if (entry && this.rootNotices.has(conversationId)) {
@@ -4951,6 +4990,20 @@ export class AgentRuntime {
     return this.taskBudgetSettings.settings;
   }
 
+  setAsyncCompactionEnabled(enabled: boolean): void {
+    this.asyncCompactionEnabled = enabled === true;
+    for (const entry of this.conversations.values()) entry.asyncCompaction?.setEnabled(this.asyncCompactionEnabled);
+  }
+
+  private async changingProvider<T>(provider: string, change: () => Promise<T>): Promise<T> {
+    this.changingProviders.add(provider);
+    for (const entry of this.conversations.values()) {
+      if (entry.session?.model?.provider === provider) entry.asyncCompaction?.cancel("provider configuration changed");
+    }
+    try { return await change(); }
+    finally { this.changingProviders.delete(provider); }
+  }
+
   getContextLimit(): ContextLimitSettings {
     return this.contextLimitSettings.settings;
   }
@@ -5007,6 +5060,7 @@ export class AgentRuntime {
     if (model.contextWindow !== contextWindow) session.agent.state.model = { ...base, contextWindow };
     const scaled = compactionTokensForLimit(base.contextWindow, limit, tracked.defaults) ?? tracked.defaults;
     tracked.settings.applyOverrides({ compaction: scaled });
+    if (tracked.entry.session === session) tracked.entry.asyncCompaction?.revalidate();
   }
 
   setTaskBudgetSettings(raw: unknown): TaskBudgetSettings {
@@ -5054,7 +5108,7 @@ export class AgentRuntime {
     let total = 0;
     try {
       const stats = entry.session?.getSessionStats().tokens;
-      if (stats) total += stats.input + stats.output;
+      if (stats) total += stats.input + stats.output - (this.summaryTokens.get(entry.session!.sessionManager) ?? 0);
     } catch { /* 会话正在关闭 */ }
     for (const agent of entry.control?.list() ?? []) {
       if (agent.kind === "root") continue;
@@ -5087,6 +5141,7 @@ export class AgentRuntime {
     if (task.timer) clearInterval(task.timer);
     task.timer = null;
     task.ended = true;
+    task.endedAt ??= Date.now();
     this.recordTaskHistory(entry, task);
   }
 
@@ -5097,18 +5152,46 @@ export class AgentRuntime {
     task.recordUsage(`${message.provider}/${message.model}`, message.usage);
   }
 
+  private trackSummary(entry: Conversation, manager: SessionManager, job: AsyncCompactionJob, model: Model<Api>): (result: AsyncCompactionSettlement) => void {
+    const task = entry.budget?.id === job.taskId ? entry.budget : undefined;
+    const lease = this.traces.acquire(entry.id);
+    const modelKey = `${model.provider}/${model.id}`;
+    if (task) task.pendingSummaries++;
+    return result => {
+      try {
+        lease.recorder.capture(() => lease.recorder.recordSummary({ model: modelKey,
+          status: result.requestStatus === "completed" ? "Completed" : "Failed", startedAt: job.startedAt,
+          completedAt: result.settledAt, durationMs: Math.max(0, result.settledAt - job.startedAt), usage: result.usage ?? null,
+        }, `async-compaction-${job.jobId}`));
+        if (result.usage) {
+          task?.recordSummaryUsage(modelKey, result.usage);
+          manager.appendUsage("async_compaction", model.provider, model.id, result.usage, job.jobId);
+          this.summaryTokens.set(manager, (this.summaryTokens.get(manager) ?? 0) + result.usage.input + result.usage.output);
+        }
+      } catch (error) { log.error("async compaction usage write failed", error); }
+      finally {
+        lease.release();
+        if (task) {
+          task.pendingSummaries--;
+          if (task.ended) this.recordTaskHistory(entry, task);
+          else if (entry.budget === task) this.checkTaskBudget(entry);
+        }
+      }
+    };
+  }
+
   /** 任务结束时留一条用量记录，之后给同类任务做费用预估。没有任何请求的任务不记。 */
   private recordTaskHistory(entry: Conversation, task: TaskBudgetTask): void {
-    if (task.recorded) return;
+    if (task.recorded || task.pendingSummaries > 0) return;
     task.recorded = true;
     const model = primaryModel(task.usageByModel);
     if (!model) return;
     try {
       this.taskCostHistory.append({
-        at: Date.now(),
+        at: task.endedAt ?? Date.now(),
         kind: entry.recipeRunId ? taskCostKinds.recipe : taskCostKinds.chat,
         model,
-        durationMs: Math.max(0, Date.now() - task.startedAt),
+        durationMs: Math.max(0, (task.endedAt ?? Date.now()) - task.startedAt),
         requests: task.requests,
         usageByModel: { ...task.usageByModel },
       });
@@ -5187,6 +5270,8 @@ export class AgentRuntime {
       log.error("task budget abort failed", error);
     } finally {
       task.ended = true;
+      task.endedAt ??= Date.now();
+      this.recordTaskHistory(entry, task);
     }
   }
 

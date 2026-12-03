@@ -13,7 +13,7 @@ import {
 } from "@vela/workspace";
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, powerSaveBlocker, protocol, session, shell, Tray, utilityProcess, webContents } from "electron";
 import type { BrowserWindowConstructorOptions } from "electron";
-import { codexUsageEnabledKey, type CodexUsageReport, createLogger, IpcChannel, isAgentBusy, isAppLocale, localizeZh, raceEnabledStorageKey, type ResidentSettings } from "@vela/shared";
+import { asyncCompactionEnabledKey, codexUsageEnabledKey, type CodexUsageReport, createLogger, IpcChannel, isAgentBusy, isAppLocale, localizeZh, raceEnabledStorageKey, type ResidentSettings } from "@vela/shared";
 import { existsSync, readFileSync, statSync, watch as fsWatch, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
@@ -375,6 +375,7 @@ async function start(): Promise<void> {
         const nextPrompt = key === globalPromptPreferenceKey ? parseGlobalPrompt(value) : undefined;
         uiStorage.setItem(key, value);
         if (nextPrompt !== undefined) globalPrompt = nextPrompt;
+        if (key === asyncCompactionEnabledKey) runtimeHost?.runtime.setAsyncCompactionEnabled(value === "true");
         if (key === codexUsageEnabledKey && value !== "true") stopUsageScan();
       } catch (error) {
         log.error("UI storage write failed", error);
@@ -502,6 +503,10 @@ async function start(): Promise<void> {
     onActiveCwd: (cwd, hasWorkspace, repository) => void project?.syncConversationWorkspace(cwd, hasWorkspace, repository ?? null),
   });
   const runtime = runtimeHost.runtime;
+  let asyncCompactionEnabled = false;
+  try { asyncCompactionEnabled = uiStorage.getItem(asyncCompactionEnabledKey) === "true"; }
+  catch (error) { log.warn("Could not read background compaction preference", error); }
+  runtime.setAsyncCompactionEnabled(asyncCompactionEnabled);
   app.once("will-quit", preventAgentIdleSleep(runtime, runtimeHost.backgroundShells, powerSaveBlocker));
   // 已登记工作区：当前选择、最近使用和已有会话的工作目录，供配方与记忆管理共用。
   const registeredWorkspaces = () => [...new Set([

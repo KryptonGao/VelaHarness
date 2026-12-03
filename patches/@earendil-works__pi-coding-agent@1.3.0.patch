@@ -1,3 +1,303 @@
+diff --git a/dist/core/agent-session.d.ts b/dist/core/agent-session.d.ts
+index 45de709..23696ec 100644
+--- a/dist/core/agent-session.d.ts
++++ b/dist/core/agent-session.d.ts
+@@ -17,7 +17,7 @@ import type { ImageContent, Model, TextContent } from "@earendil-works/pi-ai/com
+ import { type BashResult } from "./bash-executor.ts";
+ import type { CacheWarmer, CacheWarmingStatus } from "./cache-warmer.ts";
+ import { type CompactionResult } from "./compaction/index.ts";
+-import { type ContextUsage, type ExtensionCommandContextActions, type ExtensionErrorListener, type ExtensionMode, ExtensionRunner, type ExtensionUIContext, type InputSource, type ReplacedSessionContext, type SessionStartEvent, type ShutdownHandler, type ToolDefinition, type ToolInfo } from "./extensions/index.ts";
++import { type CompactionEntryDraft, type ContextUsage, type ExtensionCommandContextActions, type ExtensionErrorListener, type ExtensionMode, ExtensionRunner, type ExtensionUIContext, type InputSource, type ReplacedSessionContext, type SessionBoundaryDraft, type SessionBeforeCompactEvent, type SessionStartEvent, type ShutdownHandler, type ToolDefinition, type ToolInfo } from "./extensions/index.ts";
+ import { type CustomMessage } from "./messages.ts";
+ import type { ModelRuntime } from "./model-runtime.ts";
+ import { type PromptTemplate } from "./prompt-templates.ts";
+@@ -217,6 +217,16 @@ export interface SessionStats {
+     cost: number;
+     contextUsage?: ContextUsage;
+ }
++export type CompactionCommitContext = {
++    readonly drafts: readonly Readonly<SessionBoundaryDraft>[];
++} & ({
++    readonly source: "turn_end" | "agent_before_settle";
++} | {
++    readonly source: "session_before_compact";
++    readonly reason: SessionBeforeCompactEvent["reason"];
++    readonly customInstructions?: string;
++});
++export type CompactionCommitGuard = (draft: Readonly<CompactionEntryDraft>, context: CompactionCommitContext) => boolean;
+ export declare class AgentSession {
+     readonly agent: Agent;
+     readonly sessionManager: SessionManager;
+@@ -238,6 +248,7 @@ export declare class AgentSession {
+     private _pendingCustomMessages;
+     private _compactionAbortController;
+     private _autoCompactionAbortController;
++    private _compactionCommitGuard;
+     private _overflowRecoveryAttempted;
+     private _branchSummaryAbortController;
+     private _retryAbortController;
+@@ -353,6 +364,12 @@ export declare class AgentSession {
+     private _createBoundaryPreviewManager;
+     private _getPendingBoundaryMessages;
+     private _buildBoundaryContext;
++    /**
++     * Validate final extension compaction drafts synchronously before append. The guard must not mutate
++     * the drafts or session. Returning false omits only that boundary draft or falls back to Pi's
++     * own foreground compaction. Pass undefined to restore unguarded behavior.
++     */
++    setCompactionCommitGuard(guard?: CompactionCommitGuard): void;
+     private _commitBoundaryDrafts;
+     private _reportInvalidBoundaryContinuation;
+     /** Emit an event to all listeners */
+@@ -720,6 +737,8 @@ export declare class AgentSession {
+      * @param customInstructions Optional instructions for the compaction summary
+      */
+     compact(customInstructions?: string): Promise<CompactionResult>;
++    private _guardExtensionCompaction;
++    private _prepareCompactionFallback;
+     /**
+      * Cancel in-progress compaction (manual or auto).
+      */
+diff --git a/dist/core/agent-session.js b/dist/core/agent-session.js
+index 11ab140..69f8a9b 100644
+--- a/dist/core/agent-session.js
++++ b/dist/core/agent-session.js
+@@ -102,6 +102,7 @@ export class AgentSession {
+     // Compaction state
+     _compactionAbortController = undefined;
+     _autoCompactionAbortController = undefined;
++    _compactionCommitGuard;
+     _overflowRecoveryAttempted = false;
+     // Branch summarization state
+     _branchSummaryAbortController = undefined;
+@@ -512,7 +513,7 @@ export class AgentSession {
+             toolResultEntryIds,
+             outcome: this._lastActivityOutcome,
+         }, (entries) => this._buildBoundaryContext(entries, "turn_end"));
+-        this._commitBoundaryDrafts(boundary.entries);
++        this._commitBoundaryDrafts(boundary.entries, "turn_end");
+         if (boundary.continue && !this._buildBoundaryContext([], "turn_end").canContinue) {
+             this._reportInvalidBoundaryContinuation("turn_end");
+             return false;
+@@ -576,7 +577,7 @@ export class AgentSession {
+         }
+         this.agent.state.messages = projection.messages;
+     }
+-    _applyBoundaryDrafts(manager, drafts) {
++    _applyBoundaryDrafts(manager, drafts, guarded = false) {
+         const appended = [];
+         for (const draft of drafts) {
+             let entryId;
+@@ -592,7 +593,7 @@ export class AgentSession {
+                     break;
+                 case "compaction": {
+                     const tokensBefore = estimateProjectedContextTokens(manager.buildSessionProjection(), manager.getBranch()).tokens;
+-                    entryId = manager.appendCompaction(draft.summary, draft.firstKeptEntryId, tokensBefore, draft.details, true, draft.usage);
++                    entryId = manager.appendCompaction(draft.summary, draft.firstKeptEntryId, tokensBefore, draft.details, !guarded || draft.preservePiDetails !== true, draft.usage);
+                     break;
+                 }
+             }
+@@ -633,8 +634,15 @@ export class AgentSession {
+                     : finalRole === "assistant" && this.agent.hasQueuedMessages()),
+         };
+     }
+-    _commitBoundaryDrafts(drafts) {
+-        const appended = this._applyBoundaryDrafts(this.sessionManager, drafts);
++    setCompactionCommitGuard(guard) {
++        this._compactionCommitGuard = guard;
++    }
++    _commitBoundaryDrafts(drafts, source) {
++        const guard = this._compactionCommitGuard;
++        const accepted = guard
++            ? drafts.filter((draft) => draft.type !== "compaction" || guard(draft, { source, drafts }) === true)
++            : drafts;
++        const appended = this._applyBoundaryDrafts(this.sessionManager, accepted, Boolean(guard));
+         this._refreshFinalizedContext();
+         for (const entry of appended)
+             this._emit({ type: "entry_appended", entry });
+@@ -1541,7 +1549,7 @@ export class AgentSession {
+         this._abortDuringBeforeSettle = false;
+         try {
+             const result = await this._extensionRunner.emitBoundary({ type: "agent_before_settle", outcome: this._lastActivityOutcome }, (entries) => this._buildBoundaryContext(entries, "agent_before_settle"));
+-            this._commitBoundaryDrafts(result.entries);
++            this._commitBoundaryDrafts(result.entries, "agent_before_settle");
+             this._flushPendingCustomMessages();
+             const finalContext = this._buildBoundaryContext([], "agent_before_settle");
+             if (this._abortDuringBeforeSettle)
+@@ -2205,13 +2213,13 @@ export class AgentSession {
+         let fromExtension = false;
+         let cancelledByExtension = false;
+         try {
+-            const model = this.model;
++            let model = this.model;
+             if (!model) {
+                 throw new Error(formatNoModelSelectedMessage());
+             }
+             const settings = this.settingsManager.getCompactionSettings(model);
+             const pathEntries = this.sessionManager.getBranch();
+-            const preparation = prepareCompaction(pathEntries, settings);
++            let preparation = prepareCompaction(pathEntries, settings);
+             if (!preparation) {
+                 // Check why we can't compact
+                 const lastEntry = pathEntries[pathEntries.length - 1];
+@@ -2236,8 +2244,12 @@ export class AgentSession {
+                     throw new Error("Compaction cancelled");
+                 }
+                 if (result?.compaction) {
+-                    extensionCompaction = result.compaction;
+-                    fromExtension = true;
++                    if (this._compactionAbortController.signal.aborted)
++                        throw new Error("Compaction cancelled");
++                    extensionCompaction = this._guardExtensionCompaction(result.compaction, "manual", customInstructions);
++                    fromExtension = extensionCompaction !== undefined;
++                    if (!fromExtension)
++                        ({ model, preparation } = this._prepareCompactionFallback());
+                 }
+             }
+             let summary;
+@@ -2247,11 +2259,7 @@ export class AgentSession {
+             let details;
+             if (extensionCompaction) {
+                 // Extension provided compaction content
+-                summary = extensionCompaction.summary;
+-                firstKeptEntryId = extensionCompaction.firstKeptEntryId;
+-                tokensBefore = extensionCompaction.tokensBefore;
+-                usage = extensionCompaction.usage;
+-                details = extensionCompaction.details;
++                ({ summary, firstKeptEntryId, tokensBefore, usage, details } = extensionCompaction.compaction);
+             }
+             else {
+                 // Shared default summary generator, also used by automatic compaction.
+@@ -2265,12 +2273,14 @@ export class AgentSession {
+             if (this._compactionAbortController.signal.aborted) {
+                 throw new Error("Compaction cancelled");
+             }
+-            this.sessionManager.appendCompaction(summary, firstKeptEntryId, tokensBefore, details, fromExtension, usage);
+-            const newEntries = this.sessionManager.getEntries();
++            if (extensionCompaction?.fromHook === false)
++                tokensBefore = estimateProjectedContextTokens(this.sessionManager.buildSessionProjection(), this.sessionManager.getBranch()).tokens;
++            const entryId = this.sessionManager.appendCompaction(summary, firstKeptEntryId, tokensBefore, details, extensionCompaction?.fromHook ?? false, usage);
+             this._refreshFinalizedContext();
+             const estimatedTokensAfter = estimateMessagesTokens(this.sessionManager.buildSessionProjection().messages);
+-            // Get the saved compaction entry for the extension event
+-            const savedCompactionEntry = newEntries.find((e) => e.type === "compaction" && e.summary === summary);
++            const savedCompactionEntry = this.sessionManager.getEntry(entryId);
++            if (savedCompactionEntry)
++                this._emit({ type: "entry_appended", entry: savedCompactionEntry });
+             if (this._extensionRunner && savedCompactionEntry) {
+                 await this._extensionRunner.emit({
+                     type: "session_compact",
+@@ -2325,6 +2335,24 @@ export class AgentSession {
+             this._clearManualCompactionState();
+         }
+     }
++    _guardExtensionCompaction(compaction, reason, customInstructions) {
++        const guard = this._compactionCommitGuard;
++        if (!guard)
++            return { compaction, fromHook: true };
++        const draft = { ...compaction, type: "compaction" };
++        if (guard(draft, { source: "session_before_compact", drafts: [draft], reason, customInstructions }) === true)
++            return { compaction: draft, fromHook: draft.preservePiDetails !== true };
++        return undefined;
++    }
++    _prepareCompactionFallback() {
++        const model = this.model;
++        if (!model)
++            throw new Error(formatNoModelSelectedMessage());
++        const preparation = prepareCompaction(this.sessionManager.getBranch(), this.settingsManager.getCompactionSettings(model));
++        if (!preparation)
++            throw new Error("Nothing to compact");
++        return { model, preparation };
++    }
+     /**
+      * Cancel in-progress compaction (manual or auto).
+      */
+@@ -2490,7 +2518,7 @@ export class AgentSession {
+      * @returns Whether the post-run loop should call `agent.continue()`
+      */
+     async _runAutoCompaction(reason, willRetry) {
+-        const model = this.model;
++        let model = this.model;
+         const settings = this.settingsManager.getCompactionSettings(model);
+         let abortController;
+         let started = false;
+@@ -2501,7 +2529,7 @@ export class AgentSession {
+                 return false;
+             }
+             const pathEntries = this.sessionManager.getBranch();
+-            const preparation = prepareCompaction(pathEntries, settings);
++            let preparation = prepareCompaction(pathEntries, settings);
+             if (!preparation) {
+                 return false;
+             }
+@@ -2526,8 +2554,11 @@ export class AgentSession {
+                     throw new Error("Compaction cancelled");
+                 }
+                 if (extensionResult?.compaction) {
+-                    extensionCompaction = extensionResult.compaction;
+-                    fromExtension = true;
++                    abortController.signal.throwIfAborted();
++                    extensionCompaction = this._guardExtensionCompaction(extensionResult.compaction, reason);
++                    fromExtension = extensionCompaction !== undefined;
++                    if (!fromExtension)
++                        ({ model, preparation } = this._prepareCompactionFallback());
+                 }
+             }
+             abortController.signal.throwIfAborted();
+@@ -2538,11 +2569,7 @@ export class AgentSession {
+             let details;
+             if (extensionCompaction) {
+                 // Extension provided compaction content
+-                summary = extensionCompaction.summary;
+-                firstKeptEntryId = extensionCompaction.firstKeptEntryId;
+-                tokensBefore = extensionCompaction.tokensBefore;
+-                usage = extensionCompaction.usage;
+-                details = extensionCompaction.details;
++                ({ summary, firstKeptEntryId, tokensBefore, usage, details } = extensionCompaction.compaction);
+             }
+             else {
+                 // Shared default summary generator, also used by manual compaction.
+@@ -2554,12 +2581,14 @@ export class AgentSession {
+                 details = compactResult.details;
+             }
+             abortController.signal.throwIfAborted();
+-            this.sessionManager.appendCompaction(summary, firstKeptEntryId, tokensBefore, details, fromExtension, usage);
+-            const newEntries = this.sessionManager.getEntries();
++            if (extensionCompaction?.fromHook === false)
++                tokensBefore = estimateProjectedContextTokens(this.sessionManager.buildSessionProjection(), this.sessionManager.getBranch()).tokens;
++            const entryId = this.sessionManager.appendCompaction(summary, firstKeptEntryId, tokensBefore, details, extensionCompaction?.fromHook ?? false, usage);
+             this._refreshFinalizedContext();
+             const estimatedTokensAfter = estimateMessagesTokens(this.sessionManager.buildSessionProjection().messages);
+-            // Get the saved compaction entry for the extension event
+-            const savedCompactionEntry = newEntries.find((e) => e.type === "compaction" && e.summary === summary);
++            const savedCompactionEntry = this.sessionManager.getEntry(entryId);
++            if (savedCompactionEntry)
++                this._emit({ type: "entry_appended", entry: savedCompactionEntry });
+             if (this._extensionRunner && savedCompactionEntry) {
+                 await this._extensionRunner.emit({
+                     type: "session_compact",
+diff --git a/dist/core/extensions/types.d.ts b/dist/core/extensions/types.d.ts
+index 43c7ad4..0b6d59f 100644
+--- a/dist/core/extensions/types.d.ts
++++ b/dist/core/extensions/types.d.ts
+@@ -774,6 +774,8 @@ export interface CompactionEntryDraft {
+     firstKeptEntryId: string | null;
+     details?: unknown;
+     usage?: Usage;
++    /** Preserve Pi-generated file-operation details for later compactions if the final commit guard approves. */
++    preservePiDetails?: true;
+ }
+ export type SessionBoundaryDraft = CustomEntryDraft | CustomMessageEntryDraft | ContextEditEntryDraft | CompactionEntryDraft;
+ export interface BoundaryContextPreview {
+@@ -1136,7 +1138,7 @@ export interface SessionBeforeForkResult {
+ }
+ export interface SessionBeforeCompactResult {
+     cancel?: boolean;
+-    compaction?: CompactionResult;
++    compaction?: CompactionResult & Pick<CompactionEntryDraft, "preservePiDetails">;
+ }
+ export interface SessionBeforeTreeResult {
+     cancel?: boolean;
 diff --git a/dist/extensions/mcp/index.d.ts b/dist/extensions/mcp/index.d.ts
 index 2ee96fa..08b423a 100644
 --- a/dist/extensions/mcp/index.d.ts
@@ -718,18 +1018,22 @@ index 833ea47..b6de0a8 100644
  //# sourceMappingURL=runtime.js.map
 \ No newline at end of file
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 3821d9f..162bf84 100644
+index 3821d9f..0d1179a 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
-@@ -1,7 +1,7 @@
+@@ -1,9 +1,9 @@
  export { type Args, parseArgs } from "./cli/args.ts";
  export { CONFIG_DIR_NAME, getAgentDir, getDocsPath, getExamplesPath, getPackageDir, getReadmePath, VERSION, } from "./config.ts";
- export { AgentSession, type AgentSessionConfig, type AgentSessionEvent, type AgentSessionEventListener, type ModelCycleResult, type ParsedSkillBlock, type PromptOptions, parseSkillBlock, type SessionStats, } from "./core/agent-session.ts";
+-export { AgentSession, type AgentSessionConfig, type AgentSessionEvent, type AgentSessionEventListener, type ModelCycleResult, type ParsedSkillBlock, type PromptOptions, parseSkillBlock, type SessionStats, } from "./core/agent-session.ts";
 -export { readStoredCredential } from "./core/auth-storage.ts";
++export { AgentSession, type AgentSessionConfig, type AgentSessionEvent, type AgentSessionEventListener, type CompactionCommitContext, type CompactionCommitGuard, type ModelCycleResult, type ParsedSkillBlock, type PromptOptions, parseSkillBlock, type SessionStats, } from "./core/agent-session.ts";
 +export { FileAuthStorageBackend, readStoredCredential } from "./core/auth-storage.ts";
  export type { CacheWarmingDecision, CacheWarmingStatus } from "./core/cache-warmer.ts";
- export { type BranchPreparation, type BranchSummaryResult, type CollectEntriesResult, type CompactionResult, type CutPointResult, calculateContextTokens, collectEntriesForBranchSummary, compact, DEFAULT_COMPACTION_SETTINGS, estimateTokens, type FileOperations, findCutPoint, findTurnStartIndex, type GenerateBranchSummaryOptions, generateBranchSummary, generateSummary, generateSummaryWithUsage, getLastAssistantUsage, prepareBranchEntries, serializeConversation, shouldCompact, } from "./core/compaction/index.ts";
+-export { type BranchPreparation, type BranchSummaryResult, type CollectEntriesResult, type CompactionResult, type CutPointResult, calculateContextTokens, collectEntriesForBranchSummary, compact, DEFAULT_COMPACTION_SETTINGS, estimateTokens, type FileOperations, findCutPoint, findTurnStartIndex, type GenerateBranchSummaryOptions, generateBranchSummary, generateSummary, generateSummaryWithUsage, getLastAssistantUsage, prepareBranchEntries, serializeConversation, shouldCompact, } from "./core/compaction/index.ts";
++export { type BranchPreparation, type BranchSummaryResult, type CollectEntriesResult, type CompactionPreparation, type CompactionResult, type CutPointResult, calculateContextTokens, collectEntriesForBranchSummary, compact, DEFAULT_COMPACTION_SETTINGS, estimateTokens, type FileOperations, findCutPoint, findTurnStartIndex, type GenerateBranchSummaryOptions, generateBranchSummary, generateSummary, generateSummaryWithUsage, getLastAssistantUsage, prepareBranchEntries, prepareCompaction, serializeConversation, shouldCompact, } from "./core/compaction/index.ts";
  export { createEventBus, type EventBus, type EventBusController } from "./core/event-bus.ts";
+ export type { AfterProviderResponseEvent, AgentActivityOutcome, AgentBeforeSettleEvent, AgentBeforeSettleEventResult, AgentEndEvent, AgentSettledEvent, AgentStartEvent, AgentToolResult, AgentToolUpdateCallback, AppKeybinding, AutocompleteProviderFactory, BashToolCallEvent, BeforeAgentStartCustomEvent, BeforeAgentStartEvent, BeforeAgentStartEventResult, BeforeAgentStartUserEvent, BeforeProviderHeadersEvent, BeforeProviderRequestEvent, BeforeProviderRequestEventResult, BoundaryContextPreview, BoundaryResult, BoundaryState, BuildSystemPromptOptions, CacheWarmingDecisionEvent, CacheWarmingDecisionEventResult, CompactionEntryDraft, CompactOptions, ContextEditEntryDraft, ContextEvent, ContextEventResult, ContextUsage, ContextWithSystemEvent, CustomEntryDraft, CustomMessageEntryDraft, CustomToolCallEvent, EditToolCallEvent, EntryRenderer, EntryRenderOptions, ExecOptions, ExecResult, ExecuteToolOptions, Extension, ExtensionActions, ExtensionAPI, ExtensionCommandContext, ExtensionCommandContextActions, ExtensionContext, ExtensionContextActions, ExtensionError, ExtensionEvent, ExtensionFactory, ExtensionFlag, ExtensionHandler, ExtensionRuntime, ExtensionShortcut, ExtensionToolContext, ExtensionUIContext, ExtensionUIDialogOptions, ExtensionVirtualModel, ExtensionWidgetOptions, FindToolCallEvent, GrepToolCallEvent, InlineExtension, InputEvent, InputEventResult, InputSource, KeybindingsManager, LoadExtensionsResult, LsToolCallEvent, MarkdownTransformContext, MarkdownTransformer, McpServersChangeEvent, MessageEndEvent, MessageEndEventResult, MessageRenderer, MessageRenderOptions, MessageStartEvent, MessageUpdateEvent, ModelSelectEvent, ModelSelectSource, NormalizedBuildSystemPromptOptions, PowerShellToolCallEvent, ProjectTrustContext, ProjectTrustEvent, ProjectTrustEventDecision, ProjectTrustEventResult, ProjectTrustHandler, ProviderConfig, ProviderModelConfig, ProviderStreamEvent, ReadToolCallEvent, RegisteredCommand, RegisteredTool, ResolvedCommand, ResourcesDiscoverEvent, ResourcesDiscoverResult, SessionBeforeCompactEvent, SessionBeforeCompactResult, SessionBeforeForkEvent, SessionBeforeForkResult, SessionBeforeSwitchEvent, SessionBeforeSwitchResult, SessionBeforeTreeEvent, SessionBeforeTreeResult, SessionBoundaryDraft, SessionCompactEvent, SessionCompactFailedEvent, SessionInfoChangedEvent, SessionShutdownEvent, SessionStartEvent, SessionTreeEvent, SlashCommandInfo, SlashCommandSource, SourceInfo, TerminalInputHandler, ThinkingLevelSelectEvent, ToolAnnotations, ToolCallEvent, ToolCallEventResult, ToolDefinition, ToolExecutionEndEvent, ToolExecutionMode, ToolExecutionStartEvent, ToolExecutionUpdateEvent, ToolExposure, ToolInfo, ToolLoadout, ToolLoadoutChanges, ToolNamespace, ToolRendererResolver, ToolRenderers, ToolRenderResultOptions, ToolResultEvent, ToolResultEventResult, TurnEndEvent, TurnEndEventResult, TurnStartEvent, UIPromptEndEvent, UIPromptKind, UIPromptStartEvent, UserBashEvent, UserBashEventResult, WidgetPlacement, WorkingIndicatorOptions, WriteToolCallEvent, } from "./core/extensions/index.ts";
+ export { createExtensionRuntime, defineTool, discoverAndLoadExtensions, ExtensionRunner, isBashToolResult, isEditToolResult, isFindToolResult, isGrepToolResult, isLsToolResult, isPowerShellToolResult, isReadToolResult, isToolCallEventType, isWriteToolResult, wrapRegisteredTool, wrapRegisteredTools, } from "./core/extensions/index.ts";
 @@ -42,4 +42,9 @@ export { convertToPng } from "./utils/image-convert.ts";
  export { formatDimensionNote, type ResizedImage, resizeImage } from "./utils/image-resize.ts";
  export { detectSupportedImageMimeTypeFromFile } from "./utils/mime.ts";
@@ -744,18 +1048,21 @@ index 3821d9f..162bf84 100644
 +export type { McpHttpServerConfig, McpStdioServerConfig, McpOAuthConfig, McpServerConfigPatch } from "./extensions/mcp/config.ts";
 \ No newline at end of file
 diff --git a/dist/index.js b/dist/index.js
-index ab5cfcc..3a5b0a5 100644
+index ab5cfcc..a217b61 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -3,7 +3,7 @@ export { parseArgs } from "./cli/args.js";
+@@ -3,9 +3,9 @@ export { parseArgs } from "./cli/args.js";
  // Config paths
  export { CONFIG_DIR_NAME, getAgentDir, getDocsPath, getExamplesPath, getPackageDir, getReadmePath, VERSION, } from "./config.js";
  export { AgentSession, parseSkillBlock, } from "./core/agent-session.js";
 -export { readStoredCredential } from "./core/auth-storage.js";
 +export { FileAuthStorageBackend, readStoredCredential } from "./core/auth-storage.js";
  // Compaction
- export { calculateContextTokens, collectEntriesForBranchSummary, compact, DEFAULT_COMPACTION_SETTINGS, estimateTokens, findCutPoint, findTurnStartIndex, generateBranchSummary, generateSummary, generateSummaryWithUsage, getLastAssistantUsage, prepareBranchEntries, serializeConversation, shouldCompact, } from "./core/compaction/index.js";
+-export { calculateContextTokens, collectEntriesForBranchSummary, compact, DEFAULT_COMPACTION_SETTINGS, estimateTokens, findCutPoint, findTurnStartIndex, generateBranchSummary, generateSummary, generateSummaryWithUsage, getLastAssistantUsage, prepareBranchEntries, serializeConversation, shouldCompact, } from "./core/compaction/index.js";
++export { calculateContextTokens, collectEntriesForBranchSummary, compact, DEFAULT_COMPACTION_SETTINGS, estimateTokens, findCutPoint, findTurnStartIndex, generateBranchSummary, generateSummary, generateSummaryWithUsage, getLastAssistantUsage, prepareBranchEntries, prepareCompaction, serializeConversation, shouldCompact, } from "./core/compaction/index.js";
  export { createEventBus } from "./core/event-bus.js";
+ export { createExtensionRuntime, defineTool, discoverAndLoadExtensions, ExtensionRunner, isBashToolResult, isEditToolResult, isFindToolResult, isGrepToolResult, isLsToolResult, isPowerShellToolResult, isReadToolResult, isToolCallEventType, isWriteToolResult, wrapRegisteredTool, wrapRegisteredTools, } from "./core/extensions/index.js";
+ export { convertToLlm } from "./core/messages.js";
 @@ -51,4 +51,7 @@ export { formatDimensionNote, resizeImage } from "./utils/image-resize.js";
  export { detectSupportedImageMimeTypeFromFile } from "./utils/mime.js";
  // Shell utilities

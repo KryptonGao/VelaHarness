@@ -8,12 +8,29 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+function isNonnegativeNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function isAsyncCompactionUpdate(value: unknown): boolean {
+  if (value === null) return true;
+  if (!isObject(value)) return false;
+  const { status, lastCompaction } = value;
+  if (status !== "idle" && status !== "running" && status !== "ready" && status !== "waiting") return false;
+  return lastCompaction == null || (isObject(lastCompaction) &&
+    isNonnegativeNumber(lastCompaction.beforeTokens) && isNonnegativeNumber(lastCompaction.afterTokens) &&
+    isNonnegativeNumber(lastCompaction.durationMs));
+}
+
 /** 主进程广播的对话事件白名单；不在这里的类型到不了渲染层。 */
 export function isStreamEvent(value: unknown): value is AgentStreamEvent {
   if (!isRecord(value)) return false;
   const type = value.type;
   if (type === "trace") {
     return typeof value.conversationId === "string" && typeof value.version === "number" && Array.isArray(value.nodes) && Array.isArray(value.requests);
+  }
+  if (type === "async_compaction") {
+    return typeof value.conversationId === "string" && isAsyncCompactionUpdate(value.asyncCompaction);
   }
   if (type === "user_message") {
     return typeof value.conversationId === "string" && typeof value.text === "string";

@@ -1,6 +1,7 @@
 import { BrowserIpc, type BrowserWindowState } from "../../../../packages/shared/src/browser";
 import {
   IpcChannel,
+  asyncCompactionEnabledKey,
   codexUsageEnabledKey,
   raceEnabledStorageKey,
   isMenuAction,
@@ -876,7 +877,7 @@ if (process.contextIsolated) {
 
 // Reads hit memory after one startup load; writes are batched and flushed when the page unloads.
 // The main process flushes its own copy to disk on quit, so a save survives an immediate exit.
-const mainConsumedUiKeys = new Set<string>([raceEnabledStorageKey, codexUsageEnabledKey, globalPromptPreferenceKey, promptPreferenceKey]);
+const mainConsumedUiKeys = new Set<string>([asyncCompactionEnabledKey, raceEnabledStorageKey, codexUsageEnabledKey, globalPromptPreferenceKey, promptPreferenceKey]);
 const uiStorageCache = createCachedUiStorage({
   load: () => {
     const result = ipcRenderer.sendSync(IpcChannel.appUiStorageLoad) as { entries?: Record<string, string | null>; error?: string };

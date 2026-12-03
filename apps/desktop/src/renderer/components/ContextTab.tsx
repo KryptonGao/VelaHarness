@@ -13,6 +13,13 @@ const categoryLabels: Record<ContextCategory, [string, string]> = {
 
 const exact = (value: number) => value.toLocaleString(activeIntlLocale());
 
+function formatCompactionDuration(durationMs: number): string {
+  const useSeconds = durationMs >= 1000;
+  return (useSeconds ? durationMs / 1000 : durationMs).toLocaleString(activeIntlLocale(), {
+    style: "unit", unit: useSeconds ? "second" : "millisecond", maximumFractionDigits: useSeconds ? 1 : 0,
+  });
+}
+
 function percentOf(value: number, total: number): string {
   if (total <= 0 || value <= 0) return "0%";
   const percent = (value / total) * 100;
@@ -52,6 +59,15 @@ export function ContextTab({ conversationId, context }: { conversationId: string
   const segments = context?.segments;
   const basis = contextWindow && contextWindow > 0 ? Math.max(contextWindow, tokens) : tokens;
   const compactAt = context?.compactAt ?? null;
+  const asyncCompactAt = context?.asyncCompactAt ?? null;
+  const asyncCompaction = context?.asyncCompaction;
+  const showBothMarkers = asyncCompactAt !== null && compactAt !== null && asyncCompactAt > 0 && asyncCompactAt < compactAt;
+  const compactionStatus = asyncCompaction?.status;
+  const statusText = compactionStatus === "running" ? tr("正在后台整理上下文…", "Organizing context in the background…")
+    : compactionStatus === "ready" ? tr("后台摘要已就绪", "Background summary ready")
+    : compactionStatus === "waiting" ? tr("正在等待上下文压缩完成…", "Waiting for context compaction…")
+    : null;
+  const lastCompaction = asyncCompaction?.lastCompaction;
   const modelWindow = context?.modelContextWindow ?? null;
   const percent = contextWindow ? (tokens / contextWindow) * 100 : null;
   const custom = limit?.override != null;
@@ -80,17 +96,26 @@ export function ContextTab({ conversationId, context }: { conversationId: string
             {contextWindow ? `~${exact(tokens)} / ${exact(contextWindow)} tokens` : `~${exact(tokens)} tokens`}
           </span>
         </div>
-        <div className="ctx-track" role="img" aria-label={tr("上下文占用分布", "Context usage breakdown")}>
+        <div className={`ctx-track${showBothMarkers ? " ctx-track-dual" : ""}`} role="img" aria-label={tr("上下文占用分布", "Context usage breakdown")}>
           {contextCategories.map((id) => {
             const value = segments?.[id] ?? 0;
             if (value <= 0 || basis <= 0) return null;
             return <div className={`context-usage-seg ${id}`} key={id} style={{ width: `${(value / basis) * 100}%` }} title={`${tr(...categoryLabels[id])} ${exact(value)}`} />;
           })}
+          {showBothMarkers && basis > 0
+            ? <i className="ctx-marker ctx-marker-background" style={{ left: `${Math.min(100, (asyncCompactAt / basis) * 100)}%` }} title={trf("后台整理约在 {0} tokens 时启动", "Background compaction starts at about {0} tokens", exact(asyncCompactAt))} />
+            : null}
           {compactAt !== null && basis > 0
-            ? <i className="ctx-marker" style={{ left: `${Math.min(100, (compactAt / basis) * 100)}%` }} title={trf("约 {0} tokens 时自动压缩", "Compacts at about {0} tokens", exact(compactAt))} />
+            ? <i className="ctx-marker ctx-marker-foreground" style={{ left: `${Math.min(100, (compactAt / basis) * 100)}%` }} title={showBothMarkers
+                ? trf("前台压缩约在 {0} tokens 时触发", "Foreground compaction triggers at about {0} tokens", exact(compactAt))
+                : trf("约 {0} tokens 时自动压缩", "Compacts at about {0} tokens", exact(compactAt))} />
             : null}
         </div>
-        {compactAt !== null ? <p className="tb-note ctx-legend-note"><i className="ctx-marker-sample" />{trf("竖线为自动压缩触发点（约 {0}）", "The line marks where auto-compaction starts (about {0})", formatTaskBudgetTokens(compactAt))}</p> : null}
+        {showBothMarkers ? <div className="ctx-thresholds">
+          <p className="tb-note ctx-legend-note"><i className="ctx-marker-sample ctx-marker-background" aria-hidden="true" />{trf("后台整理启动点（约 {0}）", "Background start (about {0})", formatTaskBudgetTokens(asyncCompactAt))}</p>
+          <p className="tb-note ctx-legend-note"><i className="ctx-marker-sample" aria-hidden="true" />{trf("前台压缩触发点（约 {0}）", "Foreground compaction (about {0})", formatTaskBudgetTokens(compactAt))}</p>
+        </div> : compactAt !== null ? <p className="tb-note ctx-legend-note"><i className="ctx-marker-sample" />{trf("竖线为自动压缩触发点（约 {0}）", "The line marks where auto-compaction starts (about {0})", formatTaskBudgetTokens(compactAt))}</p> : null}
+        {statusText ? <p className={`tb-note ctx-compaction-status${compactionStatus === "waiting" ? " ctx-compaction-waiting" : ""}`} role="status">{statusText}</p> : null}
         <ul className="ctx-list ctx-fill">
           {contextCategories.map((id) => {
             const value = segments?.[id] ?? 0;
@@ -112,6 +137,8 @@ export function ContextTab({ conversationId, context }: { conversationId: string
           <Row label={tr("自动压缩触发点", "Compaction threshold")} value={compactAt !== null ? `${exact(compactAt)} tokens` : "—"}
             hint={tr("占用超过它时，下一次回复前会压缩较早的内容", "Older content is compacted before the next reply once usage passes this")} />
           <Row label={tr("到压缩点还剩", "Headroom to compaction")} value={compactAt !== null ? `${exact(Math.max(0, compactAt - tokens))} tokens` : "—"} />
+          {lastCompaction ? <Row label={tr("上次压缩", "Last compaction")} value={trf("{0} → {1} tokens · {2}", "{0} → {1} tokens · {2}",
+            exact(lastCompaction.beforeTokens), exact(lastCompaction.afterTokens), formatCompactionDuration(lastCompaction.durationMs))} /> : null}
           <Row label={tr("对话轮数", "Turns")} value={exact(context?.turnCount ?? 0)} />
           <Row label={tr("步数", "Steps")} value={exact(context?.stepCount ?? 0)} hint={tr("已生成的助手消息数", "Assistant messages generated so far")} />
           <Row label={tr("消息数", "Messages")} value={exact(context?.messageCount ?? 0)} />

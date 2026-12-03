@@ -1,3 +1,4 @@
+import { asyncCompactionEnabledKey } from "@vela/shared";
 import type { PreferencesApi } from "./usePreferences";
 import { setCombinedModePicker, useCombinedModePicker } from "./useCombinedModePicker";
 import { setCombinedModelPicker, useCombinedModelPicker } from "./useCombinedModelPicker";
@@ -12,7 +13,6 @@ import { defaultThinkingActivityDelayMs } from "../thinking-activity-delay";
 import { defaultCommandDetailHeight, defaultThinkingGroupHeight, defaultToolDetailHeight } from "../thinking-group-height";
 import { uiStorage } from "../ui-storage";
 
-/** Only the preferences simplified in 1.3.1. Use their live owners rather than reloading an active chat. */
 export function useResetHiddenSettings(p: PreferencesApi) {
   const unifiedIcons = useUnifiedIcons();
   const navLayout = useNavLayout();
@@ -36,6 +36,10 @@ export function useResetHiddenSettings(p: PreferencesApi) {
         uiStorage.removeItem(key);
         undo.push(() => uiStorage.setItem(key, saved));
       }
+    }
+    if (uiStorage.getItem(asyncCompactionEnabledKey) === "true") {
+      uiStorage.removeItem(asyncCompactionEnabledKey);
+      undo.push(() => uiStorage.setItem(asyncCompactionEnabledKey, "true"));
     }
     const undoRing = resetHiddenUsageRingPrefs();
     if (undoRing) undo.push(undoRing);

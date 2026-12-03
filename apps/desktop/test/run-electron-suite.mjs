@@ -55,6 +55,7 @@ const suites = {
     { name: "subagent-models-settings-ui", runner: "node" },
     { name: "trace-agent-ui", runner: "electron" },
     { name: "task-budget-ui", runner: "node" },
+    { name: "context-compaction-ui", runner: "node" },
     { name: "liquid-glass-slider-ui", runner: "node" },
     { name: "liquid-glass-choice-ui", runner: "node" },
     { name: "image-viewer-glass-ui", runner: "node" },

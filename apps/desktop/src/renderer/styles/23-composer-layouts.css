@@ -121,6 +121,15 @@
 .ctx-marker { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text-primary); opacity: 0.55; }
 .ctx-legend-note { display: flex; align-items: center; gap: 8px; margin-top: -6px; }
 .ctx-marker-sample { display: inline-block; width: 2px; height: 10px; background: var(--text-primary); opacity: 0.55; }
+.ctx-track-dual { height: 14px; }
+.ctx-track-dual .ctx-marker-background { bottom: calc(50% + 1px); }
+.ctx-track-dual .ctx-marker-foreground { top: calc(50% + 1px); opacity: 1; }
+.ctx-marker-background { background: var(--accent-blue); opacity: 1; }
+.ctx-thresholds { display: flex; flex-direction: column; gap: 4px; margin-top: -6px; }
+.ctx-thresholds .ctx-legend-note { margin-top: 0; }
+.ctx-thresholds .ctx-marker-sample { flex: none; opacity: 1; }
+.ctx-compaction-status { color: var(--text-secondary); }
+.ctx-compaction-waiting { color: var(--warning-strong); font-weight: 600; }
 .ctx-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 .ctx-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 0; font-size: calc(13px * var(--ui-scale)); border-top: 1px solid var(--border-subtle); }
 .ctx-row:first-child { border-top: 0; padding-top: 0; }

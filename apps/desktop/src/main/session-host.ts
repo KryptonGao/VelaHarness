@@ -448,8 +448,7 @@ export class SessionHost {
     }
 
     this.broadcast(event);
-    if (event.type === "trace" && event.agentRequests?.length) {
-      // The main agent can be idle while subagents are still accumulating usage.
+    if (event.type === "async_compaction" || (event.type === "trace" && event.agentRequests?.length)) {
       this.stateThrottle.request();
       return;
     }

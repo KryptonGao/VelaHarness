@@ -241,9 +241,8 @@ export class TraceRecorder {
     });
   }
   /** Records a standalone model request (for example a thinking summary) in this conversation. */
-  recordSummary(entry: Omit<TraceSummaryRequest, "id">): void {
+  recordSummary(entry: Omit<TraceSummaryRequest, "id">, id = `summary-${this.summaries.size + 1}`): void {
     this.assertWritable();
-    const id = `summary-${this.summaries.size + 1}`;
     this.summaries.set(id, { id, ...entry });
     this.dirtySummaries.add(id);
     this.version++;
@@ -727,6 +726,23 @@ export class TraceRecorder {
       this.flush();
     }
   }
+  recordCompactionJob(jobId: string, phase: "running" | "ready" | "applied" | "discarded" | "cancelled" | "failed", startedAt: number): void {
+    this.assertWritable();
+    const id = `async-compaction-${jobId}`;
+    const text = `Async compaction · ${phase}`;
+    const stored = this.nodes.get(id) ?? this.create("state", id, text, startedAt, null);
+    const previous = stored.raw as { generatedAt?: number } | null;
+    const generatedAt = previous?.generatedAt ?? (phase === "ready" ? this.clock.wall() : undefined);
+    stored.content = text;
+    stored.raw = { jobId, phase, generatedAt };
+    stored.node.status = phase === "running" ? "Running" : phase === "failed" ? "Failed" :
+      phase === "cancelled" || phase === "discarded" ? "Interrupted" : "Completed";
+    stored.node.completedAt = phase === "running" ? null : this.clock.wall();
+    stored.node.durationMs = stored.node.completedAt === null ? null : Math.max(0, stored.node.completedAt - startedAt);
+    this.touch(stored);
+    this.flush();
+  }
+
   /** Metadata only: hook stdin, commands and arbitrary output never enter the trace. */
   recordHook(record: import("../../shared/src/hooks").HookRunRecord): void {
     this.assertWritable();
@@ -760,7 +776,7 @@ export class TraceRecorder {
     for (const { meta: { request } } of this.requests.entries.values())
       if (request.status === "Running") this.finishRequest(request.id, status);
     for (const { meta: { node } } of this.nodes.entries.values())
-      if (node.status === "Running") {
+      if (node.status === "Running" && !node.id.startsWith("async-compaction-")) {
         node.status = status === "Completed" ? "Interrupted" : status;
         node.completedAt = this.clock.wall();
         this.touchMetadata(node);

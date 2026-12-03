@@ -1,6 +1,8 @@
 # 异步上下文压缩（Async Compaction）需求
 
-**状态：** 尚未实现。本文是设计与分阶段实施计划，不描述当前行为。当前行为：上下文达到 Pi 的自动压缩触发点后，主任务暂停，等待摘要生成完毕再继续；手动 `/compact` 同样会先停止 Agent。
+**Status:** Implemented as a desktop experiment, **off by default**. See [Hidden desktop settings](../guides/hidden-settings.md#experimental-behavior) to opt in. Without the opt-in, Pi retains its usual foreground auto-compaction and manual `/compact` behavior.
+
+The implementation reserves 5% of the effective window for growth before the foreground threshold, in addition to capping the start point at 65%. Automatic foreground compaction waits at most 1.5 seconds for an in-flight summary before falling back; manual compaction only reuses an already-ready result without custom instructions. Virtual routes without a stable physical model stay on Pi’s foreground path. An applied experiment entry uses Pi’s standard text summary format: reopening the conversation does not require the experiment to be enabled.
 
 ## 目标
 

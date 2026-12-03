@@ -4,7 +4,9 @@ import { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
-import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import { compact, createAgentSession, DefaultResourceLoader, ModelRuntime, prepareCompaction, SessionManager, SettingsManager,
+  type AgentSession, type AgentSessionEvent, type CompactionCommitContext, type CompactionPreparation, type CompactionResult, type ExtensionFactory,
+} from "@earendil-works/pi-coding-agent";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream, getCurrentSystemMessage, getCurrentTools, getSystemMessageText, type AssistantMessage, type Context, type ToolCall } from "@earendil-works/pi-ai";
 import type { SystemPromptProfile } from "@vela/shared";
@@ -80,6 +82,287 @@ async function fixture(t: TestContext, systemPromptProfile?: SystemPromptProfile
 const call = (id: string, name: string, args: Record<string, unknown>): ToolCall => ({ type: "toolCall", id, name, arguments: args });
 const userTexts = (context: Context) => context.messages.filter(message => message.role === "user")
   .map(message => typeof message.content === "string" ? message.content : message.content.filter(part => part.type === "text").map(part => part.text).join(""));
+
+async function compactionFixture(context: TestContext, factories: ExtensionFactory[]) {
+  const root = await mkdtemp(join(tmpdir(), "vela-pi-compact-"));
+  const cwd = join(root, "workspace");
+  const agentDir = join(root, "agent");
+  context.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(cwd);
+  await mkdir(agentDir);
+  const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false, reserveTokens: 512, keepRecentTokens: 50 } });
+  const resourceLoader = new DefaultResourceLoader({ cwd, agentDir, settingsManager, noExtensions: true,
+    noContextFiles: true, noSkills: true, noPromptTemplates: true, noThemes: true,
+    extensionFactories: factories.map((factory, index) => ({ name: `compaction-${index}`, factory })) });
+  await resourceLoader.reload();
+  const modelRuntime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: null,
+    allowModelNetwork: false, refreshOnCreate: false });
+  modelRuntime.registerProvider("compact-fixture", { baseUrl: "http://127.0.0.1:1/v1", api: "openai-completions",
+    apiKey: "synthetic-test-key", models: [{ id: "test", name: "Compaction test", reasoning: false, input: ["text"],
+      contextWindow: 8192, maxTokens: 1024, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] });
+  const model = modelRuntime.getModel("compact-fixture", "test")!;
+  const usage = { input: 100, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 105,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+  const answer = (text: string, input = 100): AssistantMessage => ({ role: "assistant", api: model.api, provider: model.provider,
+    model: model.id, content: [{ type: "text", text }], stopReason: "stop", timestamp: Date.now(),
+    usage: { ...usage, input, totalTokens: input + usage.output } });
+  const manager = SessionManager.inMemory(cwd);
+  const firstUser = manager.appendMessage({ role: "user", content: "original history", timestamp: Date.now() });
+  manager.appendMessage(answer("earlier response"));
+  manager.appendMessage({ role: "user", content: "recent history ".repeat(30), timestamp: Date.now() });
+  manager.appendMessage(answer("recent response"));
+  const { session } = await createAgentSession({ cwd, agentDir, model, modelRuntime, resourceLoader, settingsManager,
+    sessionManager: manager, noTools: "all" });
+  context.after(() => session.dispose());
+  const events: AgentSessionEvent[] = [];
+  session.subscribe(event => events.push(event));
+  const requests: Context[] = [];
+  function script(...replies: AssistantMessage[]) {
+    session.agent.streamFunction = (_model, request) => {
+      requests.push(structuredClone(request));
+      const message = replies.shift();
+      assert.ok(message, "unexpected extra model request");
+      const stream = createAssistantMessageEventStream();
+      stream.push({ type: "start", partial: message });
+      stream.push({ type: "done", reason: "stop", message });
+      return stream;
+    };
+  }
+  const preparation: CompactionPreparation | undefined = prepareCompaction(manager.getBranch(), settingsManager.getCompactionSettings(model));
+  assert.ok(preparation);
+  return { session, manager, firstUser, answer, preparation, events, requests, script };
+}
+
+describe("Pi compaction commit compatibility", () => {
+  for (const changed of [false, true]) {
+    it(changed ? "guards final turn_end drafts and preserves unrelated entries on rejection" : "appends approved turn_end compaction and refreshes before emitting", async context => {
+      const fixture = await compactionFixture(context, [
+        pi => { pi.on("turn_end", event => ({ entries: [...event.entries,
+          { type: "compaction", summary: "original summary", firstKeptEntryId: event.messageEntryId }] })); },
+        pi => { pi.on("turn_end", async event => {
+          await Promise.resolve();
+          const drafts = event.entries.map(draft => changed && draft.type === "compaction" ? { ...draft, summary: "modified summary" } : draft);
+          return { entries: [...drafts, { type: "custom", customType: "unrelated" }] };
+        }); },
+      ]);
+      const seen: Array<{ summary: string; context: CompactionCommitContext }> = [];
+      let deferred = false;
+      fixture.session.setCompactionCommitGuard((draft, commit) => {
+        seen.push({ summary: draft.summary, context: commit });
+        queueMicrotask(() => { deferred = true; });
+        return draft.summary === "original summary";
+      });
+      const refreshed: boolean[] = [];
+      fixture.session.subscribe(event => {
+        if (event.type === "entry_appended" && event.entry.type === "compaction") {
+          refreshed.push(!deferred && fixture.session.messages.some(message => message.role === "compactionSummary" && message.summary === "original summary"));
+        }
+      });
+      fixture.script(fixture.answer("finished"));
+      await fixture.session.prompt("try the turn boundary");
+      assert.equal(seen.length, 1);
+      assert.equal(seen[0]?.summary, changed ? "modified summary" : "original summary");
+      assert.equal(seen[0]?.context.source, "turn_end");
+      assert.deepEqual(seen[0]?.context.drafts.map(draft => draft.type), ["compaction", "custom"]);
+      const appended = fixture.events.flatMap(event => event.type === "entry_appended" ? [event.entry] : []);
+      const boundaryEntries = fixture.manager.getBranch().filter(entry => entry.type === "compaction" || entry.type === "custom");
+      assert.deepEqual(boundaryEntries.map(entry => entry.type), changed ? ["custom"] : ["compaction", "custom"]);
+      assert.deepEqual(appended.filter(entry => entry.type === "compaction" || entry.type === "custom"), boundaryEntries);
+      assert.deepEqual(refreshed, changed ? [] : [true]);
+      assert.ok(!fixture.events.some(event => event.type === "compaction_start" || event.type === "compaction_end"));
+    });
+  }
+
+  for (const reason of ["manual", "threshold"] as const) {
+    it(`guards the final ${reason} extension result and falls back using current history`, async context => {
+      let editHistory!: () => void;
+      const fixture = await compactionFixture(context, [
+        pi => { pi.on("session_before_compact", ({ preparation }) => ({ compaction: {
+          summary: "stale summary", firstKeptEntryId: preparation.firstKeptEntryId, tokensBefore: preparation.tokensBefore,
+        } })); },
+        pi => { pi.on("session_before_compact", async () => { await Promise.resolve(); editHistory(); }); },
+      ]);
+      let editedEntry: string | undefined;
+      editHistory = () => { editedEntry = fixture.manager.appendContextEdit(fixture.firstUser, { content: "edited history" }); };
+      const guarded: Array<{ source: string; reason?: string; summary: string; leaf: string | null }> = [];
+      fixture.session.setCompactionCommitGuard((draft, commit) => {
+        guarded.push({ source: commit.source, reason: commit.source === "session_before_compact" ? commit.reason : undefined,
+          summary: draft.summary, leaf: fixture.manager.getLeafId() });
+        return fixture.manager.getLeafId() !== editedEntry;
+      });
+      if (reason === "manual") {
+        fixture.script(fixture.answer("fresh summary"));
+        await fixture.session.compact();
+      } else {
+        fixture.session.setAutoCompactionEnabled(true);
+        fixture.script(fixture.answer("threshold response", 8000), fixture.answer("fresh summary"));
+        await fixture.session.prompt("trigger threshold compaction");
+      }
+      assert.ok(editedEntry);
+      assert.deepEqual(guarded, [{ source: "session_before_compact", reason, summary: "stale summary", leaf: editedEntry }]);
+      assert.match(userTexts(fixture.requests.at(-1)!).join("\n"), /edited history/);
+      assert.doesNotMatch(userTexts(fixture.requests.at(-1)!).join("\n"), /original history/);
+      const compactions = fixture.manager.getBranch().filter(entry => entry.type === "compaction");
+      assert.deepEqual(compactions.map(entry => [entry.summary, entry.fromHook]), [["fresh summary", false]]);
+      assert.deepEqual(fixture.events.flatMap(event => event.type === "entry_appended" && event.entry.type === "compaction" ? [event.entry] : []), compactions);
+    });
+  }
+
+  for (const source of ["turn_end", "manual", "threshold"] as const) {
+    for (const approved of [true, false]) {
+      it(`${source} ${approved ? "carries" : "does not carry"} file-operation details into the next Pi preparation`, async context => {
+        const result = { summary: "file operations", details: { readFiles: ["read.txt"], modifiedFiles: ["edited.txt"] }, preservePiDetails: true as const };
+        const reportedTokensBefore = 7;
+        let fromExtension: boolean | undefined;
+        const fixture = await compactionFixture(context, [pi => {
+          if (source === "turn_end") {
+            pi.on("turn_end", event => ({ entries: [...event.entries,
+              { ...result, type: "compaction", firstKeptEntryId: event.messageEntryId }] }));
+          } else {
+            pi.on("session_before_compact", ({ preparation }) => ({ compaction: {
+              ...result, firstKeptEntryId: preparation.firstKeptEntryId, tokensBefore: reportedTokensBefore,
+            } }));
+            pi.on("session_compact", event => { fromExtension = event.fromExtension; });
+          }
+        }]);
+        if (approved) fixture.session.setCompactionCommitGuard(draft => draft.preservePiDetails === true);
+        if (source === "manual") {
+          await fixture.session.compact();
+        } else {
+          if (source === "threshold") fixture.session.setAutoCompactionEnabled(true);
+          fixture.script(fixture.answer("finished", source === "threshold" ? 8000 : 100));
+          await fixture.session.prompt("trigger compaction");
+        }
+        const saved = fixture.manager.getBranch().find(entry => entry.type === "compaction");
+        assert.ok(saved);
+        assert.equal(saved.fromHook, !approved);
+        assert.equal(fromExtension, source === "turn_end" ? undefined : true);
+        if (!approved && source !== "turn_end") assert.equal(saved.tokensBefore, reportedTokensBefore);
+        for (const message of ["first later turn", "second later turn"]) {
+          fixture.manager.appendMessage({ role: "user", content: `${message} `.repeat(30), timestamp: Date.now() });
+          fixture.manager.appendMessage(fixture.answer("later response"));
+        }
+        const next = prepareCompaction(fixture.manager.getBranch(), fixture.session.settingsManager.getCompactionSettings(fixture.session.model));
+        assert.ok(next);
+        assert.deepEqual([...next.fileOps.read], approved ? result.details.readFiles : []);
+        assert.deepEqual([...next.fileOps.edited], approved ? result.details.modifiedFiles : []);
+      });
+    }
+  }
+
+  it("keeps cumulative Pi file lists across two reused summaries and a built-in compaction", async context => {
+    let candidate: (CompactionResult & { preservePiDetails: true }) | undefined;
+    const fixture = await compactionFixture(context, [pi => {
+      pi.on("session_before_compact", () => candidate ? { compaction: candidate } : undefined);
+    }]);
+    fixture.session.setCompactionCommitGuard(draft => draft.preservePiDetails === true);
+    const model = fixture.session.model!;
+    const settings = fixture.session.settingsManager.getCompactionSettings(model);
+    const expected = { readFiles: [] as string[], modifiedFiles: [] as string[] };
+    for (const round of [1, 2, 3]) {
+      const readPath = `read-${round}.txt`;
+      const editPath = `edit-${round}.txt`;
+      const calls = [call(`read-${round}`, "read", { path: readPath }), call(`edit-${round}`, "edit", { path: editPath })];
+      fixture.manager.appendMessage({ role: "user", content: "Inspect and edit files", timestamp: Date.now() });
+      fixture.manager.appendMessage({ ...fixture.answer(""), content: calls, stopReason: "toolUse" });
+      for (const tool of calls) fixture.manager.appendMessage({ role: "toolResult", toolCallId: tool.id, toolName: tool.name,
+        content: [{ type: "text", text: "done" }], isError: false, timestamp: Date.now() });
+      fixture.manager.appendMessage(fixture.answer("File work complete"));
+      fixture.manager.appendMessage({ role: "user", content: "retained conversation ".repeat(30), timestamp: Date.now() });
+      fixture.manager.appendMessage(fixture.answer("Recent response"));
+
+      fixture.script(fixture.answer(`summary ${round}`));
+      if (round < 3) {
+        const preparation = prepareCompaction(fixture.manager.getBranch(), settings);
+        assert.ok(preparation);
+        const result = await compact(preparation, model, undefined, undefined, undefined, undefined, undefined, fixture.session.agent.streamFunction);
+        candidate = { ...result, preservePiDetails: true };
+      } else {
+        candidate = undefined;
+      }
+      expected.readFiles.push(readPath);
+      expected.modifiedFiles.push(editPath);
+      assert.deepEqual((await fixture.session.compact()).details, expected);
+      const entry = fixture.manager.getBranch().at(-1);
+      assert.ok(entry?.type === "compaction");
+      assert.equal(entry.fromHook, false);
+      assert.deepEqual(entry.details, expected);
+    }
+  });
+
+  for (const reason of ["manual", "threshold"] as const) {
+    it(`uses the live projected tokensBefore for approved native ${reason} compaction`, async context => {
+      let launchTokensBefore: number;
+      let eventTokensBefore: number | undefined;
+      let liveTokensBefore: number | undefined;
+      let appendTail!: () => void;
+      const fixture = await compactionFixture(context, [
+        pi => { pi.on("session_before_compact", ({ preparation }) => {
+          eventTokensBefore = preparation.tokensBefore;
+          return { compaction: { summary: "native summary", firstKeptEntryId: preparation.firstKeptEntryId,
+            tokensBefore: launchTokensBefore, preservePiDetails: true } };
+        }); },
+        pi => { pi.on("session_before_compact", async () => { await Promise.resolve(); appendTail(); }); },
+      ]);
+      launchTokensBefore = fixture.preparation.tokensBefore;
+      appendTail = () => {
+        fixture.manager.appendMessage({ role: "user", content: "new tail content ".repeat(12), timestamp: Date.now() });
+        liveTokensBefore = prepareCompaction(fixture.manager.getBranch(), fixture.session.settingsManager.getCompactionSettings(fixture.session.model))?.tokensBefore;
+      };
+      const seen: unknown[] = [];
+      fixture.session.setCompactionCommitGuard((draft, commit) => {
+        const tokensBefore = "tokensBefore" in draft ? draft.tokensBefore : undefined;
+        seen.push(tokensBefore);
+        return commit.source === "session_before_compact" && draft.preservePiDetails === true && tokensBefore === launchTokensBefore;
+      });
+      if (reason === "manual") {
+        assert.equal((await fixture.session.compact()).tokensBefore, liveTokensBefore);
+      } else {
+        fixture.session.setAutoCompactionEnabled(true);
+        fixture.script(fixture.answer("threshold response", 8000));
+        await fixture.session.prompt("trigger threshold compaction");
+      }
+      assert.deepEqual(seen, [launchTokensBefore]);
+      assert.ok(liveTokensBefore);
+      assert.notEqual(liveTokensBefore, launchTokensBefore);
+      assert.notEqual(liveTokensBefore, eventTokensBefore);
+      const entries = fixture.manager.getBranch().filter(entry => entry.type === "compaction");
+      assert.deepEqual(entries.map(entry => entry.tokensBefore), [liveTokensBefore]);
+      const completed = fixture.events.filter(event => event.type === "compaction_end");
+      assert.deepEqual(completed.map(event => [event.reason, event.result?.tokensBefore]), [[reason, liveTokensBefore]]);
+    });
+  }
+
+  it("observes the exact accepted foreground entry even if another branch has the same summary", async context => {
+    const extensionEntries: string[] = [];
+    const fixture = await compactionFixture(context, [pi => {
+      pi.on("session_before_compact", ({ preparation }) => ({ compaction: {
+        summary: "identical summary", firstKeptEntryId: preparation.firstKeptEntryId, tokensBefore: 7,
+      } }));
+      pi.on("session_compact", event => { extensionEntries.push(event.compactionEntry.id); });
+    }]);
+    const previousLeaf = fixture.manager.getLeafId()!;
+    const oldEntry = fixture.manager.appendCompaction("identical summary", fixture.preparation.firstKeptEntryId, 100);
+    fixture.manager.branch(previousLeaf);
+    let afterGuard = false;
+    fixture.session.setCompactionCommitGuard(() => {
+      queueMicrotask(() => { afterGuard = true; });
+      return true;
+    });
+    const observed: Array<{ entryId: string; afterGuard: boolean; beforeExtension: boolean }> = [];
+    fixture.session.subscribe(event => {
+      if (event.type === "entry_appended" && event.entry.type === "compaction") {
+        observed.push({ entryId: event.entry.id, afterGuard, beforeExtension: extensionEntries.length === 0 });
+      }
+    });
+    assert.equal((await fixture.session.compact()).tokensBefore, 7);
+    const newEntry = fixture.manager.getLeafId()!;
+    assert.notEqual(newEntry, oldEntry);
+    assert.deepEqual(observed, [{ entryId: newEntry, afterGuard: false, beforeExtension: true }]);
+    assert.deepEqual(extensionEntries, [newEntry]);
+    assert.equal(fixture.requests.length, 0);
+  });
+});
 
 describe("released Pi SDK compatibility", () => {
   it("preserves real running queues, input dispositions, sandbox denial, Trace and usage", { timeout: 15_000 }, async t => {

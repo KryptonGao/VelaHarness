@@ -20,6 +20,29 @@ describe("preload 事件白名单", () => {
     assert.equal(isStreamEvent({ type: "assistant_end", conversationId: "c1", model: "m", provider: "p" }), true);
   });
 
+  it("allows scoped background compaction updates and reset", () => {
+    const event = { type: "async_compaction", conversationId: "c1" };
+    for (const status of ["idle", "running", "ready", "waiting"]) {
+      assert.equal(isStreamEvent({ ...event, asyncCompaction: { status } }), true);
+    }
+    assert.equal(isStreamEvent({ ...event, asyncCompaction: null }), true);
+    assert.equal(isStreamEvent({ ...event, asyncCompaction: { status: "idle", lastCompaction: {
+      beforeTokens: 50_000, afterTokens: 17_000, durationMs: 320.5,
+    } } }), true);
+  });
+
+  it("rejects incomplete or malformed compaction updates", () => {
+    const event = { type: "async_compaction", conversationId: "c1" };
+    assert.equal(isStreamEvent(event), false);
+    assert.equal(isStreamEvent({ type: event.type, asyncCompaction: null }), false);
+    assert.equal(isStreamEvent({ ...event, asyncCompaction: { status: "finished" } }), false);
+    for (const durationMs of [NaN, Infinity, -1, "320", undefined]) {
+      assert.equal(isStreamEvent({ ...event, asyncCompaction: { status: "idle", lastCompaction: {
+        beforeTokens: 50_000, afterTokens: 17_000, durationMs,
+      } } }), false);
+    }
+  });
+
   it("仍然拒绝未知事件", () => {
     assert.equal(isStreamEvent({ type: "nope", conversationId: "c1" }), false);
     assert.equal(isStreamEvent(null), false);

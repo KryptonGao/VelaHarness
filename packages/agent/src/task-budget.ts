@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import {
   addUsageByModel,
@@ -20,7 +21,11 @@ export interface TaskBudgetClock {
  * 上限在每次评估时读取，设置里的改动立即对进行中的任务生效。
  */
 export class TaskBudgetTask {
+  readonly id = randomUUID();
   readonly startedAt: number;
+  endedAt?: number;
+  pendingSummaries = 0;
+  private summaryTokens = 0;
   exhausted = false;
   ended = false;
   /** 已提示过「接近上限」，避免重复打扰。 */
@@ -54,9 +59,14 @@ export class TaskBudgetTask {
     this.requests += 1;
   }
 
+  recordSummaryUsage(model: string, usage: TraceUsage): void {
+    this.recordUsage(model, usage);
+    this.summaryTokens += usage.input + usage.output;
+  }
+
   /** 用累计 token 刷新用量。agent 被释放可能让累计值回落，所以只增不减。 */
   update(cumulativeTokens: number, settings: TaskBudgetSettings, prices: readonly ModelPrice[] = []): { state: TaskBudgetState | null; phaseChanged: boolean; changed: boolean } {
-    const used = Math.max(this.tokensUsed, cumulativeTokens - this.baselineTokens);
+    const used = Math.max(this.tokensUsed, cumulativeTokens - this.baselineTokens + this.summaryTokens);
     const tokensChanged = used !== this.tokensUsed;
     this.tokensUsed = used;
     const cost = settings.maxCost ? cappedCost(this.usageByModel, prices, settings.maxCost.currency) : null;

@@ -1,6 +1,6 @@
 # Hidden desktop settings
 
-Vela 1.3.1 simplified the Appearance, Interface, and Conversation display pages. The preferences below still work even though they no longer appear in Settings or its search results. Most are only editable in `ui-state.json`; the Version Control layout also has a selector on the Version Control page. Two former composer preferences were removed entirely and are listed separately.
+Vela 1.3.1 simplified the Appearance, Interface, and Conversation display pages. This guide covers preferences that do not appear in Settings or its search results, including experimental opt-ins. Most are only editable in `ui-state.json`; the Version Control layout also has a selector on the Version Control page. Two former composer preferences were removed entirely and are listed separately.
 
 ## Reset hidden settings in Vela
 
@@ -118,6 +118,14 @@ This example selects a plain circle and a 20% threshold. If you already have `en
 Set `"vela.ui.inspector": "1"` to show the developer inspector below a rendered `vela-ui` block in an installed build. Use `null` to reset it. The inspector is always visible in the development renderer (`import.meta.env.DEV`). This does not change whether Vela generates interactive UI or runs micro-apps; those settings remain in Conversation display.
 
 The aggregate metrics panel and its reset button were removed from Settings. Local aggregate counters are still stored under `vela.ui.metrics`. To clear those counters, set the entry to `null` while Vela is fully quit. This does not reset saved inputs on individual interactive cards.
+
+## Experimental behavior
+
+| Key | Values | Default | Effect |
+| --- | --- | --- | --- |
+| `vela.asyncCompaction.enabled` | `"true"`, `"false"` | `"false"` | Let eligible conversations start preparing a context summary in the background before reaching the regular auto-compaction threshold. Regular auto-compaction still acts as a fallback. |
+
+To opt in, quit Vela and add `"vela.asyncCompaction.enabled": "true"` to the profile file above. The **Context** tab shows separate background and foreground thresholds when both apply, along with background progress and the latest applied compaction’s token estimates and duration when available. The background status does not mean the conversation is blocked; the tab indicates when a reply is waiting for compaction. To turn this off without restarting, use **Settings → Interface → Hidden settings → Reset**, which also resets the other hidden preferences.
 
 ## Removed preferences
 

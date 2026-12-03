@@ -50,6 +50,7 @@ async function run() {
 
   await until(() => evaluate(() => Boolean(document.querySelector(".nav-rail-layout.layout-floating.borderless-interface"))), "default layout");
   assert.deepEqual(await readPreferences(defaults), defaults);
+  assert.equal(await evaluate(() => window.vela.uiStorage.getItem("vela.asyncCompaction.enabled")), undefined);
   assert.equal(await evaluate(() => document.querySelector('.atelier-mode-rail [aria-pressed="true"]')?.textContent), "Build");
   assert.equal(await evaluate(() => Boolean(document.getElementById("glisse-styles"))), false, "the default rail does not load Glisse");
   const sendIcon = () => evaluate(() => document.querySelector(".composer-action-stack .send svg")?.getAttribute("data-icon"));
@@ -153,7 +154,7 @@ async function run() {
     infoLayout: "sidebar", toolFold: "message", toolIconColor: "true", soundEffects: "true",
     conversationWorkbenchTabs: "false", borderlessInterface: "false", runView: "false",
     glassTint: "theme", glassOpacity: "42", toolDetailHeight: "320", combinedModelPicker: "false",
-    versionControlLayout: '"review"', unifiedIcons: "true", "ui.inspector": "1",
+    versionControlLayout: '"review"', unifiedIcons: "true", "ui.inspector": "1", "asyncCompaction.enabled": "true",
     usageRing: JSON.stringify({ enabled: false, plusWindow: "1w", threshold: 30, showCodexLogo: false, future: "keep" }),
     "composerDrafts.keep": "draft text", "ui.metrics": "{}", "thinkingSummaries.v1": "{}",
   };
@@ -203,7 +204,7 @@ async function run() {
     ...overrides, navLayout: '"rail"', toolFold: "none", toolIconColor: "gray", conversationWorkbenchTabs: "true",
     borderlessInterface: "true", glassTint: "neutral", glassOpacity: "", toolDetailHeight: "240", commandDetailHeight: "240",
     combinedModelPicker: "true", versionControlLayout: '"classic"', unifiedIcons: "false", "ui.inspector": null,
-    composerLayout: null, sendButtonIcon: null,
+    composerLayout: null, sendButtonIcon: null, "asyncCompaction.enabled": null,
     usageRing: JSON.stringify({ enabled: false, plusWindow: "1w", future: "keep" }),
   };
   const previous = await readPreferences(restored);

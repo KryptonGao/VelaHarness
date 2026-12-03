@@ -944,6 +944,25 @@ export type ContextCategory = (typeof contextCategories)[number];
 
 export type ContextSegments = Record<ContextCategory, number>;
 
+export const asyncCompactionEnabledKey = "vela.asyncCompaction.enabled";
+
+export interface AsyncCompactionMetrics {
+  beforeTokens: number;
+  afterTokens: number;
+  durationMs: number;
+}
+
+export interface AsyncCompactionUpdate {
+  status: "idle" | "running" | "ready" | "waiting";
+  lastCompaction?: AsyncCompactionMetrics | null;
+}
+
+export type AsyncCompactionStreamEvent = {
+  type: "async_compaction";
+  conversationId: string;
+  asyncCompaction: AsyncCompactionUpdate | null;
+};
+
 export interface ContextUsage {
   messageCount: number;
   toolCallCount: number;
@@ -970,6 +989,8 @@ export interface ContextUsage {
   contextLimit?: number | null;
   /** 占用超过这个 token 数时会自动压缩;压缩关闭或窗口未知时为空。 */
   compactAt?: number | null;
+  asyncCompactAt?: number | null;
+  asyncCompaction?: AsyncCompactionUpdate | null;
 }
 
 export interface AppState {
@@ -1276,6 +1297,7 @@ export interface BranchConversationOptions {
 
 export type AgentStreamEvent =
   | TraceUpdate
+  | AsyncCompactionStreamEvent
   | { type: "state"; state: AppState }
   | { type: "text_delta"; conversationId: string; delta: string }
   | { type: "thinking_delta"; conversationId: string; delta: string }
