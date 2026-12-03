@@ -48,7 +48,7 @@ const provider = createServer((request, response) => {
     }); return;
   }
   response.setHeader("Content-Type", "text/html");
-  response.end('<title>Provider</title><h1>Provider login</h1>');
+  response.end(`<title>Provider</title><h1>Provider login</h1><button id="continue" onclick="this.textContent='Ready'">Continue</button>`);
 });
 const watchdog = setTimeout(() => { console.error("Browser authentication smoke timed out"); app.exit(1); }, 60000);
 async function run() {
@@ -92,7 +92,7 @@ async function run() {
         children.push({ kind: foreground ? 'foreground-tab' : 'background-tab', webContents: contents, tabId: tab.id,
           destroy: () => contents.close() });
       },
-    }));
+    }), (opener, popup) => host.adoptPopup(opener, popup));
     const renderer = join(temporary, "fixture.html");
     writeFileSync(renderer, '<webview partition="persist:vela-ui-browser" src="about:blank" allowpopups style="width:800px;height:600px"></webview>');
     await win.loadFile(renderer);
@@ -113,6 +113,10 @@ async function run() {
       await until(() => !popup.webContents.isLoading(), "popup loaded");
       return popup;
     };
+    const popupContext = { windowId: win.id, conversationId: 'auth', agentId: 'agent', turnId: 'turn', invocationId: 'popups' };
+    const endPopups = host.beginInvocation(popupContext);
+    const invokePopup = (method, id, ...args) => host.invoke(popupContext, method, id, args);
+    const listPopups = async () => (await invokePopup('tabs.list')).filter(row => row.kind === 'popup');
     const popup = await open(providerBase);
     await until(() => popup.webContents.getURL() === providerBase + "/", "provider origin");
     const preferences = popup.webContents.getLastWebPreferences();
@@ -121,6 +125,14 @@ async function run() {
     assert.equal(popup.webContents.session, browserSession);
     assert.deepEqual(await popup.webContents.executeJavaScript('({opener:!!opener,node:typeof require,api:typeof window.vela})'),
       { opener: true, node: "undefined", api: "undefined" });
+    const [login] = await listPopups();
+    assert.deepEqual(login, { id: login.id, url: providerBase + '/', title: 'Provider', kind: 'popup', openerTabId: 'opener' });
+    assert.deepEqual(await invokePopup('tabs.get', login.id), { id: login.id });
+    assert.deepEqual(await invokePopup('tabs.selected'), { id: 'opener' });
+    assert.equal(host.state(win.id).tabs.some(tab => tab.id === login.id), false);
+    assert.match((await invokePopup('snapshot', login.id)).text, /Provider login/);
+    await invokePopup('click', login.id, { css: '#continue' });
+    assert.match((await invokePopup('snapshot', login.id)).text, /button Ready/);
     await guest.executeJavaScript(`authPopup.postMessage('ping',${JSON.stringify(providerBase)})`);
     await popup.webContents.executeJavaScript(`location.href=${JSON.stringify(providerBase + "/authorize")}`);
     await until(() => popup.isDestroyed(), "provider callback closes popup");
@@ -128,16 +140,22 @@ async function run() {
     assert.equal(await guest.executeJavaScript("location.href"), base + "/");
     assert.match(await guest.executeJavaScript("document.cookie"), /auth=complete/);
     assert.equal(await guest.executeJavaScript("authPopup.closed"), true);
-    console.log("PASS cross-origin OAuth redirect, opener/postMessage/close, session reuse and child isolation");
+    assert.deepEqual(await listPopups(), []);
+    await assert.rejects(invokePopup('tabs.get', login.id), { code: 'tab-closed' });
+    console.log("PASS popup discovery and browser action; native cross-origin OAuth redirect, opener/postMessage/self-close, session reuse and isolation");
 
     const blank = await open("about:blank", "blank");
     await guest.executeJavaScript(`authPopup.location.href=${JSON.stringify(providerBase)}`);
     await until(() => blank.webContents.getURL() === providerBase + "/" && !blank.webContents.isLoading(), "blank popup later navigation");
     assert.equal(blank.webContents.getLastWebPreferences().preload, undefined);
     assert.equal(await blank.webContents.executeJavaScript("!!opener"), true);
-    await blank.webContents.executeJavaScript("close()");
-    await until(() => blank.isDestroyed(), "blank popup closes");
-    console.log("PASS about:blank popup then provider navigation with retained opener");
+    const [blankPage] = await listPopups();
+    assert.notEqual(blankPage.id, login.id);
+    await invokePopup('tabs.close', blankPage.id);
+    await until(() => blank.isDestroyed(), "Browser Use closes the native popup window");
+    await until(() => guest.executeJavaScript("authPopup.closed"), "native close reaches the opener's WindowProxy");
+    assert.deepEqual(await listPopups(), []);
+    console.log("PASS about:blank popup then provider navigation with retained opener and Browser Use close");
 
     await guest.executeJavaScript(`(()=>{const f=document.createElement('form');f.method='POST';f.target='_blank';f.action=${JSON.stringify(providerBase + "/post")};const i=document.createElement('input');i.name='state';i.value='oauth-proof';f.append(i);document.body.append(f);f.submit()})()`, true);
     await until(() => posts.length === 1, "popup POST body");
@@ -330,8 +348,16 @@ async function run() {
     await retained.webContents.executeJavaScript(`window.child=window.open(${JSON.stringify(base)},'nested','popup,width=500,height=700');true`, true);
     await until(() => popups.length > popupCount, "nested popup");
     const nested = popups.at(-1);
+    const popupRows = await listPopups();
+    assert.equal(popupRows.length, 2);
+    const parentRow = popupRows.find(row => row.openerTabId === 'opener');
+    const nestedRow = popupRows.find(row => row.openerTabId === parentRow.id);
+    assert.ok(nestedRow);
     await win.webContents.executeJavaScript("document.querySelector('webview').remove()");
     await until(() => guest.isDestroyed() && retained.isDestroyed() && nested.isDestroyed(), "tab closure destroys popup tree");
+    assert.deepEqual(await listPopups(), []);
+    await assert.rejects(invokePopup('tabs.get', nestedRow.id), { code: 'tab-closed' });
+    endPopups();
     win.destroy();
     disposeWebAuthn();
     console.log("PASS guest closure disposes nested authentication windows");

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
-import type { WebContents, Session } from 'electron';
+import type { BrowserWindow, WebContents, Session } from 'electron';
 import { BrowserHost, type BrowserInvocation } from '../src/main/browser-host.ts';
 import { BrowserSessionRegistry } from '../src/main/browser-session-registry.ts';
 import type { BrowserAgentAction, BrowserNativeBounds } from '../../../packages/shared/src/browser.ts';
@@ -17,8 +17,11 @@ function makePage(id: number, session: Session, hostWebContents?: EventEmitter) 
     close: () => { closed = true; page.emit('destroyed'); }, reload(){}, stop(){} });
   return page;
 }
+function makePopup(guest: ReturnType<typeof makePage>): BrowserWindow {
+  return { webContents: guest, isDestroyed: guest.isDestroyed, destroy: () => guest.close() } as unknown as BrowserWindow;
+}
 function fixture() {
-  const session = {} as Session;
+  const session = new EventEmitter() as unknown as Session;
   const embedder = makePage(1, {} as Session);
   const guest = makePage(2, session, embedder);
   const host = new BrowserHost(()=>({call:async()=>({result:true}),dispose(){}}),session);
@@ -42,6 +45,36 @@ test('manual and agent share the registered guest, logical IDs only',async()=>{
   assert.deepEqual(await host.invoke(context,'tabs.list'),[{id:'tab',url:guest.getURL(),title:'Fixture'}]);
   revoke();await assert.rejects(host.invoke(context,'title','tab'),/no longer active/);host.dispose();
 });
+test('download tickets require a live owning invocation and cannot capture across conversations', async () => {
+  const { host, command, context, guest, session } = fixture();
+  await command({ type: 'activate', conversationId: 'one' });
+  await command({ type: 'open', id: 'export' });
+  await command({ type: 'bind', tabId: 'export', guestId: guest.id });
+  const end = host.beginInvocation(context);
+  const foreign = { ...context, invocationId: 'foreign-call', conversationId: 'two' };
+  const endForeign = host.beginInvocation(foreign);
+  try {
+    const { id } = await host.invoke(context, 'downloads.arm', 'export', [{ url: 'https://example.test/report?token=private' }]) as { id: string };
+    assert.deepEqual(await host.invoke(context, 'downloads.list', 'export'), [{ id, status: 'armed', url: 'https://example.test/report' }]);
+    for (const method of ['downloads.list', 'downloads.waitFor', 'dialogs.current', 'performance.trace', 'diagnostics.layout']) {
+      await assert.rejects(host.invoke(foreign, method, 'export', [id]), { code: 'wrong-conversation' });
+    }
+    await assert.rejects(host.invoke(context, 'downloads.list', 'export', [], 'child-frame'), { code: 'INVALID_ARGUMENT' });
+    await assert.rejects(host.invoke(context, 'downloads.waitFor', 'export', [id, { path: '/untrusted' }]), { code: 'invalid-download-options' });
+    const waiting = host.invoke(context, 'downloads.waitFor', 'export', [id]);
+    end('complete');
+    await assert.rejects(waiting, { code: 'invocation-ended' });
+    const next = { ...context, invocationId: 'next' };
+    const endNext = host.beginInvocation(next);
+    try {
+      assert.equal((await host.invoke(next, 'downloads.waitFor', 'export', [id]) as {status:string}).status, 'cancelled');
+      await host.invoke(next, 'tabs.close', 'export');
+      await assert.rejects(host.invoke(next, 'downloads.list', 'export'), { code: 'tab-closed' });
+    } finally { endNext(); }
+  } finally { endForeign(); host.dispose(); }
+  assert.equal(session.listenerCount('will-download'), 0);
+});
+
 test('viewport changes validate arguments and ownership before touching a page', async () => {
   const { host, command, context } = fixture();
   await command({ type: 'activate', conversationId: 'one' });
@@ -420,6 +453,158 @@ test('admission caps live native children at eight per window, including descend
   host.adoptChildTab(asGuest(pages[7]), asGuest(pages[8]), false, place);
   assert.equal(host.canOpenChildTab(asGuest(guest)), false);
   host.dispose();
+});
+
+test('owned native popups are actionable logical pages, never panel tabs, and scoped to the bound opener', async () => {
+  const { host, guest, command, context, session } = fixture();
+  const popup = makePage(3, session);
+  const otherWindow = makePage(4, {} as Session);
+  host.registerWindow(20, asGuest(otherWindow));
+  await command({ type: 'activate', conversationId: 'one' });
+  await command({ type: 'open', id: 'opener' });
+  await command({ type: 'bind', tabId: 'opener', guestId: guest.id });
+  await command({ type: 'activate', conversationId: 'two' });
+  const foreignConversation = { ...context, conversationId: 'two', invocationId: 'foreign-conversation' };
+  const foreignWindow = { ...context, windowId: 20, invocationId: 'foreign-window' };
+  const ends = [context, foreignConversation, foreignWindow].map(scope => host.beginInvocation(scope));
+  try {
+    assert.throws(() => host.adoptPopup(asGuest(guest), makePopup(makePage(5, {} as Session))), { code: 'invalid-popup' });
+    assert.throws(() => host.adoptPopup(asGuest(guest), makePopup(guest)), { code: 'invalid-popup' });
+    host.adoptPopup(asGuest(guest), makePopup(popup));
+    assert.throws(() => host.adoptPopup(asGuest(guest), makePopup(popup)), { code: 'invalid-popup' });
+    popup.navigate('https://provider.example/login');
+    const id = host.registry.list(10).find(tab => tab.guestId === popup.id)!.id;
+    assert.deepEqual(await host.invoke(context, 'tabs.list'), [
+      { id: 'opener', url: 'about:blank', title: '' },
+      { id, url: 'https://provider.example/login', title: 'Fixture', kind: 'popup', openerTabId: 'opener' },
+    ]);
+    assert.deepEqual(await host.invoke(context, 'tabs.get', id), { id });
+    assert.deepEqual(await host.invoke(context, 'snapshot', id), { result: true });
+    await assert.rejects(host.invoke(context, 'goto', id, ['file:///tmp/private']), { code: 'invalid-address' });
+    await host.invoke(context, 'goto', id, ['https://provider.example/next']);
+    assert.deepEqual(popup.loads, ['https://provider.example/next']);
+    assert.deepEqual(guest.loads, []);
+    assert.deepEqual(host.state(10).tabs.map(tab => tab.id), ['opener']);
+    assert.deepEqual(await host.invoke(context, 'tabs.selected'), { id: 'opener' });
+    await assert.rejects(host.invoke(context, 'tabs.select', id), { code: 'not-panel-tab' });
+    await assert.rejects(host.invoke(context, 'viewport.reset', id), { code: 'not-panel-tab' });
+    await assert.rejects(command({ type: 'bind', tabId: id, guestId: popup.id }), { code: 'not-panel-tab' });
+    await command({ type: 'open', id: 'panel' });
+    await assert.rejects(command({ type: 'bind', tabId: 'panel', guestId: popup.id }), { code: 'invalid-guest' });
+    for (const scope of [foreignConversation, foreignWindow]) {
+      assert.equal((await host.invoke(scope, 'tabs.list') as { id: string }[]).some(row => row.id === id), false);
+      for (const method of ['tabs.get', 'tabs.close', 'snapshot']) {
+        await assert.rejects(host.invoke(scope, method, id), { code: scope === foreignWindow ? 'wrong-window' : 'wrong-conversation' });
+      }
+    }
+    await host.invoke(context, 'tabs.close', id);
+    assert.equal(popup.isDestroyed(), true);
+    assert.equal(guest.isDestroyed(), false);
+    await assert.rejects(host.invoke(context, 'tabs.get', id), { code: 'tab-closed' });
+    assert.deepEqual(await host.invoke(context, 'tabs.selected'), { id: 'opener' });
+  } finally { ends.forEach(end => end()); host.dispose(); }
+});
+
+test('manual popups and their descendants cannot be claimed when a conversation adopts the opener', async () => {
+  const { host, guest, command, context, session } = fixture();
+  const manual = makePage(3, session);
+  const nested = makePage(4, session);
+  const owned = makePage(5, session);
+  const beforeBinding = makePage(6, session);
+  host.adoptPopup(asGuest(guest), makePopup(beforeBinding));
+  assert.deepEqual(host.registry.list(10), []);
+  assert.equal(beforeBinding.isDestroyed(), false);
+  await command({ type: 'open', id: 'opener' });
+  await command({ type: 'bind', tabId: 'opener', guestId: guest.id });
+  host.adoptPopup(asGuest(guest), makePopup(manual));
+  await command({ type: 'activate', conversationId: 'one' });
+  const revoke = host.beginInvocation(context);
+  try {
+    assert.deepEqual(await host.invoke(context, 'tabs.list'), [{ id: 'opener', url: 'about:blank', title: '' }]);
+    await host.invoke(context, 'tabs.get', 'opener');
+    host.adoptPopup(asGuest(manual), makePopup(nested));
+    host.adoptPopup(asGuest(guest), makePopup(owned));
+    const records = host.registry.list(10);
+    for (const page of [manual, nested]) {
+      const record = records.find(tab => tab.guestId === page.id)!;
+      assert.equal(record.conversationId, null);
+      await assert.rejects(host.invoke(context, 'tabs.get', record.id), { code: 'wrong-conversation' });
+    }
+    const tracked = records.find(tab => tab.guestId === owned.id)!;
+    assert.deepEqual(await host.invoke(context, 'tabs.list'), [
+      { id: 'opener', url: 'about:blank', title: '' },
+      { id: tracked.id, url: 'about:blank', title: '', kind: 'popup', openerTabId: 'opener' },
+    ]);
+  } finally { revoke(); host.dispose(); beforeBinding.close(); }
+});
+
+test('nested popups revoke pending operations on opener close without closing native child tabs', async () => {
+  const { host, guest, command, context, session } = fixture();
+  const popup = makePage(3, session);
+  const nested = makePage(4, session);
+  const child = makePage(5, session);
+  const disposed: number[] = [];
+  (host as any).automationFactory = (contents: WebContents) => ({
+    call: () => new Promise(() => {}), dispose: () => disposed.push(contents.id),
+  });
+  await command({ type: 'activate', conversationId: 'one' });
+  await command({ type: 'open', id: 'opener' });
+  await command({ type: 'bind', tabId: 'opener', guestId: guest.id });
+  host.adoptPopup(asGuest(guest), makePopup(popup));
+  host.adoptPopup(asGuest(popup), makePopup(nested));
+  host.adoptChildTab(asGuest(nested), asGuest(child), true, () => {});
+  const popupId = host.registry.list(10).find(tab => tab.guestId === popup.id)!.id;
+  const nestedId = host.registry.list(10).find(tab => tab.guestId === nested.id)!.id;
+  const childId = host.registry.list(10).find(tab => tab.guestId === child.id)!.id;
+  const revoke = host.beginInvocation(context);
+  try {
+    const rows = await host.invoke(context, 'tabs.list') as { id: string; openerTabId?: string }[];
+    assert.equal(rows.find(tab => tab.id === nestedId)!.openerTabId, popupId);
+    assert.deepEqual(await host.invoke(context, 'tabs.selected'), { id: childId });
+    await host.invoke(context, 'tabs.close', childId);
+    assert.deepEqual(await host.invoke(context, 'tabs.selected'), { id: 'opener' });
+    const surviving = makePage(6, session);
+    host.adoptChildTab(asGuest(nested), asGuest(surviving), false, () => {});
+    nested.loadURL = () => new Promise(() => {});
+    const pending = [
+      assert.rejects(host.invoke(context, 'snapshot', nestedId), { code: 'tab-closed' }),
+      assert.rejects(host.invoke(context, 'goto', nestedId, ['https://provider.example/slow']), { code: 'tab-closed' }),
+    ];
+    await new Promise(resolve => setImmediate(resolve));
+    const finishClosing = guest.close;
+    guest.close = () => {};
+    await host.invoke(context, 'tabs.close', 'opener');
+    await Promise.all(pending);
+    assert.equal(guest.isDestroyed(), false, 'logical descendants close before a deferred opener destruction');
+    assert.equal(popup.isDestroyed(), true);
+    assert.equal(nested.isDestroyed(), true);
+    assert.equal(surviving.isDestroyed(), false);
+    assert.deepEqual(disposed, [nested.id]);
+    await assert.rejects(host.invoke(context, 'tabs.get', nestedId), { code: 'tab-closed' });
+    finishClosing();
+  } finally { revoke(); host.dispose(); }
+});
+
+test('popup destruction removes its handle and owning window teardown cleans up remaining popup trees', async () => {
+  const { host, guest, embedder, command, context, session } = fixture();
+  await command({ type: 'activate', conversationId: 'one' });
+  await command({ type: 'open', id: 'opener' });
+  await command({ type: 'bind', tabId: 'opener', guestId: guest.id });
+  const [popup, nested, sibling] = [3, 4, 5].map(id => makePage(id, session));
+  host.adoptPopup(asGuest(guest), makePopup(popup));
+  host.adoptPopup(asGuest(popup), makePopup(nested));
+  host.adoptPopup(asGuest(guest), makePopup(sibling));
+  const revoke = host.beginInvocation(context);
+  try {
+    popup.close();
+    assert.equal(nested.isDestroyed(), true);
+    assert.equal(sibling.isDestroyed(), false);
+    assert.deepEqual(host.registry.list(10).map(tab => tab.guestId), [guest.id, sibling.id]);
+    embedder.close();
+    assert.equal(sibling.isDestroyed(), true);
+    assert.deepEqual(host.registry.list(10), []);
+    await assert.rejects(host.invoke(context, 'tabs.list'), { code: 'invocation-ended' });
+  } finally { revoke(); host.dispose(); }
 });
 
 test('cross conversation invocation and invocation forgery are denied',async()=>{

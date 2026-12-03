@@ -79,7 +79,7 @@
 | [requirements/agent-inbox.md](./requirements/agent-inbox.md) | 产品与开发者 | Agent Inbox 与常驻 Agent 需求：定位、阶段状态、关键约束、后续设计决定与验收；第一至第七阶段均已实现。 |
 | [requirements/resident-agent-autonomy.md](./requirements/resident-agent-autonomy.md) | 产品与开发者 | Resident Agent autonomy requirements: task results, follow-ups, and event-driven notifications are implemented in P1–P2; P3–P5 remain planned. |
 | [requirements/browser-annotations.md](./requirements/browser-annotations.md) | 产品与开发者 | 浏览器元素批注需求：在内置浏览器点选元素写批注，与“选中文字回复”共用卡片，随下一轮消息发送；P0–P2 分期、安全限制与验收；P0、框架源码定位与 Agent 读取复核已实现。 |
-| [requirements/browser-use-input-gaps.md](./requirements/browser-use-input-gaps.md) | 产品与开发者 | Browser Use 鼠标输入与调试能力差距：对标 Codex 内置浏览器，列出缺失的坐标点击、双击、悬停、路径拖拽、滚轮，静默忽略的点击选项，快照控件语义问题，以及 P0–P2 分期与验收；P0 已实现，P1 及以后尚未实现。 |
+| [requirements/browser-use-input-gaps.md](./requirements/browser-use-input-gaps.md) | Product and engineering | Browser Use input and diagnostics roadmap: P0 mouse and page semantics, P1 screenshots, popups, dialogs, downloads, networking and performance are implemented. P2 remains open. |
 | [requirements/competitive-gap-analysis.md](./requirements/competitive-gap-analysis.md) | 产品与开发者 | 竞品差距与新功能构想：对比 Codex、Claude Code、ZCode 缺失的能力，并按优先级列出构想；Historical proposal; Hooks implementation is documented separately. |
 
 ### 界面与设计参考
@@ -93,7 +93,7 @@
 
 | 文档 | 受众 | 内容 |
 | --- | --- | --- |
-| [internal/browser-use-validation.md](./internal/browser-use-validation.md) | 开发者 | 内置 Browser Use 的验证记录（2026-10-03）：定向测试、受影响系统回归与真实 Electron 检查的结果。 |
+| [internal/browser-use-validation.md](./internal/browser-use-validation.md) | 开发者 | Built-in Browser Use validation: the original Electron checks and the 2026-12-03 P1 workflow, isolation and diagnostics results. |
 
 ## 目录结构
 

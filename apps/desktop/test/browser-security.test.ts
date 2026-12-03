@@ -76,8 +76,14 @@ describe("manual browser main-process isolation", () => {
   });
   it("secures real popup creation, nested windows and blank children before navigation", () => {
     const embedder = new EventEmitter(); const guest = new Page(); const popups: Popup[] = [];
+    const openers: WebContents[] = [];
     registerUiBrowserSecurity(embedder as unknown as WebContents, undefined, options => {
       const popup = new Popup(options); popups.push(popup); return popup as unknown as BrowserWindow;
+    }, undefined, (opener, popup) => {
+      openers.push(opener);
+      assert.equal(popup, popups.at(-1));
+      assert.equal(isUiBrowserContents(popup.webContents), true);
+      assert.deepEqual((popup.webContents as unknown as Page).loads, []);
     });
     embedder.emit("did-attach-webview", {}, guest);
     for (const url of ["file:///tmp/private", "javascript:alert(1)", "data:text/html,hello", "vela://command"]) {
@@ -108,6 +114,7 @@ describe("manual browser main-process isolation", () => {
     const title = cancellable(); child.emit("page-title-updated", title); assert.equal(title.prevented, true);
     const nested = child.handler({ url: "https://example.com" }).createWindow({});
     assert.equal(nested.session, guest.session);
+    assert.deepEqual(openers, [guest, child]);
     guest.destroy(); assert.equal(child.isDestroyed(), true); assert.equal(nested.isDestroyed(), true);
     assert.equal(isUiBrowserContents(child), false);
   });
@@ -151,6 +158,20 @@ describe("manual browser main-process isolation", () => {
     assert.equal(guest.handler({ url: "file:///blocked", disposition: "background-tab" }).action, "deny");
     guest.destroy();
     assert.equal(nativeChild.isDestroyed(), false);
+  });
+  it("destroys a popup if trusted registration fails without starting deferred navigation", () => {
+    const embedder = new EventEmitter(); const guest = new Page(); const popups: Popup[] = [];
+    registerUiBrowserSecurity(embedder as unknown as WebContents, undefined, options => {
+      const popup = new Popup(options); popups.push(popup); return popup as unknown as BrowserWindow;
+    }, undefined, () => { throw new Error("registration failed"); });
+    embedder.emit("did-attach-webview", {}, guest);
+    for (let index = 0; index < 9; index++) {
+      const response = guest.handler({ url: "https://example.com" });
+      assert.equal(response.action, "allow");
+      assert.throws(() => response.createWindow({}), /registration failed/);
+      assert.equal(popups[index].isDestroyed(), true);
+      assert.deepEqual(popups[index].webContents.loads, []);
+    }
   });
   it("bounds each popup tree and releases slots on closure; embedder closure cleans up", () => {
     const embedder = new EventEmitter(); const guest = new Page(); const popups: Popup[] = [];

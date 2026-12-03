@@ -7,6 +7,8 @@ import { app, BrowserWindow, session, webContents, ipcMain, nativeImage } from '
 import { BrowserHost } from '../src/main/browser-host';
 import { BrowserCdp } from '../src/main/browser-cdp';
 import { BrowserReplManager } from '../src/main/browser-repl';
+import { runBrowserDownloadsSmoke, serveBrowserDownloadsFixture } from './browser-downloads-electron-fixture';
+import { runBrowserWorkflowSmoke, serveBrowserWorkflowFixture } from './browser-workflow-electron-fixture';
 const temporary = process.env.VELA_SMOKE_TEMP!;
 app.setPath('userData', join(temporary, 'electron'));
 app.commandLine.appendSwitch('site-per-process');
@@ -22,6 +24,7 @@ writeFileSync(source, 'window.fixtureVersion="one";document.querySelector("#hmr"
 const viewportColors = { background: [200, 40, 200], button: [24, 208, 24] };
 let base = '';
 const server = createServer((req, res) => {
+  if (serveBrowserDownloadsFixture(req, res) || serveBrowserWorkflowFixture(req, res)) return;
   if (req.url === '/fail') { req.socket.destroy(); return; }
   if (req.url === '/events') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
@@ -394,6 +397,9 @@ async function run() {
   assert.deepEqual(await readViewport('otherViewportTab'), otherNatural, 'reset does not affect the other tab');
   await viewportRun(`await browser.tabs.close(otherViewportTab.id);`);
   console.log('PASS viewport responsive layout/screenshot/input/validation/isolation/latest natural reset');
+  await runBrowserWorkflowSmoke(execute, base);
+  await runBrowserDownloadsSmoke(execute, base);
+  console.log('PASS managed download redirect, local file contents and cleanup');
   const pending = execute(`await tab.evaluate('new Promise(()=>{})')`);
   await pause(100); const closeStart = Date.now();
   await command({ type: 'close', tabId: 'manual' });

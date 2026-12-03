@@ -1,10 +1,11 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import type { WebContents, Session } from 'electron';
+import type { BrowserWindow, WebContents, Session } from 'electron';
 import type { BrowserAgentAction, BrowserAnnotationImages, BrowserNativeBounds, BrowserUiCommand, BrowserViewportSize, BrowserWindowState } from '../../../../packages/shared/src/browser';
 import type { AgentAnnotationListing, AgentAnnotationReview } from '../../../../packages/shared/src/browser-annotation';
 import { isFaviconUrl, isUiBrowserUrl } from '../browser-policy';
 import { BrowserAnnotations, type AnnotationBackend } from './browser-annotations';
-import { BrowserHostError, BrowserSessionRegistry, type BrowserRecord } from './browser-session-registry';
+import { BrowserDownloads } from './browser-downloads';
+import { BrowserHostError, BrowserSessionRegistry, isClaimableManualTab, type BrowserRecord } from './browser-session-registry';
 
 export interface BrowserInvocation {
   windowId: number; conversationId: string; agentId: string; turnId: string; invocationId: string; signal?: AbortSignal;
@@ -23,7 +24,7 @@ interface NativeSurface {
   viewportManaged?: boolean;
 }
 interface GuestEntry {
-  guest: WebContents; windowId: number; tabId: string | null; native?: NativeSurface; dispose?: () => void; automation?: Automation;
+  guest: WebContents; windowId: number; tabId: string | null; native?: NativeSurface; popup?: BrowserWindow; dispose?: () => void; automation?: Automation;
 }
 const maxNativeTabsPerWindow = 8;
 const maxPlacementDip = 16384;
@@ -40,6 +41,7 @@ export class BrowserHost {
   private readonly listeners = new Set<(windowId: number, state: BrowserWindowState) => void>();
   private readonly cursors = new Map<string, { invocationId: string; timer: ReturnType<typeof setTimeout> }>();
   private cursorSequence = 0;
+  private downloads?: BrowserDownloads;
   private readonly annotations = new BrowserAnnotations({
     backend: tab => {
       const entry = tab.guestId === null ? undefined : this.guests.get(tab.guestId);
@@ -69,11 +71,11 @@ export class BrowserHost {
     this.trackGuest({ guest, windowId, tabId: null });
   }
   canOpenChildTab(opener: WebContents): boolean {
-    const source = this.childTabSource(opener);
+    const source = this.boundPageSource(opener);
     return !!source && this.hasNativeCapacity(source.windowId);
   }
   adoptChildTab(opener: WebContents, child: WebContents, foreground: boolean, place: NativeSurface['place']): void {
-    const source = this.childTabSource(opener);
+    const source = this.boundPageSource(opener);
     if (!source) throw new BrowserHostError('invalid-opener', 'The browser opener is not bound to a live tab');
     if (!this.hasNativeCapacity(source.windowId)) throw new BrowserHostError('native-tab-limit', 'Too many browser-created tabs in this window');
     if (child.isDestroyed() || child.session !== this.browserSession || this.guests.has(child.id) || this.liveNativeChildren.has(child) ||
@@ -81,6 +83,12 @@ export class BrowserHost {
       throw new BrowserHostError('invalid-child', 'The browser child is already owned or has an invalid partition');
     }
     const win = this.window(source.windowId);
+    let panelOpener = source;
+    while (panelOpener.popupOpenerId !== undefined) {
+      const origin = this.registry.list(source.windowId).find(tab => tab.id === panelOpener.popupOpenerId);
+      if (!origin || origin.guestId === null) throw new BrowserHostError('invalid-opener', 'The browser opener is no longer bound to a live tab');
+      panelOpener = origin;
+    }
     place(null);
     const tab = this.registry.create(source.windowId, source.conversationId, undefined, undefined, win.viewport);
     tab.nativeView = true;
@@ -89,16 +97,33 @@ export class BrowserHost {
     this.liveNativeChildren.set(child, tab.windowId);
     const entry: GuestEntry = {
       guest: child, windowId: tab.windowId, tabId: null,
-      native: { openerTabId: source.id, openerGuestId: opener.id, place: placeChild, placement: null, focused: false },
+      native: { openerTabId: panelOpener.id, openerGuestId: panelOpener.guestId!, place: placeChild, placement: null, focused: false },
     };
     this.trackGuest(entry);
     this.bindGuest(tab, entry);
     if (foreground && win.conversationId === tab.conversationId) this.selectAndRequestFocus(win, tab);
     this.publish(tab.windowId);
   }
+  adoptPopup(opener: WebContents, popup: BrowserWindow): void {
+    const source = this.boundPageSource(opener);
+    if (!source) return;
+    if (popup.isDestroyed()) throw new BrowserHostError('invalid-popup', 'Popup has already been closed');
+    const guest = popup.webContents;
+    if (guest.isDestroyed() || guest === opener || guest.session !== this.browserSession || this.guests.has(guest.id) ||
+      this.liveNativeChildren.has(guest) || [...this.windows.values()].some(win => win.embedder === guest)) {
+      throw new BrowserHostError('invalid-popup', 'Popup is already owned or has an invalid partition');
+    }
+    const tab = this.registry.create(source.windowId, source.conversationId);
+    tab.popupOpenerId = source.id;
+    this.tabSignals.set(tab.id, new AbortController());
+    const entry: GuestEntry = { guest, windowId: tab.windowId, tabId: null, popup };
+    this.trackGuest(entry);
+    this.bindGuest(tab, entry);
+  }
   state(windowId: number): BrowserWindowState {
     const win = this.window(windowId);
-    return { tabs: this.registry.list(windowId).map(({windowId: _w, guestId, generation: _n, ...tab}) => {
+    return { tabs: this.registry.list(windowId).filter(tab => tab.popupOpenerId === undefined)
+      .map(({windowId: _w, guestId, generation: _n, popupOpenerId: _popup, ...tab}) => {
         const annotation = this.annotations.state(tab.id);
         if (tab.viewportOverride && guestId !== null) {
           const guest = this.guests.get(guestId)?.guest;
@@ -186,8 +211,9 @@ export class BrowserHost {
     const execute = async () => {
       guard();
       if (method === 'tabs.list') return this.registry.list(context.windowId)
-        .filter(tab => tab.conversationId === context.conversationId || (tab.conversationId === null && !tab.nativeView))
-        .map(({ id, url, title }) => ({ id, url, title }));
+        .filter(tab => tab.conversationId === context.conversationId || isClaimableManualTab(tab))
+        .map(({ id, url, title, popupOpenerId }) => popupOpenerId === undefined ? { id, url, title }
+          : { id, url, title, kind: 'popup', openerTabId: popupOpenerId });
       if (method === 'tabs.open') {
         const tab = this.open(context.windowId,context.conversationId,String(args[0] ?? 'about:blank'));
         this.focus(context,tab); return {id:tab.id};
@@ -202,26 +228,44 @@ export class BrowserHost {
         this.publish(context.windowId);
         return {id:selected.id};
       }
-      const tab = this.getTab(tabId ?? String(args[0] ?? ''), context.windowId, context.conversationId);
+      const tab = this.getTab(tabId ?? String(args[0] ?? ''), context.windowId, context.conversationId, true);
+      const isPopup = tab.popupOpenerId !== undefined;
       if (method === 'tabs.get') { this.publish(context.windowId); return {id:tab.id}; }
-      if (method === 'tabs.select') { win.selected[context.conversationId] = tab.id; this.focus(context,tab); return {id:tab.id}; }
+      if (method === 'tabs.select') {
+        if (isPopup) throw new BrowserHostError('not-panel-tab', 'Popup windows cannot be selected in the Browser Panel');
+        win.selected[context.conversationId] = tab.id; this.focus(context,tab); return {id:tab.id};
+      }
       if (method === 'tabs.close') { this.closeTab(tab); return; }
       if (method === 'url') return tab.url;
       if (method === 'title') return tab.title;
       const resizing = method === 'viewport.set' || method === 'viewport.reset';
+      if (isPopup && resizing) throw new BrowserHostError('not-panel-tab', 'Viewport overrides are only available for Browser Panel tabs');
       const viewport = resizing ? parseViewport(method, args, frameId) : undefined;
       const guest = await this.waitGuest(tab,entry.abort.signal);
       guard(); const generation = tab.generation;
-      if (['goto','back','forward','reload'].includes(method)) return this.navigation(tab,method, args[0] as string);
-      if (!resizing && !['snapshot','click','dblclick','hover','mouse.click','mouse.dblclick','mouse.move','mouse.wheel','mouse.drag','fill','type','press','selectOption','check','uncheck','state','waitFor','scroll','screenshot','evaluate','console','network','query','frame'].includes(method)) throw new BrowserHostError('unsupported-method', 'Unsupported Browser Client method');
+      const closeSignal = this.tabSignals.get(tab.id)?.signal;
+      if (!closeSignal || guest.guest.isDestroyed()) throw new BrowserHostError('tab-closed', 'Page closed');
+      if (['goto','back','forward','reload'].includes(method)) {
+        const navigating = this.navigation(tab,method, args[0] as string);
+        return isPopup ? this.cancellable(navigating,closeSignal,'tab-closed') : navigating;
+      }
+      if (method === 'downloads.list' || method === 'downloads.arm' || method === 'downloads.waitFor') {
+        const maxArgs = method === 'downloads.list' ? 0 : method === 'downloads.arm' ? 1 : 2;
+        if (frameId !== undefined || args.length > maxArgs || (method === 'downloads.waitFor' && typeof args[0] !== 'string')) throw new BrowserHostError('INVALID_ARGUMENT', `Invalid tab or arguments for ${method}`);
+        const downloads = this.downloads ??= new BrowserDownloads(this.browserSession);
+        if (method === 'downloads.list') return downloads.list(tab.id, guest.guest);
+        if (method === 'downloads.arm') return downloads.arm(tab.id, guest.guest, args[0], entry.abort.signal);
+        return downloads.waitFor(tab.id, guest.guest, args[0] as string, args[1], entry.abort.signal);
+      }
+      if (!resizing && !['snapshot','click','dblclick','hover','mouse.click','mouse.dblclick','mouse.move','mouse.wheel','mouse.drag','fill','type','press','selectOption','check','uncheck','state','waitFor','scroll','screenshot','evaluate','console','network','query','frame',
+        'dialogs.current','dialogs.waitFor','dialogs.accept','dialogs.dismiss','dialogs.armPrompt','dialogs.finishPrompt','diagnostics.layout','performance.trace'].includes(method)) throw new BrowserHostError('unsupported-method', 'Unsupported Browser Client method');
       guest.automation ??= this.automationFactory(guest.guest);
-      const closeSignal = this.tabSignals.get(tab.id)!.signal;
       let result: unknown;
       try {
         if (!resizing && guest.native?.viewportManaged) await this.syncNativeMetrics(tab, guest, entry.abort.signal);
         const operation = resizing
           ? this.resizeViewport(tab, guest, viewport, AbortSignal.any([entry.abort.signal, closeSignal]))
-          : guest.automation.call(method,args,frameId,entry.abort.signal, action => {
+          : guest.automation.call(method,args,frameId,entry.abort.signal, isPopup ? undefined : action => {
             // Adapter callbacks are scoped to this capability and page generation.
             if (entry.abort.signal.aborted || closeSignal.aborted || generation !== tab.generation) return;
             if (!['click','dblclick','hover','mouse.click','mouse.dblclick','mouse.move','mouse.wheel','mouse.drag','fill','type','press','selectOption','check','uncheck','scroll'].includes(method)) return;
@@ -237,7 +281,7 @@ export class BrowserHost {
       }
       guard();
       if (this.registry.list(context.windowId).find(t=>t.id===tab.id) !== tab || guest.guest.isDestroyed()) throw new BrowserHostError('tab-closed','Page was closed during the operation');
-      if (!resizing && generation !== tab.generation && !['click','dblclick','hover','mouse.click','mouse.dblclick','mouse.move','mouse.wheel','mouse.drag','check','uncheck','waitFor','press','snapshot'].includes(method)) throw new BrowserHostError('page-changed','Page navigated during the operation');
+      if (!resizing && generation !== tab.generation && !['click','dblclick','hover','mouse.click','mouse.dblclick','mouse.move','mouse.wheel','mouse.drag','check','uncheck','waitFor','press','snapshot','dialogs.waitFor','dialogs.accept','dialogs.dismiss'].includes(method)) throw new BrowserHostError('page-changed','Page navigated during the operation');
       return result;
     };
     return this.cancellable(execute(),entry.abort.signal);
@@ -282,8 +326,8 @@ export class BrowserHost {
     for (const tab of this.registry.list(windowId)) this.closeTab(tab);
     for (const [id,entry] of this.guests) if (entry.windowId === windowId) this.releaseGuest(id, entry);
   }
-  dispose(): void { for(const id of [...this.windows.keys()]) this.closeWindow(id); this.listeners.clear(); this.annotations.dispose(); }
-  private childTabSource(opener: WebContents): BrowserRecord | undefined {
+  dispose(): void { for(const id of [...this.windows.keys()]) this.closeWindow(id); this.listeners.clear(); this.annotations.dispose(); this.downloads?.dispose(); }
+  private boundPageSource(opener: WebContents): BrowserRecord | undefined {
     if (opener.isDestroyed()) return;
     const entry = this.guests.get(opener.id);
     if (!entry || entry.guest !== opener || entry.tabId === null) return;
@@ -318,10 +362,12 @@ export class BrowserHost {
       catch {}
       if (!entry.guest.isDestroyed()) entry.guest.close();
     }
+    if (entry.popup && !entry.guest.isDestroyed() && !entry.popup.isDestroyed()) entry.popup.destroy();
   }
-  private getTab(tabId: string, windowId: number, conversationId: string | null): BrowserRecord {
-    const native = this.registry.list(windowId, null).some(tab => tab.id === tabId && tab.nativeView);
-    return this.registry.get(tabId, windowId, conversationId, !native);
+  private getTab(tabId: string, windowId: number, conversationId: string | null, includePopups = false): BrowserRecord {
+    const tab = this.registry.get(tabId, windowId, conversationId, true);
+    if (!includePopups && tab.popupOpenerId !== undefined) throw new BrowserHostError('not-panel-tab', 'Popup windows are not Browser Panel tabs');
+    return tab;
   }
   private async placeNative(windowId: number, win: WindowEntry, { tabId, bounds }: Extract<BrowserUiCommand, { type: 'place-native' }>): Promise<void> {
     const tab = this.registry.list(windowId).find(tab => tab.id === tabId);
@@ -426,7 +472,7 @@ export class BrowserHost {
   private bind(tab: BrowserRecord, guestId: number): void {
     const entry=this.guests.get(guestId);
     if(!entry||entry.windowId!==tab.windowId||entry.guest.isDestroyed()) throw new BrowserHostError('invalid-guest','Guest is not registered to this window');
-    if (tab.nativeView || entry.native) throw new BrowserHostError('invalid-guest', 'Native tabs are bound by the host');
+    if (tab.nativeView || entry.native || entry.popup) throw new BrowserHostError('invalid-guest', 'Native tabs are bound by the host');
     if(tab.guestId!==null||entry.tabId!==null) {
       if(tab.guestId===guestId&&entry.tabId===tab.id) return;
       throw new BrowserHostError('duplicate-binding','Page is already bound');
@@ -494,15 +540,18 @@ export class BrowserHost {
     }
   }
   private closeTab(tab:BrowserRecord):void{
+    if (!this.registry.removeRecord(tab)) return;
     const conversationKey = tab.conversationId ?? '';
     const wasSelected = this.windows.get(tab.windowId)?.selected[conversationKey] === tab.id;
     this.clearCursor(tab);
     this.annotations.close(tab);
-    tab.generation++;this.tabSignals.get(tab.id)?.abort();this.tabSignals.delete(tab.id);this.navigationEpoch.delete(tab.id);this.registry.remove(tab.id);
+    this.downloads?.closeTab(tab.id);
+    tab.generation++;this.tabSignals.get(tab.id)?.abort();this.tabSignals.delete(tab.id);this.navigationEpoch.delete(tab.id);
+    for (const child of this.registry.list(tab.windowId)) if (child.popupOpenerId === tab.id) this.closeTab(child);
     const guest=tab.guestId===null?null:this.guests.get(tab.guestId);
     if (guest && tab.guestId !== null) {
       this.releaseGuest(tab.guestId, guest);
-      if (!guest.native && !guest.guest.isDestroyed()) guest.guest.close();
+      if (!guest.native && !guest.popup && !guest.guest.isDestroyed()) guest.guest.close();
     }
     const win = this.windows.get(tab.windowId);
     if (win) {

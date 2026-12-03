@@ -23,7 +23,8 @@ function isolatedPreferences(): WebPreferences {
 
 /** Only the local workbench may attach guests. Remote pages get no Vela preload or IPC. */
 export function registerUiBrowserSecurity(embedder: WebContents, onGuest?: (guest: WebContents) => void,
-  createPopup?: (options: PopupOptions) => BrowserWindow, tabs?: BrowserChildTabs): void {
+  createPopup?: (options: PopupOptions) => BrowserWindow, tabs?: BrowserChildTabs,
+  onPopup?: (opener: WebContents, popup: BrowserWindow) => void): void {
   const windowPopups = new Set<BrowserWindow>();
   embedder.once("destroyed", () => {
     for (const popup of windowPopups) if (!popup.isDestroyed()) popup.destroy();
@@ -37,7 +38,7 @@ export function registerUiBrowserSecurity(embedder: WebContents, onGuest?: (gues
     Object.assign(preferences, isolatedPreferences());
   });
 
-  const securePage = (page: WebContents, owner: WebContents, popups: Set<BrowserWindow>) => {
+  const securePage = (page: WebContents, popups: Set<BrowserWindow>) => {
     browserContents.add(page);
     page.on("will-frame-navigate", (event) => {
       if (!isUiBrowserUrl(event.url)) event.preventDefault();
@@ -53,7 +54,7 @@ export function registerUiBrowserSecurity(embedder: WebContents, onGuest?: (gues
     page.setWindowOpenHandler(({ url, disposition, referrer, postBody }) => {
       if (!isUiBrowserUrl(url)) return { action: "deny" };
       const inTab = disposition === "foreground-tab" || disposition === "background-tab" || disposition === "default";
-      if (inTab ? !tabs?.canOpen(owner) : disposition !== "new-window" || !createPopup || popups.size >= 8) return { action: "deny" };
+      if (inTab ? !tabs?.canOpen(page) : disposition !== "new-window" || !createPopup || popups.size >= 8) return { action: "deny" };
       return { action: "allow", outlivesOpener: inTab,
         overrideBrowserWindowOptions: { webPreferences: { ...isolatedPreferences(), session: page.session } },
         createWindow: (options) => {
@@ -64,8 +65,8 @@ export function registerUiBrowserSecurity(embedder: WebContents, onGuest?: (gues
           } };
           let child: WebContents;
           if (inTab) {
-            child = tabs!.create(owner, safeOptions, disposition !== "background-tab");
-            securePage(child, child, new Set());
+            child = tabs!.create(page, safeOptions, disposition !== "background-tab");
+            securePage(child, new Set());
           } else {
             const size = (value: number | undefined, fallback: number) =>
               Number.isFinite(value) ? Math.max(320, Math.min(1200, value!)) : fallback;
@@ -75,7 +76,7 @@ export function registerUiBrowserSecurity(embedder: WebContents, onGuest?: (gues
             popup.once("closed", () => { children.delete(popup); popups.delete(popup); windowPopups.delete(popup); });
             popup.setMenu(null);
             child = popup.webContents;
-            securePage(child, owner, popups);
+            securePage(child, popups);
             const updateTitle = () => {
               if (popup.isDestroyed()) return;
               const address = child.getURL();
@@ -83,6 +84,8 @@ export function registerUiBrowserSecurity(embedder: WebContents, onGuest?: (gues
             };
             child.on("did-navigate", updateTitle);
             child.on("page-title-updated", (event) => { event.preventDefault(); updateTitle(); });
+            try { onPopup?.(page, popup); }
+            catch (error) { if (!popup.isDestroyed()) popup.destroy(); throw error; }
           }
           if (!nativeChild) {
             void child.loadURL(url, { httpReferrer: referrer,
@@ -96,7 +99,7 @@ export function registerUiBrowserSecurity(embedder: WebContents, onGuest?: (gues
     });
   };
   embedder.on("did-attach-webview", (_event, guest) => {
-    securePage(guest, guest, new Set());
+    securePage(guest, new Set());
     onGuest?.(guest);
   });
 }

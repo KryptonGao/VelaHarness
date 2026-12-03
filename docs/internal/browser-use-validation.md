@@ -68,9 +68,21 @@ The smoke fixtures exercise services directly without a live model provider.
 Runtime/tool-policy, permission modes, Goal invalidation and restored image/error
 history are covered by their automated tests. Accessibility names are a
 DOM-derived approximation; closed Shadow DOM, perspective iframe transforms,
-response bodies and upload/download orchestration retain the documented
-first-release limitations. Popup authorization is now covered by
+response bodies and upload/download orchestration were first-release limitations. For the current scoped download and diagnostic APIs, see [Browser Panel and Browser Use](../features/browser.md#screenshots-and-end-to-end-workflows). Popup authorization is now covered by
 `browser-auth-electron-smoke.mjs`, including cross-origin opener callbacks,
 POST bodies and popup cleanup. Its virtual authenticator validates WebAuthn
 plumbing and account selection; real Touch ID still requires a signed,
 provisioned build and hardware validation.
+
+## P1 workflows and diagnostics — 2026-12-03
+
+`pnpm test` (repository typecheck and unit tests) and `pnpm build` passed. The focused desktop suites passed 174 browser tests and 19 REPL tests. Four Electron fixtures passed on macOS arm64:
+
+| Fixture | Observed result |
+| --- | --- |
+| `browser-use-electron-smoke.mjs` | Correct PNG dimensions and offscreen pixels without changing scroll position; alert/confirm outcomes; one-shot prompt text, cancellation and restoration; redirected CSV contents read from the managed path and removed on close; network and frame diagnostics from the owning tab. |
+| `browser-auth-electron-smoke.mjs` | Owned native popup discovery, input, OAuth messaging and closure, nested cleanup and navigation restrictions. |
+| `browser-electron-smoke.mjs` | The actual Panel retained navigation, guest ownership, viewport sizing and manual login state. |
+| `browser-annotation-electron-smoke.mjs` | Existing annotation picking, masked crops, frame support and Before/After review still worked. |
+
+The P1 tests used local fixtures and the built desktop worker. They did not use a live OAuth provider, test physical passkey hardware or package a release.

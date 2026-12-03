@@ -6,6 +6,10 @@ import { normalizeElementSource, sensitiveAutocompleteSource } from "../../../..
 import type { AnnotationRect, AnnotationViewport, BrowserAnnotationImage, ElementDescription } from "../../../../packages/shared/src/browser-annotation";
 
 import { BrowserCdpError } from "./browser-cdp-error";
+import { BrowserDialogs, PromptAnswers } from "./browser-dialogs";
+import { captureScreenshot, pngScreenshot } from "./browser-screenshot";
+import { BrowserNetworkDiagnostics } from "./browser-network-diagnostics";
+import { BrowserPerformanceTrace, getLayoutDiagnostic } from "./browser-performance-diagnostics";
 import {
   MODIFIER_FLAGS, MOUSE_BUTTONS, checkArgCount, checkOptions, interpolatePath, parseButton, parseClickCount, parseDragPath, parseDragSteps,
   parseModifiers, parsePoint, parsePosition, parseTimeout, parseWheelDelta, type MouseButton, type Point,
@@ -445,8 +449,9 @@ export class BrowserCdp {
   private generation = 0;
   private frames = new Map<string, Frame>();
   private logs: Entry[] = [];
-  private requests: Entry[] = [];
   private cursor = 0;
+  private networkDiagnostics = new BrowserNetworkDiagnostics(() => ++this.cursor);
+  private performanceTrace = new BrowserPerformanceTrace();
   readonly collectedAt = Date.now();
   private pending = new Set<(error: Error) => void>();
   private contexts = new Map<string, number>();
@@ -457,7 +462,10 @@ export class BrowserCdp {
   private annotationMode = false;
   private annotationListener: ((hit: AnnotationHit) => void) | null = null;
   private domReady = new Set<string>();
-  private mainContexts = new Map<string, { id: number; frameId: string; session?: string }>();
+  private screenshotInProgress = false;
+  private dialogs = new BrowserDialogs();
+  private promptAnswers = new PromptAnswers();
+  private mainContexts = new Map<string, { id: number; uniqueId?: string; frameId: string; session?: string }>();
   private contextKey(frameId: string, session?: string) { return JSON.stringify([session || "", frameId]); }
   constructor(private guest: WebContents) {
     this.debuggerApi = guest.debugger;
@@ -465,7 +473,13 @@ export class BrowserCdp {
     this.debuggerApi.on("detach", this.detached); this.debuggerApi.on("message", this.message);
     this.ready = this.initialize(); this.ready.catch(() => {});
   }
-  private fail(code: string, message: string) { if (!this.dead) { this.dead = new BrowserCdpError(code, message); for (const reject of this.pending) reject(this.dead); } }
+  private fail(code: string, message: string) {
+    if (this.dead) return;
+    this.performanceTrace.close(code === "CDP_DISPOSED");
+    this.dead = new BrowserCdpError(code, message);
+    this.networkDiagnostics.clear();
+    for (const reject of this.pending) reject(this.dead);
+  }
   private destroyed = () => this.fail("PAGE_DESTROYED", "Browser guest was destroyed");
   private crashed = () => this.fail("RENDERER_CRASHED", "Browser renderer crashed");
   private detached = () => this.fail("CDP_DETACHED", "Browser debugger detached");
@@ -505,13 +519,17 @@ export class BrowserCdp {
   private message = (_event: unknown, method: string, p: any, session?: string) => {
     if (this.dead) return;
     session = session || undefined;
-    if (method === "Target.attachedToTarget" && p.targetInfo.type === "iframe") {
+    if (!session || this.sessionReady.has(session)) this.dialogs.event(method, p, session);
+    if (method === "Target.attachedToTarget" && p.targetInfo.type === "iframe" && (!session || this.sessionReady.has(session))) {
       const id = p.targetInfo.targetId; this.contexts.delete(id); this.frames.set(id, { ...this.frames.get(id), id, parentId: p.targetInfo.parentFrameId || this.frames.get(id)?.parentId || [...this.frames.values()].find(f => f.session === session && !f.parentId)?.id, url: p.targetInfo.url, session: p.sessionId });
       const ready = this.invocation.run(undefined, () => this.enable(p.sessionId));
       this.sessionReady.set(p.sessionId, ready);
       void ready.catch(() => {});
       if (this.annotationMode) void ready.then(() => this.armInspect(p.sessionId)).catch(() => {});
-    } else if (method === "Target.detachedFromTarget") { for (const [id, f] of this.frames) if (f.session === p.sessionId) { this.frames.delete(id); this.contexts.delete(id); this.mainContexts.delete(this.contextKey(id, p.sessionId)); } }
+    } else if (method === "Target.detachedFromTarget") {
+      if (this.sessionReady.delete(p.sessionId)) this.networkDiagnostics.detach(p.sessionId);
+      for (const [id, f] of this.frames) if (f.session === p.sessionId) { this.frames.delete(id); this.contexts.delete(id); this.mainContexts.delete(this.contextKey(id, p.sessionId)); }
+    }
     else if (method === "Page.frameAttached") {
       this.frames.set(p.frameId, { url: "", ...this.frames.get(p.frameId), id: p.frameId, parentId: p.parentFrameId, session });
     }
@@ -519,6 +537,7 @@ export class BrowserCdp {
       if (this.annotationMode && typeof p.backendNodeId === "number") this.annotationListener?.({ session, backendNodeId: p.backendNodeId });
     }
     else if (method === "Page.frameNavigated") {
+      if (!session && !p.frame.parentId) this.performanceTrace.invalidate();
       this.generation++; this.contexts.delete(p.frame.id);
       if (this.annotationMode && !p.frame.parentId && !session) void this.armInspect(undefined).catch(() => {});
       const previous = this.frames.get(p.frame.id);
@@ -528,26 +547,22 @@ export class BrowserCdp {
     else if (method === "Page.frameDetached") { this.frames.delete(p.frameId); this.contexts.delete(p.frameId); this.mainContexts.delete(this.contextKey(p.frameId, session)); this.generation++; }
     else if (method === "Runtime.executionContextCreated") {
       const context = p.context; const aux = context.auxData;
-      if (aux?.isDefault && aux.frameId) this.mainContexts.set(this.contextKey(aux.frameId, session), { id: context.id, frameId: aux.frameId, session });
+      if (!session) this.performanceTrace.contextCreated(context);
+      if (aux?.isDefault && aux.frameId) this.mainContexts.set(this.contextKey(aux.frameId, session), { id: context.id, uniqueId: context.uniqueId, frameId: aux.frameId, session });
     }
     else if (method === "Runtime.executionContextDestroyed") {
+      if (!session && typeof p.executionContextId === "number") this.performanceTrace.invalidate(p.executionContextId);
       for (const [key, context] of this.mainContexts) if (context.session === session && context.id === p.executionContextId) this.mainContexts.delete(key);
     }
     else if (method === "Runtime.executionContextsCleared") {
+      if (!session) this.performanceTrace.invalidate();
       this.generation++;
       for (const f of this.frames.values()) if (f.session === session) this.contexts.delete(f.id);
       for (const [key, context] of this.mainContexts) if (context.session === session) this.mainContexts.delete(key);
     }
     else if (method === "Runtime.consoleAPICalled") this.record(this.logs, { type: p.type, args: p.args.map((a: any) => a.value ?? a.description), timestamp: p.timestamp, session });
     else if (method === "Runtime.exceptionThrown") this.record(this.logs, { type: "exception", message: p.exceptionDetails.exception?.description || p.exceptionDetails.text, timestamp: p.timestamp, session });
-    else if (method === "Network.requestWillBeSent") this.record(this.requests, { requestId: p.requestId, session, method: p.request.method, url: p.request.url, type: p.type, startedAt: p.timestamp });
-    else if (method.startsWith("Network.")) {
-      const row = [...this.requests].reverse().find(r => r.requestId === p.requestId && r.session === session);
-      if (!row) return;
-      if (method === "Network.responseReceived") Object.assign(row, { status: p.response.status, type: p.type });
-      if (method === "Network.loadingFinished" || method === "Network.loadingFailed") Object.assign(row, { duration: (p.timestamp - row.startedAt) * 1000, failure: p.errorText });
-      row.cursor = ++this.cursor; row.collectedAt = Date.now();
-    }
+    else if (method.startsWith("Network.") && (!session || this.sessionReady.has(session))) this.networkDiagnostics.message(method, p, session);
   };
   private frame(id?: string): Frame {
     const frame = id ? this.frames.get(id) : [...this.frames.values()].find(f => !f.parentId && !f.session);
@@ -641,8 +656,37 @@ export class BrowserCdp {
   }
   private async callActive(method: string, args: any[], frameId?: string): Promise<any> {
     this.checkActive();
-    if (method === "console" || method === "network") { const options = args[0] || {}; const list = method === "console" ? this.logs : this.requests; return { collectedAt: this.collectedAt, cursor: this.cursor, entries: list.filter(e => e.cursor > (options.since || 0)).slice(-Math.max(1, Math.min(500, options.limit || 100))).map(e => ({ ...e })) }; }
-    if (method === "screenshot") { const { data } = await this.send("Page.captureScreenshot", { format: "png", fromSurface: true }); const bytes = Buffer.from(data, "base64"); if (bytes.length < 24 || bytes.toString("hex", 0, 8) !== "89504e470d0a1a0a") throw new BrowserCdpError("INVALID_SCREENSHOT", "CDP returned invalid PNG"); return { data, mimeType: "image/png", width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) }; }
+    if (method === "console") { const options = args[0] || {}; return { collectedAt: this.collectedAt, cursor: this.cursor, entries: this.logs.filter(e => e.cursor > (options.since || 0)).slice(-Math.max(1, Math.min(500, options.limit || 100))).map(e => ({ ...e })) }; }
+    if (method === "network") return { collectedAt: this.collectedAt, cursor: this.cursor, entries: this.networkDiagnostics.entries(args[0]) };
+    if (method === "diagnostics.layout") return getLayoutDiagnostic(args, frameId, () => this.send("Page.getLayoutMetrics"));
+    if (method === "performance.trace") {
+      const signal = this.invocation.getStore();
+      return this.performanceTrace.capture(args, frameId, () => this.frame().id,
+        (command, params, cancel) => this.invocation.run(signal ? AbortSignal.any([signal, cancel]) : cancel, () => this.send(command, params)),
+        params => this.invocation.run(undefined, () => this.send("Runtime.evaluate", params)));
+    }
+    if (method === "screenshot") {
+      if (this.screenshotInProgress) throw new BrowserCdpError('SCREENSHOT_BUSY', 'Another screenshot is in progress for this tab');
+      this.screenshotInProgress = true;
+      const generation = this.generation;
+      try {
+        return await captureScreenshot(args, frameId, async (command, params) => {
+          const result = await this.send(command, params);
+          if (generation !== this.generation) throw new BrowserCdpError('STALE_PAGE', 'Page changed during screenshot');
+          return result;
+        }, () => this.evaluate('devicePixelRatio', this.frame()));
+      } finally { this.screenshotInProgress = false; }
+    }
+    if (method.startsWith('dialogs.')) {
+      if (frameId !== undefined) throw new BrowserCdpError('INVALID_ARGUMENT', 'Use the owning tab to handle dialogs');
+      const signal = this.invocation.getStore();
+      if (method === 'dialogs.armPrompt') {
+        const context = this.mainContexts.get(this.contextKey(this.frame().id));
+        return this.promptAnswers.arm(args, context?.uniqueId, signal, params => this.send('Runtime.evaluate', params), params => this.debuggerApi.sendCommand('Runtime.evaluate', params));
+      }
+      if (method === 'dialogs.finishPrompt') return this.promptAnswers.finish(args, signal, params => this.send('Runtime.evaluate', params));
+      return this.dialogs.call(method, args, ms => this.wait(ms), (params, session) => this.send('Page.handleJavaScriptDialog', params, session));
+    }
     const frame = this.frame(frameId);
     if (frame.session) { const ready = this.sessionReady.get(frame.session); if (ready) await this.awaitReady(ready); this.checkActive(); }
     if (method === "snapshot") {
@@ -1099,10 +1143,8 @@ export class BrowserCdp {
         format: "png", fromSurface: true, captureBeyondViewport: false,
         clip: { x: left + (visual.pageX ?? 0), y: top + (visual.pageY ?? 0), width, height, scale: 1 },
       });
-      const bytes = Buffer.from(data, "base64");
-      if (bytes.length < 24 || bytes.toString("hex", 0, 8) !== "89504e470d0a1a0a") throw new BrowserCdpError("INVALID_SCREENSHOT", "CDP returned invalid PNG");
       return {
-        data, mimeType: "image/png" as const, width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), clipWidth: width, clipHeight: height, cropped,
+        ...pngScreenshot(data), clipWidth: width, clipHeight: height, cropped,
         masks: masks.map(mask => ({ x: mask.x - left, y: mask.y - top, width: mask.width, height: mask.height }))
           .filter(mask => mask.x < width && mask.y < height && mask.x + mask.width > 0 && mask.y + mask.height > 0),
       };
@@ -1136,6 +1178,7 @@ export class BrowserCdp {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.promptAnswers.cancel();
     this.annotationMode = false; this.annotationListener = null;
     this.fail("CDP_DISPOSED", "Browser automation disposed");
     this.guest.removeListener("destroyed", this.destroyed); this.guest.removeListener("render-process-gone", this.crashed);
@@ -1145,6 +1188,6 @@ export class BrowserCdp {
     try {
       if (owned && !this.guest.isDestroyed() && this.debuggerApi.isAttached()) this.debuggerApi.detach();
     } catch { /* guest destruction may race debugger teardown */ }
-    this.frames.clear(); this.contexts.clear(); this.mainContexts.clear(); this.sessionReady.clear(); this.logs = []; this.requests = [];
+    this.frames.clear(); this.contexts.clear(); this.mainContexts.clear(); this.sessionReady.clear(); this.logs = [];
   }
 }

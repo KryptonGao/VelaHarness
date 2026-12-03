@@ -99,6 +99,25 @@ test('viewport is scoped to top-level tabs and forwards arguments unchanged', as
   ]);
 });
 
+test('workflow groups stay on the owning top-level page and release prompt answers on action failure', async () => {
+  const calls: BrowserRpc[] = [];
+  const client = createBrowserClient(async request => { calls.push(request); return request.tabId; });
+  const browser = await client.browsers.get('iab');
+  const tab = (await browser.tabs.get('popup'))!;
+  for (const group of ['dialogs', 'downloads', 'performance', 'diagnostics']) assert.ok(!(group in tab.frame('inner')));
+  await tab.screenshot({ fullPage: true }); await tab.diagnostics.layout(); await tab.performance.trace({durationMs:200});
+  await tab.downloads.arm({ url: 'https://example.test/export' }); await tab.downloads.waitFor('ticket');
+  await assert.rejects(tab.dialogs.withPrompt({accept:false}, async () => { throw new Error('action failed'); }), /action failed/);
+  assert.deepEqual(calls.slice(1).map(({ method }) => method), ['screenshot', 'diagnostics.layout', 'performance.trace', 'downloads.arm', 'downloads.waitFor', 'dialogs.armPrompt', 'dialogs.finishPrompt']);
+  assert.ok(calls.every(call => call.tabId === 'popup' && call.frameId === undefined));
+});
+
+test('does not silently drop a screenshot that exceeds the remaining output budget', async context => {
+  const worker = fixture(); context.after(() => worker.worker.terminate());
+  const result = await worker.run(`nodeRepl.emitImage({mimeType:'image/png',data:'a'.repeat(8*1024*1024+1)})`, {}, true);
+  assert.equal(result.details.error.code, 'OUTPUT_LIMIT');
+});
+
 test('RPC error code is available to scripts and preserved in evaluator result metadata', async t => {
   const f = fixture(); t.after(() => f.worker.terminate());
   await f.run('var browser = await agent.browsers.get("iab"); var tab = await browser.tabs.open("https://example.com")');

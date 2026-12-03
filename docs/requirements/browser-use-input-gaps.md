@@ -1,6 +1,6 @@
 # Browser Use 鼠标输入与调试能力差距（对标 Codex 内置浏览器）
 
-**Status:** P0 is complete (2026-11-29), and per-tab viewport control is available. The remaining P1 and P2 work is open. Sections 1–4 use `8b7a9ff` as the pre-P0 comparison baseline. See [Browser Panel and Browser Use](../features/browser.md) and the source for current behavior.
+**Status:** P0 is complete (2026-11-29), per-tab viewport control is available, and both P1 workstreams are implemented (2026-12-03). P2 remains open. Sections 1–4 use `8b7a9ff` as the pre-P0 comparison baseline. See [Browser Panel and Browser Use](../features/browser.md) and the source for current behavior.
 
 **范围：** 只比较 Codex App 的内置浏览器（IAB）与 Vela 的内置浏览器 Browser Use，不含 Chrome 扩展和桌面 Computer Use。Codex 的 `tab.cua` 是标签页内的坐标操作接口，属于本文范围。
 
@@ -181,6 +181,17 @@ Vela 已有元素批注、位置与样式上下文和截图（见 [browser-annot
 | P1 | UI testing workflows: region and full-page screenshots; popup and dialog handling; download completion and result management | End-to-end workflows and post-export processing |
 | P1 | 开发调试：性能 trace；更完整的网络信息；受控 CDP 能力 | 定位页面卡顿、请求异常、主线程瓶颈 |
 | P2 | 高级协作：WebMCP；可扩展批注；样式预览；拖拽中间状态控制（`down` 后截图再 `up`） | 网页自带操作、设计反馈、复杂编辑器与游戏测试 |
+
+### P1 implementation and acceptance (2026-12-03)
+
+| Workflow | Acceptance evidence |
+| --- | --- |
+| Region and full-page PNGs | The Browser Use Electron fixture checks native image dimensions, pixels below the fold and unchanged scroll position on a scrolled guest. Oversized output and invalid clips are rejected. |
+| Native popups and JavaScript dialogs | The authentication fixture operates a native popup by logical ID and verifies opener messaging, self-close, explicit close and nested cleanup. The Browser Use fixture accepts an alert, accepts and dismisses a confirm, and checks the values returned by a one-shot prompt answer. Electron disables native main-world `prompt()`; the test adapter is explicit and restores the original function. |
+| Managed exports | The Browser Use fixture follows an attachment redirect, waits for completion, reads the CSV from the private result path and verifies cleanup. Unit tests also cover isolation, native cancellation, interruption, expiry, resource limits and unarmed manual downloads. |
+| Network and performance | The Browser Use fixture checks two redirect hops, redacted URLs, protocol and bytes, CSS layout metrics and a root-document frame trace. Trace coverage distinguishes missing samples from smooth rendering. Controlled diagnostics do not forward arbitrary CDP commands, record other tabs, or collect response bodies. |
+
+See [screenshots and end-to-end workflows](../features/browser.md#screenshots-and-end-to-end-workflows) and [network and performance diagnostics](../features/browser.md#network-and-performance-diagnostics) for the public APIs, examples and limits.
 
 ### P0 设计要点
 

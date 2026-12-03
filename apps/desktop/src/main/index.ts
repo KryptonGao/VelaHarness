@@ -194,7 +194,8 @@ function createWindow(): BrowserWindow {
 
   browserHost?.registerWindow(win.id, win.webContents);
   registerUiBrowserSecurity(win.webContents, (guest) => browserHost?.registerGuest(win.id, guest),
-    (options) => new BrowserWindow({ ...options, parent: win }), browserHost ? browserChildTabs(win, browserHost) : undefined);
+    (options) => new BrowserWindow({ ...options, parent: win }), browserHost ? browserChildTabs(win, browserHost) : undefined,
+    (opener, popup) => browserHost?.adoptPopup(opener, popup));
   win.once("closed", () => { browserRepl?.closeWindow(win.id); browserHost?.closeWindow(win.id); });
 
   win.once("ready-to-show", () => {

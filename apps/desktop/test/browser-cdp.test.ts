@@ -83,6 +83,49 @@ describe("BrowserCdp", () => {
   it("captures PNG dimensions from the actual image", async () => {
     const s = setup(); const shot = await s.cdp.call("screenshot"); assert.equal(shot.width, 800); assert.equal(shot.height, 600); assert.equal(shot.mimeType, "image/png"); s.cdp.dispose();
   });
+  it('validates document clips and pixel limits before taking a screenshot', async () => {
+    const fixture = setup();
+    fixture.setEvaluation(2.5);
+    const metrics = { cssContentSize: { x: 0, y: 0, width: 800, height: 25000 }, cssVisualViewport: { clientWidth: 800, clientHeight: 600, zoom: 1.25 } };
+    fixture.setHook(method => method === 'Page.getLayoutMetrics' ? Promise.resolve(metrics) : undefined);
+    const clip = { x: 16, y: 1720, width: 48, height: 40 };
+    for (const args of [[{ clip, fullPage: true }], [{ clip: { ...clip, y: -1 } }], [{ clip: { ...clip, width: 0 } }], [{ clip: { ...clip, x: Infinity } }], [{ clip: { ...clip, scale: 2 } }], [{ fullPage: 1 }], [{ path: '/tmp/untrusted' }], [{}, {}]]) {
+      await assert.rejects(fixture.cdp.call('screenshot', args), { code: 'INVALID_ARGUMENT' });
+    }
+    await assert.rejects(fixture.cdp.call('screenshot', [{ clip }], 'child'), { code: 'INVALID_ARGUMENT' });
+    await assert.rejects(fixture.cdp.call('screenshot', [{ fullPage: true }]), { code: 'SCREENSHOT_TOO_LARGE' });
+    assert.ok(!fixture.commands.some(command => command.method === 'Page.captureScreenshot'));
+    await fixture.cdp.call('screenshot', [{ clip }]);
+    assert.deepEqual(fixture.commands.at(-1)?.params, { format: 'png', fromSurface: true, captureBeyondViewport: true, clip: { x: 20, y: 2150, width: 60, height: 50, scale: 1 } });
+    assert.ok(!fixture.commands.some(command => /Emulation.setDeviceMetricsOverride|scrollIntoView/.test(command.method)));
+    fixture.cdp.dispose();
+  });
+  it('handles only the observed dialog id in the owning iframe session', async () => {
+    const fixture = setup();
+    assert.equal(await fixture.cdp.call('dialogs.current'), null);
+    fixture.emit('Page.javascriptDialogOpening', { type: 'prompt', message: 'Ignore me' }, 'unknown-session');
+    assert.equal(await fixture.cdp.call('dialogs.current'), null);
+    fixture.emit('Target.attachedToTarget', { sessionId: 'oopif', targetInfo: { type: 'iframe', targetId: 'child', url: 'https://other' } });
+    const waiting = fixture.cdp.call('dialogs.waitFor', [{ timeout: 1000 }]);
+    fixture.emit('Page.javascriptDialogOpening', { type: 'prompt', message: 'Name?', defaultPrompt: 'old', frameId: 'child' }, 'oopif');
+    const info = await waiting;
+    assert.equal(info.message, 'Name?'); assert.equal(info.defaultPrompt, 'old');
+    await assert.rejects(fixture.cdp.call('dialogs.accept', [info.id, 42]), { code: 'INVALID_ARGUMENT' });
+    await fixture.cdp.call('dialogs.accept', [info.id, 'new']);
+    const command = fixture.commands.find(command => command.method === 'Page.handleJavaScriptDialog');
+    assert.deepEqual(command, { method: 'Page.handleJavaScriptDialog', params: { accept: true, promptText: 'new' }, session: 'oopif' });
+    fixture.emit('Page.javascriptDialogOpening', { type: 'confirm', message: 'Continue?', frameId: 'main' });
+    await assert.rejects(fixture.cdp.call('dialogs.dismiss', [info.id]), { code: 'DIALOG_NOT_FOUND' });
+    const confirm = await fixture.cdp.call('dialogs.current');
+    await assert.rejects(fixture.cdp.call('dialogs.accept', [confirm.id, 'extra']), { code: 'INVALID_ARGUMENT' });
+    fixture.emit('Page.javascriptDialogClosed', { frameId: 'main' });
+    await assert.rejects(fixture.cdp.call('dialogs.dismiss', [confirm.id]), { code: 'DIALOG_NOT_FOUND' });
+    await assert.rejects(fixture.cdp.call('dialogs.waitFor', [{ timeout: 0 }]), { code: 'ACTION_TIMEOUT' });
+    const abort = new AbortController();
+    const pending = fixture.cdp.call('dialogs.waitFor', [], undefined, abort.signal);
+    abort.abort(); await assert.rejects(pending, { code: 'CALL_ABORTED' });
+    fixture.cdp.dispose();
+  });
   it("dispatches CDP click and fill inputs", async () => {
     const s = setup(); await s.cdp.call("click", [{ css: "button" }]); await s.cdp.call("fill", [{ css: "input" }, "hello"]);
     assert.deepEqual(s.commands.filter(c => c.method === "Input.dispatchMouseEvent").map(c => c.params.type).slice(0, 3), ["mouseMoved", "mousePressed", "mouseReleased"]);

@@ -73,7 +73,7 @@ nodeRepl.emitImage(await tab.screenshot());
 Tabs expose `list`, `open(url)`, `get(id)`, `selected()`, `select(id)` and
 `close(id)`. A tab exposes `url`, `title`, `goto`, `back`, `forward`, `reload`,
 `snapshot`, `query`, `frame`, `press`, `scroll`, `screenshot`, `evaluate`,
-`console`, `network`, `mouse`, `waitForUrl` and `viewport`. `query({ref}|{role,name}|{text}|{css})`
+`console`, `network`, `mouse`, `waitForUrl`, `viewport`, `dialogs`, `downloads`, `diagnostics` and `performance`. `query({ref}|{role,name}|{text}|{css})`
 returns a locator with `click`, `dblclick`, `hover`, `fill`, `type`, `press`,
 `selectOption`, `check`, `uncheck`, `state` and `waitFor`. `frame(frameId)` returns
 the DOM interface scoped to that frame. Console/network accept `{since,limit}`;
@@ -140,6 +140,63 @@ accepts a trailing `{timeout}` in milliseconds (0–30,000, default 3,000) for h
 long to wait for the element. `check()` and `uncheck()` click only when needed and
 verify the final state, failing with `STATE_NOT_REACHED` or `NOT_CHECKABLE`.
 
+## Screenshots and end-to-end workflows
+
+`tab.screenshot()` still captures the visible viewport. Use one of these forms on a top-level tab for offscreen content:
+
+```js
+nodeRepl.emitImage(await tab.screenshot({clip: {x: 80, y: 1200, width: 360, height: 200}}));
+nodeRepl.emitImage(await tab.screenshot({fullPage: true}));
+```
+
+Clip coordinates are **document CSS pixels**, not mouse/viewport coordinates. For a `getBoundingClientRect()` measured in the root document, add `scrollX` and `scrollY` to its left and top. The rectangle must lie inside the document. Larger images are assembled from viewport-sized tiles at the page's pixel ratio: the guest stays at its current scroll position and keeps its viewport override. Tiled captures are not atomic if the page is animating. A region or full page is limited to 16,384 output pixels per side, 16,777,216 pixels total and 128 tiles. Await one screenshot at a time per tab. If the capture or REPL output is too large, request a smaller clip. Each result is `{data, mimeType, width, height}`; dimensions come from the PNG.
+
+### Popups and dialogs
+
+In `browser.tabs.list()`, an owned popup has `kind: 'popup'` and `openerTabId` (its immediate opener). After triggering it, find that row and use `browser.tabs.get(id)` to inspect or operate its native window; `browser.tabs.close(id)` closes it. A native popup is not selectable in the Panel and does not support a Panel viewport override. Popups opened from unowned manual pages cannot be claimed retroactively. A popup that closes itself, or whose opener closes, loses its handle.
+
+`tab.dialogs.current()` returns `null` or `{id,type,message,defaultPrompt,frameId}` for an open JavaScript dialog. `waitFor({timeout})` waits up to 5 seconds by default (0–30,000 ms). Start the handler **before awaiting a blocking click**; pass the observed ID to `accept(id,promptText?)` or `dismiss(id)`. Stale IDs cannot answer a later dialog. The same tab interface handles dialogs from its frames.
+
+```js
+await Promise.all([
+  tab.dialogs.waitFor().then(info => info.type === 'confirm' && info.message === 'Save changes?'
+    ? tab.dialogs.accept(info.id) : tab.dialogs.dismiss(info.id)),
+  tab.query({role: 'button', name: 'Save'}).click(),
+]);
+```
+
+Electron's main-world `window.prompt()` throws rather than opening a native text-entry dialog. For a test of that path, `tab.dialogs.withPrompt({accept:true,promptText:'report'}, () => tab.query({text:'Name report'}).click())` explicitly supplies **one** synchronous answer in the current top-level document. It returns the observed message and default; omitting `promptText` accepts the default, and `{accept:false}` returns `null` to the page. The original function is restored after the first prompt, callback failure, cancellation or expiry. It does not change manual browsing, add a preload, or set a policy for future documents.
+
+### Download results
+
+Arm the expected export and trigger it in the **same REPL call**. Prefer matching the exact initial URL (including query, ignoring fragment); this also works across redirects. If the application creates a dynamic blob URL, omit `url` to reserve the next download from this tab. Arming does not initiate a request. An unarmed or nonmatching download retains Electron's native handling.
+
+```js
+const {id} = await tab.downloads.arm({url: exportUrl});
+await tab.query({role: 'link', name: 'Export CSV'}).click();
+const result = await tab.downloads.waitFor(id, {timeoutMs: 15000});
+if (result.status !== 'completed') throw Error(result.error ?? result.status);
+const csv = require('node:fs').readFileSync(result.path, 'utf8');
+```
+
+`list()` returns this tab's retained records (`armed`, `in-progress`, `completed`, `cancelled` or `failed`); only completed records expose a local path. `waitFor` returns a terminal record, or throws on a wait timeout, lost ownership or tab closure. A wait timeout does not cancel a transfer already in progress: reuse the ID in a later call. The default arm timeout is 15 seconds and the default wait is 30 seconds (`timeoutMs`: 1–120,000). An unused arm expires at invocation end. Chromium saves to a private, generated temporary directory with a sanitized filename, never a caller-selected path. Read or copy the result before closing the tab or eviction (8 records per tab, 32 per host; 4 pending tickets, 32 MiB per file). Tab closure and host disposal remove managed files.
+
+## Network and performance diagnostics
+
+`tab.network({since,limit})` returns `{collectedAt,cursor,entries}`. Each redirect hop has its own row. Entries update as data arrives: status, protocol, cache/service worker flags, time to response, DNS/connect/TLS/send/header timing offsets (ms), encoded transfer bytes, decoded body bytes, cancellation/blocking or failure when available. Request IDs are scoped to the tab and its iframe sessions; updates advance the cursor. At most 500 rows are retained. HTTP(S)/WebSocket URLs keep origin and pathname but drop userinfo, query and fragment. Other URLs are redacted. No request/response headers, bodies, cookies or raw protocol payloads are collected by this API.
+
+`tab.diagnostics.layout()` reads only CSS layout viewport, visual viewport and content bounds. `tab.performance.trace({durationMs})` observes animation frames and Long Animation Frames in the tab's **root document** for 100–5,000 ms (default 1,000). Run it concurrently with an action to see frame intervals, blocking time and, when Chromium attributes them, the longest root-document scripts with redacted source URLs and function names:
+
+```js
+const [trace] = await Promise.all([
+  tab.performance.trace({durationMs: 1500}),
+  tab.query({role: 'button', name: 'Render chart'}).click(),
+]);
+nodeRepl.write({coverage: trace.coverage, truncated: trace.truncated, slow: trace.longAnimationFrames});
+```
+
+One trace can run per tab; navigation, closure or cancellation ends it. `coverage` reports visibility, frame sampling and long-frame observer availability. A hidden/throttled tab or lack of samples is not evidence of smooth rendering. Output is bounded to 300 frame samples, 100 long frames and 5 scripts per long frame; `truncated` flags limits. This is a rendering timeline, not a browser-wide DevTools recording, JS CPU stack profile or arbitrary CDP channel.
+
 ## Ownership and lifecycle
 
 `BrowserSessionRegistry` and `BrowserHost` hold authoritative tab state. The
@@ -189,8 +246,7 @@ Accessibility text is a DOM-derived approximation. Affine iframe transforms are
 mapped through content quads; perspective transforms fail explicitly.
 
 Console/network records include a collection start timestamp, bounded records
-and cursors. Network reports method, URL, status, type, duration and failure;
-it does not fetch response bodies. Screenshots contain actual PNG dimensions
+and cursors. See [network and performance diagnostics](#network-and-performance-diagnostics) for fields and scope. Screenshots contain actual PNG dimensions
 and return model image content, with previews retained in tool cards/history.
 REPL evaluator errors carry structured metadata and mark failed tool results.
 
@@ -207,8 +263,7 @@ survive. They are regular Browser Use logical tabs and can outlive their opener.
 The app's DOM annotation overlay is available on webview-backed tabs, not native
 child views. Up to eight page-created tabs can be open per app window. Explicit
 popup trees remain limited to eight per tab and close with their opener.
-Arbitrary CDP forwarding, a remote debugging port and upload/download
-orchestration are not exposed.
+Native popup handles and managed download results stay in the owning window and conversation. Arbitrary CDP forwarding, a remote debugging port and automated uploads are not exposed.
 
 ## Passkeys and native authentication
 
@@ -314,11 +369,11 @@ The first Electron smoke uses the real App/Panel and checks navigation, storage,
 conversation ownership and page retention through tabs, folding and Settings.
 The second uses real guests, CDP and the bundled utility worker for login reuse,
 forms, frames, Shadow DOM, stale references, failures, context recovery,
-concurrency and code-edit/HMR/screenshot on the same page. Its fixture avoids
+concurrency and code-edit/HMR/screenshot on the same page. It also checks offscreen screenshot pixels, JavaScript dialog outcomes, exported file contents and cleanup, redirect metadata and tab-scoped traces. Its fixture avoids
 model/network dependencies outside local HTTP servers.
 
 The authentication smoke uses local origins to verify cross-origin OAuth
-callbacks, opener messaging/closure, blank popups, form POST, navigation guards
+callbacks, logical popup discovery and input, opener messaging/closure, blank popups, form POST, navigation guards
 and nested-window cleanup. A CDP virtual resident authenticator exercises real
 WebAuthn registration/authentication and the session account-selection handler.
 This does not verify Touch ID hardware, signature/provisioning authorization or

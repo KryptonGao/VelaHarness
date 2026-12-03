@@ -23,9 +23,13 @@ move(x,y,{modifiers?})/wheel(x,y,{deltaX,deltaY,modifiers?}) (real wheel input a
 drag([{x,y},...],{button?,modifiers?,steps?}) (press at the first point, move along the path, release at the last).
 Unknown or invalid options throw INVALID_ARGUMENT and send no input. tab.scroll({x,y}) only scrolls the page by a delta.
 tab.frame(frameId) returns the same DOM interface for that frame.
-tab.press(key), scroll({x,y}), screenshot(), evaluate(expression,args?),
-console({since?,limit?}), network({since?,limit?}).
-nodeRepl.write(value) emits text; nodeRepl.emitImage(await tab.screenshot()) emits an image.
+tab.press(key), scroll({x,y}), evaluate(expression,args?), console({since?,limit?}), network({since?,limit?}).
+nodeRepl.emitImage(await tab.screenshot()) captures the viewport. On a tab pass {fullPage:true} or {clip:{x,y,width,height}} in document CSS pixels, not mouse coordinates. PNGs are bounded; request a smaller clip if too large.
+Popup rows in browser.tabs.list() have kind:"popup" and openerTabId. Use tabs.get(id) for actions or tabs.close(id), not tabs.select(id).
+tab.dialogs.current() returns null or {id,type,message,defaultPrompt,frameId}. For a blocking action, await Promise.all([tab.dialogs.waitFor({timeout:5000}).then(info => tab.dialogs.dismiss(info.id)), action()]); accept(id,promptText?) is also available. Decide using the actual message. Electron has no native main-world prompt: for tests use tab.dialogs.withPrompt({accept:true,promptText:"value"}, () => tab.query({text:"Name report"}).click()); it returns the observed message and default. {accept:false} returns null to the page.
+For an export, arm and trigger in the same invocation: const {id}=await tab.downloads.arm({url}); await action(); const result=await tab.downloads.waitFor(id,{timeoutMs:15000}); only status:"completed" has a readable temporary path. Prefer an exact original download URL; omit url for a dynamic export. tab.downloads.list() lists retained results. Read/copy before closing the tab or eviction.
+network() reports redacted per-hop timing/size/protocol/failure, not bodies or headers. tab.diagnostics.layout() reads CSS layout metrics; tab.performance.trace({durationMs:1000}) captures root-document frame intervals and long-frame script attribution (100–5000 ms). Inspect coverage and truncated before interpreting empty samples; there is no arbitrary CDP access.
+nodeRepl.write(value) emits text.
 Variables and top-level await persist per conversation and agent. Await every browser
 operation: callbacks left after an invocation cannot access the browser. Reset clears
 only Node state. Node has local machine access and follows the tool's execution approval.
@@ -67,9 +71,20 @@ export function createBrowserClient(invoke: BrowserTransport) {
     const id = typeof value === 'string' ? value : (value as { id?: string; tabId?: string }).id ?? (value as { tabId?: string }).tabId;
     if (!id) throw new Error('Browser Host returned a tab without an id');
     const tab = page(id);
-    tab.viewport = {
-      set: (...args: unknown[]) => invoke({ method: 'viewport.set', tabId: id, args }),
-      reset: (...args: unknown[]) => invoke({ method: 'viewport.reset', tabId: id, args }),
+    const call = (method: string, ...args: unknown[]) => invoke({ method, tabId: id, args });
+    const group = (name: string, methods: string[]) => Object.fromEntries(methods.map(method => [method,
+      (...args: unknown[]) => call(`${name}.${method}`, ...args)]));
+    tab.viewport = group('viewport', ['set', 'reset']);
+    tab.downloads = group('downloads', ['arm', 'list', 'waitFor']);
+    tab.diagnostics = group('diagnostics', ['layout']);
+    tab.performance = group('performance', ['trace']);
+    tab.dialogs = group('dialogs', ['current', 'waitFor', 'accept', 'dismiss']);
+    tab.dialogs.withPrompt = async (options: unknown, action: () => Promise<unknown>) => {
+      if (typeof action !== 'function') throw Object.assign(new Error('withPrompt requires an action callback'), { code: 'INVALID_ARGUMENT' });
+      const key = await call('dialogs.armPrompt', options);
+      try { await action(); }
+      catch (error) { await call('dialogs.finishPrompt', key).catch(() => {}); throw error; }
+      return call('dialogs.finishPrompt', key);
     };
     return tab;
   };

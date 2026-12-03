@@ -59,6 +59,7 @@ export function attachBrowserRepl(port: WorkerPort) {
   repl.context.nodeRepl = { write: text, emitImage: (value: any) => {
     const data = typeof value?.data === 'string' ? value.data : value?.data instanceof Uint8Array ? Buffer.from(value.data).toString('base64') : undefined;
     if (!data || !/^image\/(png|jpeg|webp|gif)$/.test(value.mimeType)) throw new Error('Expected screenshot {data: base64, mimeType: image/*}');
+    if (content.length >= 100 || bytes + data.length > 8 * 1024 * 1024) throw Object.assign(new Error('Image exceeds remaining REPL output; use a smaller clip or a separate call'), { code: 'OUTPUT_LIMIT' });
     append({ type: 'image', data, mimeType: value.mimeType });
   } };
   // Catch background rejections without letting them terminate the utility process.
