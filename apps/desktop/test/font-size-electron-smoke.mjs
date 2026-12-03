@@ -54,6 +54,16 @@ try {
   assert.ok(Math.abs(Number.parseFloat(sizes.code) - 8) < 0.01, sizes.code);
   assert.equal(sizes.ui, "13px");
   console.log("PASS monospace text follows the code size, interface text follows the interface size");
+  // native font smoothing: on by default (auto); off switches the whole page to grayscale antialiasing
+  const smoothing = () => ev("getComputedStyle(document.querySelector('.settings-nav-item')).webkitFontSmoothing");
+  const smoothingSwitch = `document.querySelector('[data-setting-id="native-font-smoothing"] [role="switch"]')`;
+  assert.equal(await smoothing(), "auto");
+  assert.equal(await ev(`${smoothingSwitch}.getAttribute('aria-checked')`), "true");
+  await ev(`${smoothingSwitch}.click()`);
+  await until(async () => (await smoothing()) === "antialiased", "grayscale smoothing");
+  const { readFileSync } = await import("node:fs");
+  await until(() => JSON.parse(readFileSync(join(velaData, "ui-state.json"), "utf8"))["vela.font.nativeSmoothing"] === "false", "stored smoothing");
+  console.log("PASS native font smoothing defaults to auto and the switch turns on grayscale antialiasing");
   console.log("ALL OK");
   clearTimeout(watchdog);
   app.quit();

@@ -19,7 +19,6 @@
   color: var(--ob-ink);
   font-family: var(--ob-sans);
   line-height: 1.7;
-  -webkit-font-smoothing: antialiased;
 }
 .ob-root:lang(zh-TW), .ob-wn:lang(zh-TW) { --ob-sans: Futura, "Avenir Next", "PingFang TC", "Noto Sans TC", system-ui, sans-serif; }
 .ob-root:lang(ja), .ob-wn:lang(ja) { --ob-sans: Futura, "Avenir Next", "Hiragino Sans", "Yu Gothic", "Noto Sans JP", system-ui, sans-serif; }

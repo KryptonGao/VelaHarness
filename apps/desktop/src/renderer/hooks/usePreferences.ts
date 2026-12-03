@@ -116,6 +116,7 @@ const replyFontLatinKey = "vela.font.reply.latin";
 const replyFontCjkKey = "vela.font.reply.cjk";
 const uiFontSizeKey = "vela.font.ui.size";
 const codeFontSizeKey = "vela.font.code.size";
+const nativeFontSmoothingKey = "vela.font.nativeSmoothing";
 const hiddenModelsKey = "vela.hiddenModels";
 const darkQuery = "(prefers-color-scheme: dark)";
 
@@ -403,6 +404,8 @@ export function usePreferences() {
   const [codeFontSize, setCodeFontSizeState] = useState(() =>
     parseFontSize(codeFontSizeRange, readStored(codeFontSizeKey, isString, "")),
   );
+  /** 原生字体平滑：默认开启（-webkit-font-smoothing: auto，与 macOS 原生应用一样略微加粗笔画）；关闭时改用更细的灰度抗锯齿。 */
+  const [nativeFontSmoothing, setNativeFontSmoothing] = useState(() => readStoredFlag(nativeFontSmoothingKey, true));
   const setUiFontSize = useCallback((size: number) => setUiFontSizeState(clampFontSize(uiFontSizeRange, size)), []);
   const setCodeFontSize = useCallback((size: number) => setCodeFontSizeState(clampFontSize(codeFontSizeRange, size)), []);
 
@@ -599,6 +602,10 @@ export function usePreferences() {
     writeStored(codeFontSizeKey, String(codeFontSize));
   }, [uiFontSize, codeFontSize]);
   useEffect(() => {
+    document.documentElement.dataset.nativeFontSmoothing = String(nativeFontSmoothing);
+    writeStored(nativeFontSmoothingKey, String(nativeFontSmoothing));
+  }, [nativeFontSmoothing]);
+  useEffect(() => {
     document.documentElement.dataset.composerCapsules = String(composerCapsules);
     writeStored(composerCapsulesKey, String(composerCapsules));
   }, [composerCapsules]);
@@ -711,6 +718,8 @@ export function usePreferences() {
     setUiFontSize,
     codeFontSize,
     setCodeFontSize,
+    nativeFontSmoothing,
+    setNativeFontSmoothing,
     isModelHidden,
     setModelHidden,
     showAllModels,

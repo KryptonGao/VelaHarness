@@ -18,7 +18,7 @@ import {
 import { randomThemeColors } from "../../theme-random";
 import type { SettingsCopy } from "../settings-copy";
 import { CustomThemeEditor } from "./CustomThemeEditor";
-import { Segmented, SettingsBlock, SettingsGroup } from "./primitives";
+import { Segmented, SettingsBlock, SettingsGroup, SettingsSwitch } from "./primitives";
 import { ThemeGroup } from "./ThemeGroup";
 import { FontSizeControl } from "./FontSizeControl";
 import { codeFontSizeRange, uiFontSizeRange } from "../../font-size";
@@ -181,6 +181,9 @@ export function AppearancePage({ copy, preferences }: { copy: SettingsCopy; pref
       </SettingsBlock>
       <SettingsBlock id="code-font-size" title={text.codeFontSize} hint={text.codeFontSizeHint} layout="inline">
         <FontSizeControl label={text.codeFontSize} range={codeFontSizeRange} value={preferences.codeFontSize} onChange={preferences.setCodeFontSize} />
+      </SettingsBlock>
+      <SettingsBlock id="native-font-smoothing" title={text.nativeFontSmoothing} hint={text.nativeFontSmoothingHint} layout="inline">
+        <SettingsSwitch label={text.nativeFontSmoothing} checked={preferences.nativeFontSmoothing} onChange={preferences.setNativeFontSmoothing} />
       </SettingsBlock>
       </SettingsGroup>
     </section>

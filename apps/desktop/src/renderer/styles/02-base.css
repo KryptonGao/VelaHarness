@@ -9,6 +9,16 @@
   outline: none;
 }
 
+/* 默认使用 macOS 原生字体平滑；「外观 → 原生字体平滑」关闭时改用更细的灰度抗锯齿。
+   只写在根元素上，其余元素（包括引导页）都继承它。 */
+:root {
+  -webkit-font-smoothing: auto;
+}
+
+:root[data-native-font-smoothing="false"] {
+  -webkit-font-smoothing: antialiased;
+}
+
 html,
 body,
 #root {
@@ -20,7 +30,6 @@ body,
   font-family: var(--font-sans);
   font-size: calc(15px * var(--ui-scale));
   line-height: 1.55;
-  -webkit-font-smoothing: antialiased;
   /* 界面文字默认不可拖选;内容区域在下方白名单里单独放开。 */
   user-select: none;
 }
