@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
@@ -227,6 +227,33 @@ describe("async compaction with AgentRuntime and Pi", () => {
     }
     assert.ok(messages.some(message => message.role === "user" && textOf(message.content).includes(backgroundSummary)));
     expectAllRequests(6, 1);
+  });
+
+  it("restores exact current instructions on the tool continuation that adopts a background summary", async test => {
+    const { runtime, id, session, status, seed, gatedSummary, normalReplies, normalRequests, summaryRequests, expectSummary, expectAllRequests } = await fixture(test);
+    const cwd = session.sessionManager.getCwd();
+    const original = "Label fixture output `ivory`.";
+    const revised = "Label fixture output `amber`.";
+    const scoped = "Keep the nested fixture's CRLF.\r\n\r\n";
+    await mkdir(join(cwd, "part"));
+    await writeFile(join(cwd, "part", "CLAUDE.md"), scoped);
+    await writeFile(join(cwd, "AGENTS.md"), original);
+    runtime.setAsyncCompactionEnabled(true);
+    const finishSummary = gatedSummary();
+    await seed();
+    await writeFile(join(cwd, "AGENTS.md"), revised);
+    finishSummary();
+    await until(() => status() !== "running", "background summary generation");
+    assert.equal(status(), "ready", `summary calls: ${summaryRequests.length}, compactions: ${session.sessionManager.getBranch().filter(entry => entry.type === "compaction").length}`);
+    normalReplies.push({ content: [{ type: "toolCall", id: "read-part", name: "read", arguments: { path: "part/note.txt" } }] }, { content: "Read the scoped instructions" });
+    await runtime.prompt(id, "Inspect the nested note");
+    expectSummary(backgroundSummary);
+    expectAllRequests(4, 1);
+    assert.ok(!JSON.stringify(summaryRequests).includes(original));
+    const followUp = normalRequests[3]!.messages;
+    assert.ok(followUp.some(message => message.role === "user" && textOf(message.content).includes(backgroundSummary)));
+    for (const file of [revised, scoped]) assert.equal(followUp.filter(message => message.role === "user" && textOf(message.content).endsWith(file)).length, 1);
+    assert.ok(!JSON.stringify(followUp).includes(original));
   });
 
   it("reuses a ready compatible candidate for manual foreground compaction", async test => {

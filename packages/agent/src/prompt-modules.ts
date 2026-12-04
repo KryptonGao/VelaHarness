@@ -57,7 +57,6 @@ export const promptModules: readonly PromptModuleSpec[] = [
   { id: "vela_rules", version: 1, lifetime: "frozen", slot: "contract", source: "host", customization: "preset" },
   { id: "vela_host", version: 1, lifetime: "frozen", slot: "host", source: "host", customization: "none" },
   { id: "vela_appended_instructions", version: 1, lifetime: "frozen", slot: "workspace", source: "workspace", customization: "user-text" },
-  { id: "project_context", version: 1, lifetime: "frozen", slot: "workspace", source: "workspace", customization: "user-text" },
   { id: "skills", version: 1, lifetime: "frozen", slot: "catalog", source: "host", customization: "none" },
   { id: "vela_global_prompt", version: 1, lifetime: "frozen", slot: "preferences", source: "user", customization: "user-text" },
   { id: "vela_instructions", version: 1, lifetime: "frozen", slot: "preferences", source: "user", customization: "user-text" },
@@ -174,18 +173,9 @@ export function validatePromptBase(value: unknown): value is CompiledPromptBase 
   return digestPromptBase(base as CompiledPromptBase) === base.sha256;
 }
 
-/** Pi custom sections for the frozen base, in their sealed order. */
+/** Pi custom sections for the frozen base, in their sealed order, excluding retired project context. */
 export function baseSections(base: CompiledPromptBase): Record<string, string> {
-  return Object.fromEntries(base.modules.map(module => [module.id, module.text]));
-}
-
-/** Pi's project_context rendering, so a sealed workspace snapshot reads like the legacy one. */
-export function renderProjectContext(files: readonly { path: string; content: string }[]): string | undefined {
-  if (!files.length) return undefined;
-  return [
-    "Project-specific instructions and guidelines:",
-    ...files.map(({ path, content }) => `<project_instructions path="${path}">\n${content}\n</project_instructions>`),
-  ].join("\n\n");
+  return Object.fromEntries(base.modules.filter(module => module.id !== "project_context").map(module => [module.id, module.text]));
 }
 
 // ---------- Live runtime context ----------

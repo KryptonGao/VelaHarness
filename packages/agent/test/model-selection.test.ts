@@ -27,6 +27,7 @@ describe("new conversation selection settings", () => {
       thinkingLevel: "medium",
       newConversationSelection: "lastUsed",
       instructions: "",
+      projectInstructions: { enabled: true, files: "auto" },
       subagentModels: [],
       subagentNamingStyle: "practical",
       customSubagents: [],

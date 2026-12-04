@@ -1,4 +1,4 @@
-import { maxSubagentModels, parseSubagentModelDescription, parseSubagentNamingStyle, parseSubagentThinkingLevels, thinkingLevels, type AgentSettings, type SubagentModelRef, type NewConversationSelection, type ThinkingLevel } from "@vela/shared";
+import { maxSubagentModels, parseProjectInstructionSettings, parseSubagentModelDescription, parseSubagentNamingStyle, parseSubagentThinkingLevels, thinkingLevels, type AgentSettings, type SubagentModelRef, type NewConversationSelection, type ThinkingLevel } from "@vela/shared";
 
 export function parseId(value: unknown, label: string): string {
   if (typeof value !== "string") throw new Error(`${label}不正确`);
@@ -42,6 +42,9 @@ export function parseAgentSettings(raw: unknown): AgentSettings {
   if (Boolean(provider) !== Boolean(modelId)) throw new Error("需要同时选择提供方和模型");
   const instructions = typeof record.instructions === "string" ? record.instructions : "";
   if (instructions.length > 4000) throw new Error("额外指令过长");
+  const projectInstructions = Object.hasOwn(record, "projectInstructions")
+    ? parseProjectInstructionSettings(record.projectInstructions)
+    : undefined;
   const subagentModels = parseSubagentModels(record.subagentModels);
   const subagentNamingStyle = parseSubagentNamingStyle(record.subagentNamingStyle);
   return {
@@ -50,6 +53,7 @@ export function parseAgentSettings(raw: unknown): AgentSettings {
     thinkingLevel: parseThinkingLevel(record.thinkingLevel),
     newConversationSelection: parseNewConversationSelection(record.newConversationSelection),
     instructions,
+    ...(projectInstructions && { projectInstructions }),
     ...(subagentModels ? { subagentModels } : {}),
     ...(subagentNamingStyle && { subagentNamingStyle }),
   };

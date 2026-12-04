@@ -10,6 +10,29 @@ import { parseAgentSettings } from "../src/main/agent-settings.ts";
 const base = { provider: null, modelId: null, thinkingLevel: "medium", newConversationSelection: "default", instructions: "" };
 
 describe("parseAgentSettings (IPC boundary)", () => {
+  it("validates project instruction settings without filling in an omitted preference", () => {
+    assert.equal(Object.hasOwn(parseAgentSettings(base), "projectInstructions"), false);
+    for (const files of ["auto", "agents", "claude", "both"]) {
+      const projectInstructions = { enabled: false, files };
+      assert.deepEqual(parseAgentSettings({ ...base, projectInstructions }).projectInstructions, projectInstructions);
+    }
+    for (const projectInstructions of [undefined, null, [], false, "auto", {}, { files: "both" }, { enabled: true }, { enabled: "false", files: "auto" }, { enabled: false, files: "other" }]) {
+      assert.throws(() => parseAgentSettings({ ...base, projectInstructions }));
+    }
+  });
+
+  it("preserves project instruction settings on saves from older IPC clients", async (context) => {
+    const dir = await mkdtemp(join(tmpdir(), "vela-project-instructions-ipc-"));
+    context.after(() => rm(dir, { recursive: true, force: true }));
+    const directory = await ModelDirectory.open(dir);
+    const projectInstructions = { enabled: false, files: "both" };
+    await directory.saveSettings(parseAgentSettings({ ...base, projectInstructions }));
+    await directory.saveSettings(parseAgentSettings({ ...base, instructions: "Be brief" }));
+    const recovered = (await ModelDirectory.open(dir)).getSettings();
+    assert.deepEqual(recovered.projectInstructions, projectInstructions);
+    assert.equal(recovered.instructions, "Be brief");
+  });
+
   it("keeps the subagent model pool instead of silently dropping it", () => {
     const pool = [{ provider: "anthropic", modelId: "claude-haiku" }, { provider: "openrouter", modelId: "anthropic/claude-sonnet" }];
     assert.deepEqual(parseAgentSettings({ ...base, subagentModels: pool }).subagentModels, pool);

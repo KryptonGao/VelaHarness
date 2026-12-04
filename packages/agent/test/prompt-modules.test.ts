@@ -32,6 +32,7 @@ describe("prompt module registry", () => {
   it("gives every module one owner, a known slot for frozen modules and a trust for live ones", () => {
     const ids = promptModules.map(module => module.id);
     assert.equal(new Set(ids).size, ids.length);
+    assert.ok(!ids.includes("project_context"));
     for (const module of promptModules) {
       if (module.lifetime === "frozen") assert.ok(promptSlots.includes(module.slot), module.id);
       if (module.lifetime === "live") assert.ok(module.trust === "control" || module.trust === "reference", module.id);
@@ -66,6 +67,7 @@ describe("compilePromptBase", () => {
 
   it("rejects unregistered modules and an empty preamble", () => {
     assert.throws(() => compilePromptBase({ ...input, parts: { vela_mode: "Plan" } }), /Unknown frozen prompt module/);
+    assert.throws(() => compilePromptBase({ ...input, parts: { project_context: "Deprecated" } }), /Unknown frozen prompt module: project_context/);
     assert.throws(() => compilePromptBase({ ...input, preamble: "  " }), /preamble is empty/);
   });
 

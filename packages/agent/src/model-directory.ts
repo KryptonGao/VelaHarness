@@ -2,7 +2,10 @@ import { type Api, type AuthEvent, type AuthInteraction, type AuthPrompt, type A
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import {
   customModelApis,
+  defaultProjectInstructionSettings,
   maxProviderNoteLength,
+  parseProjectInstructionSettings,
+  type ProjectInstructionSettings,
   parseProviderProfile,
   type ProviderProfile,
   providerDisplayName,
@@ -47,6 +50,7 @@ import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 const defaultThinkingLevel: ThinkingLevel = "medium";
+const disabledProjectInstructionSettings: Readonly<ProjectInstructionSettings> = { ...defaultProjectInstructionSettings, enabled: false };
 
 export interface ModelSelection {
   provider: string | null;
@@ -54,6 +58,7 @@ export interface ModelSelection {
   thinkingLevel: ThinkingLevel;
   newConversationSelection: NewConversationSelection;
   instructions: string;
+  projectInstructions: ProjectInstructionSettings;
   /** 允许模型派生子代理时自行选择的模型池。 */
   subagentModels: SubagentModelRef[];
   subagentNamingStyle: SubagentNamingStyle;
@@ -131,6 +136,7 @@ export class ModelDirectory {
     thinkingLevel: defaultThinkingLevel,
     newConversationSelection: "lastUsed",
     instructions: "",
+    projectInstructions: { ...defaultProjectInstructionSettings },
     subagentModels: [],
     subagentNamingStyle: "practical",
     customSubagents: [],
@@ -422,6 +428,7 @@ export class ModelDirectory {
       thinkingLevel: this.selection.thinkingLevel,
       newConversationSelection: this.selection.newConversationSelection,
       instructions: this.selection.instructions,
+      projectInstructions: { ...this.selection.projectInstructions },
       subagentModels: structuredClone(this.selection.subagentModels),
       subagentNamingStyle: this.selection.subagentNamingStyle,
       customSubagents: structuredClone(this.selection.customSubagents),
@@ -449,6 +456,9 @@ export class ModelDirectory {
       ? input.newConversationSelection
       : "lastUsed";
     const instructions = normalizeInstructions(input.instructions);
+    const projectInstructions = Object.hasOwn(input, "projectInstructions")
+      ? parseProjectInstructionSettings(input.projectInstructions)
+      : this.selection.projectInstructions;
     const hasProvider = Boolean(input.provider);
     const hasModel = Boolean(input.modelId);
     if (hasProvider !== hasModel) throw new Error("需要同时选择提供方和模型");
@@ -469,7 +479,7 @@ export class ModelDirectory {
       ? this.selection.subagentModels
       : normalizeModelRefs(input.subagentModels, true);
     const subagentNamingStyle = parseSubagentNamingStyle(input.subagentNamingStyle) ?? this.selection.subagentNamingStyle;
-    const next = { ...this.selection, provider, modelId, thinkingLevel, newConversationSelection, instructions, subagentModels, subagentNamingStyle };
+    const next = { ...this.selection, provider, modelId, thinkingLevel, newConversationSelection, instructions, projectInstructions, subagentModels, subagentNamingStyle };
     const poolChanged = !isDeepStrictEqual(this.selection.subagentModels, subagentModels);
     await this.writeSelection(next);
     this.selection = next;
@@ -774,7 +784,7 @@ export class ModelDirectory {
     const fallback = { selection: this.selection, lastUsed: this.lastUsed };
     try {
       const parsed = JSON.parse(await readFile(this.selectionPath, "utf8")) as unknown;
-      if (!parsed || typeof parsed !== "object") return fallback;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("selection.json 格式不正确");
       const record = parsed as Record<string, unknown>;
       const provider = typeof record.provider === "string" ? record.provider : null;
       const modelId = typeof record.modelId === "string" ? record.modelId : null;
@@ -789,14 +799,16 @@ export class ModelDirectory {
         selection: {
           provider, modelId, thinkingLevel, newConversationSelection,
           instructions: readInstructions(record.instructions),
+          projectInstructions: readProjectInstructionSettings(record.projectInstructions),
           subagentModels: normalizeModelRefs(record.subagentModels, false),
           subagentNamingStyle: parseSubagentNamingStyle(record.subagentNamingStyle, false) ?? "practical",
           customSubagents: parseCustomSubagents(record.customSubagents, false),
         },
         lastUsed: readLastUsed(record.lastUsed),
       };
-    } catch {
-      return fallback;
+    } catch (error) {
+      if (isMissingFile(error)) return fallback;
+      return { ...fallback, selection: { ...fallback.selection, projectInstructions: { ...disabledProjectInstructionSettings } } };
     }
   }
 
@@ -805,6 +817,7 @@ export class ModelDirectory {
       thinkingLevel: selection.thinkingLevel,
       newConversationSelection: selection.newConversationSelection,
       instructions: selection.instructions,
+      projectInstructions: selection.projectInstructions,
       subagentNamingStyle: selection.subagentNamingStyle,
     };
     if (selection.subagentModels.length > 0) body.subagentModels = selection.subagentModels;
@@ -942,6 +955,15 @@ function normalizeModelRefs(value: unknown, strict: boolean): SubagentModelRef[]
     return result.slice(0, maxSubagentModels);
   }
   return result;
+}
+
+function readProjectInstructionSettings(value: unknown): ProjectInstructionSettings {
+  if (value === undefined) return { ...defaultProjectInstructionSettings };
+  try {
+    return parseProjectInstructionSettings(value);
+  } catch {
+    return { ...disabledProjectInstructionSettings };
+  }
 }
 
 function readInstructions(value: unknown): string {

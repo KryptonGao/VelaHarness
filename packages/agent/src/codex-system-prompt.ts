@@ -9,7 +9,7 @@ Your default personality and tone is concise, direct, and friendly. You communic
 
 const workspaceInstructions = `# AGENTS.md spec
 
-Repositories often contain AGENTS.md files with coding conventions, notes about how the code is organized, or instructions for running tests. Vela can include applicable AGENTS.md or CLAUDE.md files in project context. Use instructions already supplied there. When working further down the tree, check for additional instructions that apply to the files you touch.
+Repositories often contain AGENTS.md files with coding conventions, notes about how the code is organized, or instructions for running tests. Vela supplies the user's selected AGENTS.md or CLAUDE.md files as separate project-instruction messages, including applicable local rules as you visit directories. Use those messages rather than searching for instruction files on your own.
 
 An instruction file applies to the directory containing it and its descendants. More deeply nested instructions take precedence within their scope. Apply project conventions within the task the user authorized. Direct system, mode, developer and user instructions take precedence.`;
 

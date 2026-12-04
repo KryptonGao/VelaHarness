@@ -113,6 +113,46 @@ test("search finds settings across languages through keywords", () => {
   }
 });
 
+test("project instruction controls and file modes are localized in all five locales", () => {
+  const english = settingsCopy("en").agent.projectInstructions;
+  for (const [locale, title, files, modes] of [
+    ["en", "Load project instructions", "Project instruction files", ["Auto (default)", "AGENTS.md only", "CLAUDE.md only", "Both files"]],
+    ["zh-CN", "载入项目指令", "项目指令文件", ["自动（默认）", "仅 AGENTS.md", "仅 CLAUDE.md", "使用两种文件"]],
+    ["zh-TW", "載入專案指令", "專案指令檔案", ["自動（預設）", "僅 AGENTS.md", "僅 CLAUDE.md", "使用兩種檔案"]],
+    ["ja", "プロジェクトの指示を読み込む", "プロジェクトの指示ファイル", ["自動（既定）", "AGENTS.md のみ", "CLAUDE.md のみ", "両方のファイルを使う"]],
+    ["ko", "프로젝트 지침 불러오기", "프로젝트 지침 파일", ["자동(기본값)", "AGENTS.md만 사용", "CLAUDE.md만 사용", "두 파일 모두 사용"]],
+  ] as const) {
+    const copy = settingsCopy(locale).agent.projectInstructions;
+    assert.equal(copy.title, title, locale);
+    assert.equal(copy.files, files, locale);
+    assert.deepEqual([copy.fileModes.auto, copy.fileModes.agents, copy.fileModes.claude, copy.fileModes.both], modes, locale);
+    assert.match(copy.filesHint, /AGENTS\.md.*CLAUDE\.md/, locale);
+    if (locale !== "en") {
+      assert.notEqual(copy.hint, english.hint, locale);
+      assert.notEqual(copy.filesHint, english.filesHint, locale);
+    }
+  }
+  assert.match(english.hint, /next model request, even in existing conversations\. No restart needed/);
+  assert.match(english.filesHint, /one file per directory: AGENTS\.md first, or CLAUDE\.md if AGENTS\.md is missing/);
+});
+
+test("project instruction controls are searchable by localized titles and filenames", () => {
+  for (const locale of ["en", "zh-CN", "zh-TW", "ja", "ko"] as const) {
+    const copy = settingsCopy(locale);
+    const entries = resolveSettingsEntries(copy);
+    for (const [query, id] of [
+      [copy.agent.projectInstructions.title, "project-instructions"],
+      [copy.agent.projectInstructions.files, "project-instruction-files"],
+      ["agents.md", "project-instruction-files"],
+      ["ＣＬＡＵＤＥ．ＭＤ", "project-instruction-files"],
+    ]) {
+      const result = searchSettings(query, entries)[0]?.entry;
+      assert.equal(result?.id, id, `${locale}: ${query}`);
+      assert.equal(result.page, "defaults", `${locale}: ${query}`);
+    }
+  }
+});
+
 test("subagent naming is searchable by style and namesake in every interface language", () => {
   for (const locale of ["zh-CN", "en", "zh-TW", "ja", "ko"] as const) {
     const entries = resolveSettingsEntries(settingsCopy(locale));

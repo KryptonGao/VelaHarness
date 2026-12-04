@@ -42,6 +42,7 @@
 | [features/handoff-pack.md](./features/handoff-pack.md) | 使用者与开发者 | 任务交接包：把对话整理成目标、决策、修改文件、实际验证与未完成事项，预览编辑后填入新对话；事实与模型整理的分工、降级、实现位置与限制。 |
 | [features/outcome-acceptance.md](./features/outcome-acceptance.md) | 使用者与开发者 | 成果验收：逐项需求、修改、验证证据与待确认，agent 归属、确定性事实推导、fallback 与限制。 |
 | [features/race.md](./features/race.md) | 使用者与开发者 | 赛马：同一任务在 2–4 个独立 worktree 里用不同模型/思考强度/提示并行尝试，按耗时、token、改动、统一验证并排比较，一键 squash 采用其一；存储、恢复、限制与验证。 |
+| [Project instruction files](./features/project-instructions.md) | Users and developers | `AGENTS.md` and `CLAUDE.md` discovery, scope, updates, cache prefixes and compaction. |
 | [features/hooks.md](./features/hooks.md) | Users and developers | Command lifecycle Hooks: configuration, native-code authorization, five events, bounded execution, test runs, history, traces and safety limits. |
 | [features/permission-rules.md](./features/permission-rules.md) | Users and developers | Approval choices (Allow once, Always allow, Deny, Always deny): what is remembered per project, where it is stored, what gets offered, and rule matching limits. |
 | [features/mcp.md](./features/mcp.md) | 使用者与开发者 | MCP 服务器的配置、项目信任、工具曝光、只读授权、会话生命周期与定向验收。 |

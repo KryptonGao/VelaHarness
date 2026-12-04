@@ -20,6 +20,22 @@ export type SystemPromptProfile = (typeof systemPromptProfiles)[number];
 /** legacy: the prompt is rebuilt every turn. modular: a base sealed at the first send plus live runtime records. */
 export const promptAssemblyModes = ["legacy", "modular"] as const;
 export type PromptAssemblyMode = (typeof promptAssemblyModes)[number];
+
+export const projectInstructionFileModes = ["auto", "agents", "claude", "both"] as const;
+export type ProjectInstructionFiles = (typeof projectInstructionFileModes)[number];
+export interface ProjectInstructionSettings {
+  enabled: boolean;
+  files: ProjectInstructionFiles;
+}
+export const defaultProjectInstructionSettings: Readonly<ProjectInstructionSettings> = Object.freeze({ enabled: true, files: "auto" });
+
+export function parseProjectInstructionSettings(raw: unknown): ProjectInstructionSettings {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || !Object.hasOwn(raw, "enabled") || !Object.hasOwn(raw, "files")) throw new Error("设置不正确");
+  const { enabled, files } = raw as Record<string, unknown>;
+  const selected = projectInstructionFileModes.find(mode => mode === files);
+  if (typeof enabled !== "boolean" || !selected) throw new Error("设置不正确");
+  return { enabled, files: selected };
+}
 import type { ContextLimitSettings, ConversationContextLimit } from "./context-limit";
 import type { MarketplaceSkillEntry, MarketplaceSkillId } from "./marketplace-protocol";
 import type { ConversationTaskBudget, TaskBudgetSettings, TaskBudgetState } from "./task-budget";
@@ -556,6 +572,7 @@ export interface AgentSettings {
   thinkingLevel: ThinkingLevel;
   newConversationSelection: NewConversationSelection;
   instructions: string;
+  projectInstructions?: ProjectInstructionSettings;
   /**
    * 允许模型在派生子代理时自行选择的模型池；空表示不开放选择，子代理沿用父代理的模型。
    * 保存时缺省表示保持原值。

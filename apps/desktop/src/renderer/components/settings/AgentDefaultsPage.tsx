@@ -1,4 +1,4 @@
-import { promptAssemblyModes, systemPromptProfiles, type PromptAssemblyMode, type SystemPromptProfile, type AgentSettings, type ModelCatalog, type NewConversationSelection, type SandboxMode, type ThinkingLevel } from "@vela/shared";
+import { defaultProjectInstructionSettings, projectInstructionFileModes, promptAssemblyModes, systemPromptProfiles, type PromptAssemblyMode, type ProjectInstructionSettings, type SystemPromptProfile, type AgentSettings, type ModelCatalog, type NewConversationSelection, type SandboxMode, type ThinkingLevel } from "@vela/shared";
 import { promptAssemblyPreferenceKey, promptPreferenceKey, readPromptAssemblyPreference, readPromptPreference } from "../../../system-prompt-preference";
 import { uiStorage } from "../../ui-storage";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -7,7 +7,7 @@ import { localizeError } from "../../locale";
 import { showToast } from "../../toast";
 import type { SettingsCopy } from "../settings-copy";
 import { clampChoice, groupAvailable, levelsFor, modelValue, parseModelValue } from "./model-helpers";
-import { Segmented, SettingsBlock, SettingsGroup } from "./primitives";
+import { Segmented, SettingsBlock, SettingsGroup, SettingsSwitch } from "./primitives";
 import { SettingsSelect } from "./SettingsSelect";
 import { ContextLimitBlock } from "./ContextLimitBlock";
 import { GlobalPromptBlock } from "./GlobalPromptBlock";
@@ -15,12 +15,6 @@ import { TaskBudgetBlock } from "./TaskBudgetBlock";
 
 /** 停止输入这么久后自动保存额外指令;失焦时立即保存。 */
 const instructionsDebounceMs = 800;
-
-function withoutSubagentNamingStyle(settings: AgentSettings): AgentSettings {
-  const next = { ...settings };
-  delete next.subagentNamingStyle;
-  return next;
-}
 
 export function AgentDefaultsPage({
   copy,
@@ -83,13 +77,16 @@ export function AgentDefaultsPage({
     const base = target.current;
     if (!api || !base) return;
     const next = { ...base, ...patch };
+    const request = { ...next };
+    delete request.subagentNamingStyle;
+    if (patch.projectInstructions === undefined) delete request.projectInstructions;
     target.current = next;
     setSettings(next);
     setError(null);
     pending.current += 1;
     chain.current = chain.current.then(async () => {
       try {
-        const saved = await api.saveAgentSettings(withoutSubagentNamingStyle(next));
+        const saved = await api.saveAgentSettings(request);
         confirmed.current = saved;
         if (pending.current === 1) {
           target.current = saved;
@@ -111,6 +108,11 @@ export function AgentDefaultsPage({
       }
     });
   }, [text.loadError, text.saved]);
+
+  const projectInstructions = settings?.projectInstructions ?? defaultProjectInstructionSettings;
+  const updateProjectInstructions = (patch: Partial<ProjectInstructionSettings>) => {
+    persist({ projectInstructions: { ...(target.current?.projectInstructions ?? defaultProjectInstructionSettings), ...patch } });
+  };
 
   const flushInstructions = useCallback(() => {
     if (timer.current) {
@@ -289,6 +291,28 @@ export function AgentDefaultsPage({
           onBlur={flushInstructions}
         />
         <p className="settings-note">{text.autosaveNote}</p>
+      </SettingsBlock>
+
+      <SettingsBlock id="project-instructions" title={text.projectInstructions.title} hint={text.projectInstructions.hint} layout="inline">
+        <SettingsSwitch
+          label={text.projectInstructions.title}
+          checked={projectInstructions.enabled}
+          disabled={!settings}
+          onChange={enabled => updateProjectInstructions({ enabled })}
+        />
+      </SettingsBlock>
+
+      <SettingsBlock id="project-instruction-files" title={text.projectInstructions.files} hint={text.projectInstructions.filesHint} layout="inline">
+        <SettingsSelect
+          label={text.projectInstructions.files}
+          value={projectInstructions.files}
+          disabled={!settings || !projectInstructions.enabled}
+          options={projectInstructionFileModes.map(value => ({ value, label: text.projectInstructions.fileModes[value] }))}
+          onChange={value => {
+            const files = projectInstructionFileModes.find(mode => mode === value);
+            if (files) updateProjectInstructions({ files });
+          }}
+        />
       </SettingsBlock>
 
       <SettingsBlock id="permissions" title={permissions.title}>

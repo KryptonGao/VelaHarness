@@ -1,3 +1,5 @@
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { getCurrentSystemPrompt, getSystemMessageText, type SystemMessage } from "@earendil-works/pi-ai";
 import { formatSkillsForPrompt, type ExtensionFactory, type SessionManager } from "@earendil-works/pi-coding-agent";
 import { promptAssemblyModes, type PromptAssemblyMode, type SystemPromptProfile } from "@vela/shared";
 import {
@@ -5,7 +7,6 @@ import {
   compilePromptBase,
   liveModules,
   noImageInputText,
-  renderProjectContext,
   runtimeContextRecord,
   runtimeContextType,
   runtimeContractText,
@@ -122,9 +123,39 @@ export interface PromptAssembly {
   apply: ExtensionFactory;
 }
 
+function hasToolChanges(message: SystemMessage): boolean {
+  return Boolean(message.toolsAdded?.length || message.toolsRemoved?.length);
+}
+
+function scrubProjectContext(messages: AgentMessage[]): AgentMessage[] {
+  return messages.flatMap<AgentMessage>((message, index) => {
+    if (message.role !== "system" || !message.sections || !Object.hasOwn(message.sections, "project_context")) return [message];
+    const { sections: { project_context: _retired, ...sections }, ...rest } = message;
+    if (Object.keys(sections).length) return [{ ...rest, sections }];
+    return index === 0 || hasToolChanges(rest) || rest.content.length ? [rest] : [];
+  });
+}
+
+function projectPromptHead(messages: AgentMessage[], prompt: string): AgentMessage[] {
+  const [first] = messages;
+  const hasHead = first?.role === "system";
+  let head: SystemMessage = { role: "system", content: prompt, timestamp: 0 };
+  if (hasHead) {
+    const { sections: _sections, ...rest } = first;
+    head = getSystemMessageText(first) === prompt ? first : { ...rest, content: prompt };
+  }
+  return [head, ...(hasHead ? messages.slice(1) : messages).flatMap<AgentMessage>(message => {
+    if (message.role !== "system") return [message];
+    if (!hasToolChanges(message)) return [];
+    const { sections: _sections, ...rest } = message;
+    return [{ ...rest, content: "" }];
+  })];
+}
+
 export function createPromptAssembly(options: PromptAssemblyOptions): PromptAssembly {
   let mode: "pending" | "legacy" | "modular" | "error" = "pending";
   let snapshot: PromptSnapshot | undefined;
+  let lockedPrompt: string | undefined;
   let error: string | undefined;
 
   const status = (): PromptAssemblyStatus => {
@@ -140,8 +171,8 @@ export function createPromptAssembly(options: PromptAssemblyOptions): PromptAsse
   const publish = () => options.onStatus?.(status());
 
   const seal = (sections: Record<string, string>, input: {
-    preamble: string; cwd: string; contextFiles: { path: string; content: string }[];
-    skills: Parameters<typeof formatSkillsForPrompt>[0]; selectedTools: string[]; hiddenTools: string[];
+    preamble: string; cwd: string; skills: Parameters<typeof formatSkillsForPrompt>[0];
+    selectedTools: string[]; hiddenTools: string[];
   }): PromptSnapshot => {
     const file = options.sessionManager.getSessionFile();
     if (!file) throw new Error("This conversation has no session file to lock its prompt to.");
@@ -156,7 +187,6 @@ export function createPromptAssembly(options: PromptAssemblyOptions): PromptAsse
       cwd: input.cwd,
       parts: {
         vela_runtime_contract: runtimeContractText,
-        project_context: renderProjectContext(input.contextFiles),
         skills: reader && input.skills.length ? formatSkillsForPrompt(input.skills, reader).trim() : undefined,
         ...options.frozenParts(sections),
       },
@@ -170,7 +200,8 @@ export function createPromptAssembly(options: PromptAssemblyOptions): PromptAsse
   };
 
   const resolve: ExtensionFactory = pi => {
-    pi.on("before_agent_start", (_event, ctx) => {
+    pi.on("before_agent_start", (event, ctx) => {
+      event.systemPromptOptions.contextFiles = [];
       // Sealed stays sealed; a legacy session with history can never become sealed in place.
       if (mode === "modular" || (mode === "legacy" && hasHistory(options.sessionManager))) return;
       const decision = decidePromptAssembly(options.sessionManager, options.sealNew());
@@ -190,9 +221,21 @@ export function createPromptAssembly(options: PromptAssemblyOptions): PromptAsse
   };
 
   const apply: ExtensionFactory = pi => {
+    pi.on("context_with_system", ({ messages }) => {
+      const hasRetiredContext = snapshot?.base.modules.some(module => module.id === "project_context") ||
+        messages.some(message => message.role === "system" && message.sections && Object.hasOwn(message.sections, "project_context"));
+      if (!hasRetiredContext && messages[0]?.role === "system" && getSystemMessageText(messages[0])) return;
+      const scrubbed = scrubProjectContext(messages);
+      const head = scrubbed[0];
+      const prompt = lockedPrompt ?? (head?.role === "system" && getSystemMessageText(head)
+        ? undefined : getCurrentSystemPrompt(scrubbed.filter(message => message.role === "system")));
+      return { messages: prompt ? projectPromptHead(scrubbed, prompt) : scrubbed };
+    });
     pi.on("before_agent_start", (event, ctx) => {
-      if (mode !== "modular") return;
       const prompt = event.systemPromptOptions;
+      prompt.contextFiles = [];
+      delete prompt.sections.project_context;
+      if (mode !== "modular") return;
       const live = new Map<string, string>();
       for (const module of liveModules) {
         const text = module.section ? prompt.sections[module.section]?.trim() : undefined;
@@ -202,7 +245,7 @@ export function createPromptAssembly(options: PromptAssemblyOptions): PromptAsse
       if (!snapshot) {
         try {
           snapshot = seal(prompt.sections, {
-            preamble: prompt.customPrompt ?? "", cwd: prompt.cwd, contextFiles: prompt.contextFiles, skills: prompt.skills,
+            preamble: prompt.customPrompt ?? "", cwd: prompt.cwd, skills: prompt.skills,
             selectedTools: prompt.selectedTools, hiddenTools: prompt.hiddenTools,
           });
         } catch (caught) {
@@ -222,10 +265,10 @@ export function createPromptAssembly(options: PromptAssemblyOptions): PromptAsse
       prompt.customPrompt = base.preamble;
       prompt.appendSystemPrompt = "";
       prompt.promptGuidelines = [];
-      prompt.contextFiles = [];
       prompt.skills = [];
       prompt.cwd = base.cwd;
       prompt.sections = baseSections(base);
+      lockedPrompt ??= event.systemPrompt;
       const history = options.sessionManager.buildSessionProjection().messages;
       const record = runtimeContextRecord(history, live);
       if (!record) return;

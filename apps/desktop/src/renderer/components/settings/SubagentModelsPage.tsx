@@ -84,6 +84,7 @@ export function SubagentModelsPage({
     const next = { ...base, ...patch };
     const request = { ...next };
     if (!includeNamingStyle) delete request.subagentNamingStyle;
+    delete request.projectInstructions;
     target.current = next;
     setSettings(next);
     setError(null);

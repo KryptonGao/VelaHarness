@@ -53,6 +53,7 @@ const suites = {
     { name: "agent-inbox-ui", runner: "node" },
     { name: "agent-avatar-ui", runner: "node" },
     { name: "subagent-models-settings-ui", runner: "node" },
+    { name: "project-instructions-settings-ui", runner: "node" },
     { name: "trace-agent-ui", runner: "electron" },
     { name: "task-budget-ui", runner: "node" },
     { name: "context-compaction-ui", runner: "node" },

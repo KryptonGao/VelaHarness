@@ -64,6 +64,7 @@ export interface AgentSessionRequest {
   name: string;
   path: string;
   forkMessages: AgentMessage[];
+  fork?: ContextFork;
   /** 派生时从模型池选定的模型；缺省沿用父代理的模型。宿主应再核对它仍在池里且可用。 */
   model?: ModelRef | null;
   thinkingLevel?: ThinkingLevel;
@@ -950,6 +951,7 @@ export class AgentControl {
       name: agent.info.name,
       path: agent.info.path,
       forkMessages: selectForkMessages(parentSession.messages, agent.fork),
+      fork: agent.fork,
       model: agent.info.model ?? null,
       thinkingLevel: agent.info.thinkingLevel,
       onThinkingLevelResolved: level => { agent.info.effectiveThinkingLevel = level; },

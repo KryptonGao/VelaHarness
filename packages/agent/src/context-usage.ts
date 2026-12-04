@@ -1,4 +1,5 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { projectInstructionUsage } from "./project-instructions";
 import {
   getCurrentSystemMessage,
   getCurrentTools,
@@ -12,6 +13,7 @@ import {
   type ContextCategory,
   type ContextSegments,
   type ContextUsage,
+  type ProjectInstructionSettings,
 } from "@vela/shared";
 
 const SECTION_NAME = /^[a-z][a-z0-9_-]*$/;
@@ -78,7 +80,7 @@ export function splitSystemPrompt(prompt: string): Record<string, string> {
 }
 
 /** 从当前会话估算上下文分段。没有会话时调用方填零。 */
-export function measureSessionContext(session: AgentSession): Pick<ContextUsage, "tokens" | "contextWindow" | "percent" | "segments"> {
+export function measureSessionContext(session: AgentSession, settings: ProjectInstructionSettings): Pick<ContextUsage, "tokens" | "contextWindow" | "percent" | "segments"> {
   const messages = session.agent.state.messages;
   const prompt = currentPromptText(session, messages);
   const chars = charsByCategory(splitSystemPrompt(prompt));
@@ -87,7 +89,7 @@ export function measureSessionContext(session: AgentSession): Pick<ContextUsage,
   const segments = emptyContextSegments();
   segments.system = charsToTokens(chars.system);
   segments.tools = charsToTokens(chars.tools);
-  segments.rules = charsToTokens(chars.rules);
+  segments.rules = charsToTokens(chars.rules) + projectInstructionUsage(session.sessionManager, settings).visible;
   segments.skills = charsToTokens(chars.skills);
   segments.conversation = conversationTokens(messages, session.agent.state.streamingMessage);
 

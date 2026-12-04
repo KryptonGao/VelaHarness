@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
-import type { AgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
+import type { AgentSession, BuildSystemPromptOptions, SessionManager } from "@earendil-works/pi-coding-agent";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { collapseSystemMessages, createAssistantMessageEventStream, getSystemMessageText, type AssistantMessage, type Message } from "@earendil-works/pi-ai";
 import type { InteractionMode } from "@vela/shared";
 import { AgentRuntime, type AgentRuntimeOptions } from "../src/runtime.ts";
 import type { AgentSessionRequest } from "../src/agent-control.ts";
-import { promptSnapshotPath, readPromptSnapshot } from "../src/prompt-snapshot.ts";
+import { promptSnapshotEntryType } from "../src/prompt-assembly.ts";
+import { compilePromptBase, digestPromptBase } from "../src/prompt-modules.ts";
+import { createPromptSnapshot, promptSnapshotPath, readPromptSnapshot } from "../src/prompt-snapshot.ts";
 import { SandboxPermissionManager } from "../../workspace/src/sandbox-permission-manager.ts";
 import { createSandboxedToolDefinitions } from "../../workspace/src/sandbox-tools.ts";
 
@@ -37,6 +40,16 @@ function script(target: AgentSession, requests: Request[]): void {
     return output;
   };
   target.agent.streamFunction = stream;
+}
+
+const piContextFile = { path: "/workspace/AGENTS.md", content: "Pi contextFiles must not enter the system prompt." };
+const historicalContext = "<project_context>\nProject-specific instructions and guidelines:\n\n<project_instructions path=\"old/AGENTS.md\">\nRetired file instruction.\n</project_instructions>\n</project_context>";
+const firstTool = { name: "fixture_first", description: "Initial tool", parameters: { type: "object" } };
+const laterTool = { name: "fixture_later", description: "Later tool", parameters: { type: "object" } };
+
+function injectPiContextFile(session: AgentSession): void {
+  const { _baseSystemPromptOptions: prompt } = session as unknown as { _baseSystemPromptOptions: BuildSystemPromptOptions };
+  prompt.contextFiles = [piContextFile];
 }
 
 const contextRecords = (request: Request) => request.messages.flatMap(message => {
@@ -114,8 +127,12 @@ describe("modular system prompt", () => {
     assert.equal(existsSync(promptSnapshotPath(file)), false, "creating an empty chat does not freeze its prompt");
     assert.deepEqual(f.runtime().getPromptStatus(id), { state: "draft" });
 
+    injectPiContextFile(f.entry(id).session);
     const first = await f.send(id, "agent");
-    assert.equal(readPromptSnapshot(promptSnapshotPath(file)).status, "ok");
+    const stored = readPromptSnapshot(promptSnapshotPath(file));
+    assert.equal(stored.status, "ok");
+    assert.ok(!stored.snapshot.base.modules.some(module => module.id === "project_context"));
+    assert.ok(!first.head.includes(piContextFile.content));
     assert.equal(f.runtime().getPromptStatus(id)?.state, "locked");
     assert.match(first.head, /User preferences[\s\S]*Use metric units\./);
     assert.match(first.head, /<vela_runtime_contract>/);
@@ -187,12 +204,90 @@ describe("modular system prompt", () => {
   it("keeps existing chats on the legacy prompt and never locks with the switch off", { timeout: 30_000 }, async t => {
     const f = await fixture(t, { promptAssembly: "legacy" });
     const id = await f.create();
+    injectPiContextFile(f.entry(id).session);
     const legacy = await f.send(id, "agent");
+    assert.ok(!legacy.head.includes(piContextFile.content));
     assert.equal(existsSync(promptSnapshotPath(f.entry(id).sessionFile!)), false);
     assert.match(legacy.head, /<vela_mode>/);
     assert.equal(f.runtime().getPromptStatus(id)?.state, "legacy");
     f.preference.value = "Use imperial units.";
     assert.match((await f.send(id, "agent")).head, /imperial/, "legacy chats keep applying preference edits live");
+  });
+
+  it("reopens an older seal without rewriting it and renders the exact head even with opaque system history", { timeout: 30_000 }, async t => {
+    const f = await fixture(t);
+    const id = await f.create();
+    const { sessionManager: manager, sessionFile } = f.entry(id);
+    const path = promptSnapshotPath(sessionFile!);
+    const base = compilePromptBase({ preamble: "Locked preamble.", cwd: "/sealed/workspace", parts: {
+      vela_rules: "Locked rules.\n\nKeep the spacing.",
+      vela_global_prompt: "Locked preferences.",
+    } });
+    const text = historicalContext.split("\n").slice(1, -1).join("\n");
+    base.modules.splice(1, 0, {
+      id: "project_context", version: 1, slot: "workspace", source: "workspace", text,
+      sha256: createHash("sha256").update(text).digest("hex"),
+    });
+    base.sha256 = digestPromptBase(base);
+    createPromptSnapshot(path, { kind: "vela-prompt-snapshot", schema: 1, role: "root", profile: "v2",
+      createdAt: "2026-01-01T00:00:00.000Z", base });
+    const original = await readFile(path, "utf8");
+    manager.appendCustomEntry(promptSnapshotEntryType, { sha256: base.sha256 });
+    manager.appendMessage({ role: "system", content: `Old opaque prompt.\n\n${historicalContext}`, toolsAdded: [firstTool], timestamp: 1 });
+    manager.appendMessage({ role: "user", content: "Previous turn", timestamp: 2 });
+    manager.appendMessage({ role: "system", content: "", sections: { project_context: historicalContext },
+      toolsRemoved: [{ name: firstTool.name }], toolsAdded: [laterTool], timestamp: 3 });
+    manager.appendCustomMessageEntry("fixture-file-instructions", "<project_context>Keep this separate instruction message.</project_context>", false);
+
+    await f.restart();
+    await f.runtime().switchConversation(id);
+    const request = await f.send(id);
+    const [head, , toolChange] = request.messages;
+    const expected = "Locked preamble.\n\n<cwd>\n/sealed/workspace\n</cwd>\n\n<vela_rules>\nLocked rules.\n\nKeep the spacing.\n</vela_rules>\n\n<vela_global_prompt>\nLocked preferences.\n</vela_global_prompt>";
+    assert.ok(head?.role === "system");
+    assert.equal(getSystemMessageText(head), expected);
+    assert.equal(request.head, expected);
+    assert.deepEqual(head.toolsAdded, [firstTool]);
+    assert.deepEqual(toolChange, { role: "system", timestamp: 3, content: "", toolsRemoved: [{ name: firstTool.name }], toolsAdded: [laterTool] });
+    assert.doesNotMatch(JSON.stringify(request.messages), /Retired file instruction|Old opaque prompt/);
+    assert.ok(request.history.some(line => line.includes("Keep this separate instruction message.")));
+    assert.ok(contextRecords(request).length > 0);
+    assert.equal((await f.send(id)).head, expected);
+    assert.equal(await readFile(path, "utf8"), original);
+    const restored = readPromptSnapshot(path);
+    assert.equal(restored.status, "ok");
+    assert.deepEqual(restored.snapshot.base, base);
+    assert.equal(f.runtime().getPromptStatus(id)?.state, "locked");
+  });
+
+  it("scrubs an old Pi compaction checkpoint and later legacy patches without changing stored messages or tool deltas", { timeout: 30_000 }, async t => {
+    const f = await fixture(t, { promptAssembly: "legacy" });
+    const id = await f.create();
+    const { sessionManager: manager, sessionFile } = f.entry(id);
+    manager.appendMessage({ role: "system", content: "", sections: { preamble: "Historical lead.", project_context: historicalContext },
+      toolsAdded: [firstTool], timestamp: 1 });
+    manager.appendMessage({ role: "user", content: "Compacted turn", timestamp: 2 });
+    manager.appendCompaction("Historical summary.", null, 10);
+    manager.appendMessage({ role: "user", content: "Kept turn", timestamp: 3 });
+    manager.appendMessage({ role: "system", content: "Historical addendum.", sections: { project_context: historicalContext },
+      toolsRemoved: [{ name: firstTool.name }], toolsAdded: [laterTool], timestamp: 4 });
+    const original = await readFile(sessionFile!, "utf8");
+    assert.match(original, /"systemMessage":\{[^\n]*Retired file instruction/);
+
+    await f.restart();
+    await f.runtime().switchConversation(id);
+    const request = await f.send(id);
+    assert.doesNotMatch(JSON.stringify(request.messages), /Retired file instruction|project_context/);
+    const [head] = request.messages;
+    assert.ok(head?.role === "system");
+    assert.equal(getSystemMessageText(head), "Historical lead.");
+    assert.deepEqual(head.toolsAdded, [firstTool]);
+    assert.deepEqual(request.messages.find(message => message.role === "system" && message.timestamp === 4), {
+      role: "system", timestamp: 4, content: "Historical addendum.", toolsRemoved: [{ name: firstTool.name }], toolsAdded: [laterTool],
+    });
+    assert.match(request.head, /<vela_mode>/);
+    assert.ok(request.history.some(line => line.includes("Historical summary.")));
+    assert.ok((await readFile(sessionFile!, "utf8")).startsWith(original));
   });
 
   it("gives children their own sealed base with the parent's locked preferences", { timeout: 30_000 }, async t => {

@@ -1,12 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { estimateTokens, type AgentSession, type AgentSessionEvent, type ExtensionAPI, type ExtensionFactory, type SessionBeforeCompactEvent } from "@earendil-works/pi-coding-agent";
-import type { AsyncCompactionMetrics, AsyncCompactionUpdate } from "@vela/shared";
+import type { AsyncCompactionMetrics, AsyncCompactionUpdate, ProjectInstructionSettings } from "@vela/shared";
 import { AsyncCompactionController, asyncCompactThreshold, type AsyncCompactionJob, type AsyncCompactionSettlement, type AsyncCompactionState, type AsyncCompactionView } from "./async-compaction";
 import { requestAsyncCompaction } from "./async-compaction-request";
+import { projectInstructionUsage } from "./project-instructions";
 
 interface Host {
   allowed(): boolean;
+  projectInstructions(): ProjectInstructionSettings;
   taskId(): string | undefined;
   track(job: AsyncCompactionJob, model: Model<Api>): (result: AsyncCompactionSettlement) => void;
   trace(state: Exclude<AsyncCompactionState, { status: "idle" }>): void;
@@ -125,7 +127,8 @@ export class RootAsyncCompaction {
     const settings = session.settingsManager.getCompactionSettings(model);
     const requestContextKey = createHash("sha256").update(JSON.stringify([model, session.thinkingLevel, settings])).digest("hex");
     return { sessionInstanceId: this.instanceId, historyEpoch: this.historyEpoch, requestContextKey,
-      entries: session.sessionManager.getBranch(), contextWindow: model.contextWindow, reserveTokens: settings.reserveTokens };
+      entries: session.sessionManager.getBranch(), contextWindow: model.contextWindow, reserveTokens: settings.reserveTokens,
+      contextOverheadTokens: projectInstructionUsage(session.sessionManager, this.host.projectInstructions()).compacted };
   }
 
   private schedule(): void {
@@ -156,8 +159,10 @@ export class RootAsyncCompaction {
     if (!event.signal.aborted && this.available()) { this.waiting = true; this.publish(); }
   }
 
-  private projectedTokens(): number {
-    return this.session!.sessionManager.buildSessionProjection().messages.reduce((tokens, message) => tokens + estimateTokens(message), 0);
+  private projectedTokens(estimate?: number): number {
+    const manager = this.session!.sessionManager;
+    const conversation = estimate ?? manager.buildSessionProjection().messages.reduce((tokens, message) => tokens + estimateTokens(message), 0);
+    return conversation + projectInstructionUsage(manager, this.host.projectInstructions()).visible;
   }
 
   handle(event: AgentSessionEvent): void {
@@ -178,7 +183,7 @@ export class RootAsyncCompaction {
       this.foregroundAt = Date.now();
     } else if (event.type === "compaction_end") {
       if (event.result && this.foregroundAt !== undefined) this.lastCompaction = {
-        beforeTokens: event.result.tokensBefore, afterTokens: event.result.estimatedTokensAfter ?? this.projectedTokens(),
+        beforeTokens: event.result.tokensBefore, afterTokens: this.projectedTokens(event.result.estimatedTokensAfter),
         durationMs: Math.max(0, Date.now() - this.foregroundAt),
       };
       this.foregroundAt = undefined;

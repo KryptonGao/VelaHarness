@@ -14,7 +14,7 @@ import { createScheduledTaskTools, scheduledTaskClockExtension, scheduledTaskIns
 import { RecipeGenerator, parseRecipeGenerateInput } from './recipe-generator';
 import type { RaceTokens, RecipeExecution, RecipeRun, RecipeStageSubmission, RecipeSubmitResult, RecipeStageEvidence, RecipeUseDraft, ScheduledTaskInput, BackgroundShellEvents, BackgroundShellExit, BackgroundShellItem, BackgroundShellOutput, ToolFactoryContext, SandboxMode, ScheduledTaskService } from "@vela/shared";
 import type { McpCatalog, McpCatalogInput, McpServerInput, McpServerTarget, McpEnabledInput, McpProjectTrustInput, McpToolReadOnlyInput, McpStatusEvent, MemoryLoadReport, SideChatEvent, SideChatRequest, SideChatResult } from "@vela/shared";
-import { memoryLoadReport, modelLanguageName, visualToolName, type AppLocale, type PromptAssemblyMode } from "@vela/shared";
+import { defaultProjectInstructionSettings, memoryLoadReport, modelLanguageName, visualToolName, type AppLocale, type PromptAssemblyMode } from "@vela/shared";
 import { browserAnnotationInstructions, browserUseInstructions, createBrowserAnnotationTools, createBrowserTools, type BrowserAnnotationService, type BrowserReplService, type BrowserReplPermission } from "./browser-use";
 import { TurnCheckpoints, changedPaths, sharedDirectory, type TurnCheckpoint } from "./turn-checkpoints";
 import { checkpointUsage, cleanCheckpoints, defaultCheckpointPolicy, deleteAllCheckpoints } from "./checkpoint-storage";
@@ -102,7 +102,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { readTraceUsage } from "./trace-usage";
 import { randomUUID } from "node:crypto";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import {
   countConversationActivity,
   emptyContextSegments,
@@ -146,6 +146,7 @@ import { createMemoryContextExtension, memoryTargetsFor } from "./memory-context
 import { createPromptAssembly, promptSealRequestEntryType, type PromptAssembly, type PromptAssemblyStatus } from "./prompt-assembly";
 import { copyPromptSnapshot, type PromptRole } from "./prompt-snapshot";
 import type { PromptSource } from "./prompt-modules";
+import { createProjectInstructionsExtension, forkProjectInstructions } from "./project-instructions";
 import { workspaceFoldersInstructions } from "./workspace-folders";
 import { createMemoryTools, memoryDisabledInstructions, memoryInstructions, memoryReadOnlyInstructions, type MemoryWritePermission } from "./memory-tools";
 import { auxiliaryRequestOptions } from "./provider-headers";
@@ -2278,7 +2279,7 @@ export class AgentRuntime {
     const entry = conversationId ? this.conversations.get(conversationId) ?? null : null;
     const session = entry?.session ?? null;
     const measured = session
-      ? measureSessionContext(session)
+      ? measureSessionContext(session, this.projectInstructionSettings)
       : { tokens: 0, contextWindow: null, percent: null, segments: emptyContextSegments() };
     const sessionUsage = session
       ? measureSessionUsage(session)
@@ -2900,7 +2901,7 @@ export class AgentRuntime {
     const bridge = this.createMcpBridge(cwd, null, () => false);
     const settingsManager = SettingsManager.inMemory({ defaultTools: [] });
     const resourceLoader = new DefaultResourceLoader({ cwd, agentDir: this.options.agentDir, settingsManager,
-      noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true,
+      noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
       extensionFactories: bridge.factories() });
     await resourceLoader.reload();
     const { session } = await createAgentSession({ cwd, agentDir: this.options.agentDir, settingsManager,
@@ -3389,6 +3390,7 @@ export class AgentRuntime {
       });
       entry.promptAssembly = assembly;
       const asyncCompaction = new RootAsyncCompaction({
+        projectInstructions: () => this.projectInstructionSettings,
         allowed: () => !this.disposed && entry.asyncCompaction === asyncCompaction && !entry.stopRequested &&
           !entry.budget?.exhausted && Boolean(entry.session?.model && !this.changingProviders.has(entry.session.model.provider) && directory.isAvailable(entry.session.model)),
         taskId: () => entry.budget?.id,
@@ -3408,9 +3410,10 @@ export class AgentRuntime {
         additionalSkillPaths: this.skills.builtinPaths,
         skillsOverride: (base) => this.skills.withoutDisabled(base),
         ...this.preambleOverride(),
-        ...this.contextFilesOverride(entry),
+        noContextFiles: true,
         extensionFactories: [{ name: "vela-async-compaction", hidden: true, factory: asyncCompaction.extension },
           { name: "vela-prompt-resolve", hidden: true, factory: assembly.resolve },
+          this.projectInstructions(entry, sessionManager),
           ...this.rulesExtension(() => this.isResident(entry.id) ? "resident" : entry.snapshot.mode, {
             modular: () => assembly.modular(),
             kind: () => this.isResident(entry.id) ? "resident" : "agent",
@@ -4506,7 +4509,8 @@ export class AgentRuntime {
       ? SessionManager.open(input.sessionFile!, sessionDir, cwd)
       : createPersistedSession(cwd, sessionDir);
     if (!restoring) {
-      for (const message of input.forkMessages) {
+      const history = forkProjectInstructions(input.forkMessages, sessionManager, input.fork === "all" ? input.parentSession.sessionManager : undefined);
+      for (const message of history) {
         sessionManager.appendMessage(message as Parameters<SessionManager["appendMessage"]>[0]);
       }
       // 锁定的根会话派生的子代理也锁定自己的基础提示词，即使带着 fork 历史。
@@ -4542,9 +4546,10 @@ export class AgentRuntime {
       noThemes: true,
       noExtensions: true,
       ...this.preambleOverride(),
-      ...this.contextFilesOverride(entry),
+      noContextFiles: true,
       extensionFactories: [
         { name: "vela-prompt-resolve", hidden: true, factory: assembly.resolve },
+        this.projectInstructions(entry, sessionManager),
         ...(input.kind === "explore" ? [{ name: "vela-explore", hidden: true, factory: createExploreGuardExtension() }] : []),
         { name: "vela-global-prompt", hidden: true, factory: this.globalPromptExtension() },
         { name: "vela-task-budget", hidden: true, factory: createTaskBudgetExtension(() => entry.budget?.exhausted === true) },
@@ -4803,14 +4808,14 @@ export class AgentRuntime {
     };
   }
 
-  /**
-   * 无工作区的对话不读取 cwd 及其上级目录里的 AGENTS.md / CLAUDE.md，
-   * 只保留 Vela 主目录（agentDir）下的全局说明，避免把无关项目的规则带进对话。
-   */
-  private contextFilesOverride(entry: Conversation): Pick<ConstructorParameters<typeof DefaultResourceLoader>[0], "agentsFilesOverride"> {
-    if (entry.hasWorkspace) return {};
-    const agentDir = resolve(this.options.agentDir);
-    return { agentsFilesOverride: base => ({ agentsFiles: base.agentsFiles.filter(file => dirname(resolve(file.path)) === agentDir) }) };
+  private get projectInstructionSettings() {
+    return this.directory?.selection.projectInstructions ?? defaultProjectInstructionSettings;
+  }
+
+  private projectInstructions(entry: Conversation, sessionManager: SessionManager) {
+    return { name: "vela-project-instructions", hidden: true, factory: createProjectInstructionsExtension({
+      cwd: entry.snapshot.cwd, agentDir: this.options.agentDir, hasWorkspace: entry.hasWorkspace, sessionManager, getSettings: () => this.projectInstructionSettings,
+    }) };
   }
 
   private writingLanguage(): string | undefined {

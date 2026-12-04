@@ -160,7 +160,7 @@ Headless 启用后台命令，并等待它们结束以及随后的主代理回�
 
 ### 不继承的内容
 
-CLI 只复用模型配置，不隐式继承桌面的权限设置、MCP、插件密钥、网页工具密钥、全局记忆、自定义指令（`selection.json` 里的 `instructions`）或桌面专用 Skill。这些都读自每次运行独立的 `agent/` 目录，因此默认是空的。项目里的资源与通用 Skill 仍按现有规则加载：工作目录的 `AGENTS.md` / `CLAUDE.md`、项目 Skill、`~/.agents/skills`。
+The CLI shares the model configuration and honors the [project instruction file preference](../features/project-instructions.md) in `configDir/selection.json`. Turning loading off there also disables automatic `AGENTS.md` / `CLAUDE.md` injection in headless runs. This does not import the desktop's custom instruction text (`instructions`), permissions, MCP configuration, plugin or web-tool keys, global memory, or desktop-only skills. Each run has its own `agent/` directory. Project skills and `~/.agents/skills` still load normally.
 
 另外，Headless 会话使用准确的宿主身份提示（没有桌面窗口，也没人回答问题），关闭 Intelligent UI、微应用、运行视图待办与推荐操作，并且只给长期记忆的读权限。这通过通用的「后台执行」标记（`backgroundExecution`）实现，不冒充定时任务或赛马赛道。
 
