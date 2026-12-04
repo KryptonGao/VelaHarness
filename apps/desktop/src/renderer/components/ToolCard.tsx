@@ -216,9 +216,6 @@ function ToolCollapse({
   );
 }
 
-/**
- * The disclosure describes this tool invocation; the agent name opens its full run.
- */
 function AgentToolCard({ tool, compact = false }: { tool: ToolTrace; compact?: boolean }) {
   const [open, setOpen] = useToolExpanded(foldRowId(tool.id), compact);
   const { onTransitionEnd } = useExpandSettle(open);
@@ -237,24 +234,15 @@ function AgentToolCard({ tool, compact = false }: { tool: ToolTrace; compact?: b
     if (targetId) openAgent(targetId);
   };
   const toggle = (): void => setOpen((value) => !value);
+  const onTitleClick = canOpen ? openInPane : toggle;
   const summaryLabel = open ? tr("收起", "Collapse") : tr("展开", "Expand");
   const titleText = live ? `${title} · ${agentStatusLabel(live.status)}` : title;
   const summary = <AgentCallDetails tool={tool} agent={live} />;
 
-  // 紧凑模式是一行：点名称去右侧 Pane，点其他任何地方开合概况。
   if (compact) {
     return (
       <div className={`tool-compact-item tool-kind-other agent-compact${open ? " open" : ""}`}>
-        <div
-          className="tool-compact-line agent-compact-line"
-          onClick={(event) => {
-            // 整行都是开合区域，只有名称按钮打开右侧 Pane。
-            // 用 Element 而不是 HTMLElement：箭头是 SVG，事件目标可能是 SVGElement。
-            const target = event.target;
-            if (target instanceof Element && target.closest(".agent-compact-name")) return;
-            toggle();
-          }}
-        >
+        <div className="tool-compact-line agent-compact-line" onClick={toggle}>
           <button
             className="agent-compact-toggle is-lead"
             type="button"
@@ -268,11 +256,14 @@ function AgentToolCard({ tool, compact = false }: { tool: ToolTrace; compact?: b
           </button>
           <span className="tool-summary-segments">
             <button
-              className="agent-compact-name"
+              className={`agent-compact-name${isMessage ? "" : " is-identifier"}`}
               type="button"
-              disabled={!targetId}
-              title={canOpen ? trf("在右侧查看 {0}", "Open {0} in pane", live?.name ?? activity.agentPath ?? activity.agentId ?? title) : titleText}
-              onClick={openInPane}
+              aria-expanded={canOpen ? undefined : open}
+              title={canOpen ? trf("在右侧查看 {0}", "Open {0} in pane", live?.name ?? activity.agentPath ?? activity.agentId ?? title) : summaryLabel}
+              onClick={(event) => {
+                event.stopPropagation();
+                onTitleClick();
+              }}
             >
               <span className="overflow-fade-text">{title}</span>
             </button>
@@ -310,9 +301,9 @@ function AgentToolCard({ tool, compact = false }: { tool: ToolTrace; compact?: b
         <button
           className="tool-card-head"
           type="button"
-          title={titleText}
-          onClick={openInPane}
-          disabled={!canOpen}
+          aria-expanded={canOpen ? undefined : open}
+          title={canOpen ? titleText : summaryLabel}
+          onClick={onTitleClick}
         >
           <span className="tool-card-icon" aria-hidden="true">
             <AgentHeadlineIcon mainAgent={mainAgent} avatarId={avatarId} name={tool.name} size={22} />

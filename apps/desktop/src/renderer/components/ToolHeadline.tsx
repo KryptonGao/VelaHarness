@@ -189,9 +189,10 @@ export function ToolHeadlineDetails({ tool }: { tool: ToolTrace }) {
   </>;
   if (isAgentToolName(tool.name)) {
     const live = findAgentInfo(roster, activity.agentId, activity.agentPath);
+    const isMessage = tool.name === "send_message";
     return <>
-      <span className="agent-compact-name overflow-fade-text">{agentToolTitle(live, activity, tool.name)}</span>
-      {tool.name !== "send_message" && <AgentTypeLabel className="tool-compact-action" kind={live?.kind ?? activity.agent} profile={live?.customProfile ?? activity.customProfile} />}
+      <span className={`agent-compact-name overflow-fade-text${isMessage ? "" : " is-identifier"}`}>{agentToolTitle(live, activity, tool.name)}</span>
+      {!isMessage && <AgentTypeLabel className="tool-compact-action" kind={live?.kind ?? activity.agent} profile={live?.customProfile ?? activity.customProfile} />}
     </>;
   }
   if (kind === "browser") return <BrowserHeadlineSteps steps={summarizeBrowserCode(activity.command)} />;

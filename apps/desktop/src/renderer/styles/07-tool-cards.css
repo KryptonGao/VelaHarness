@@ -568,10 +568,12 @@
   padding: 0;
   border: none;
   background: none;
-  font-family: var(--font-mono);
-  font-size: calc(15px * var(--code-scale));
   color: var(--text-primary);
   cursor: pointer;
+}
+.agent-compact-name.is-identifier {
+  font-family: var(--font-mono);
+  font-size: calc(15px * var(--code-scale));
 }
 .agent-compact-name:hover { text-decoration: underline; text-underline-offset: 2px; }
 .agent-compact-name:disabled { color: var(--text-muted); cursor: default; }

@@ -55,7 +55,8 @@ if (!process.versions.electron) {
             ['send_message', 'Progress report', 'Send receipt', '/root'],
             ['followup_task', 'Wait for agent', 'Archived result'],
           ];
-          flushSync(() => root.render(<AppLocaleProvider locale="en"><AgentWorkspaceProvider agents={[agent]} activeAgentId={null} openAgent={noop} closeAgent={noop}>
+          window.openedAgents = [];
+          flushSync(() => root.render(<AppLocaleProvider locale="en"><AgentWorkspaceProvider key={display} agents={[agent]} activeAgentId={null} openAgent={id => window.openedAgents.push(id)} closeAgent={noop}>
             {calls.map(([name, agentPrompt, body, agentPath]) => <ToolCard key={agentPrompt} compact={display === 'compact'} tool={{id: agentPrompt, name, status: 'done',
               activity: {agentId: agentPath ? 'main-conversation-id' : agent.id, agentPath, agentPrompt, body, ...(name === 'send_message' && {thinkingLevel: 'low'})}}} />)}
           </AgentWorkspaceProvider></AppLocaleProvider>));
@@ -331,7 +332,48 @@ if (!process.versions.electron) {
         const names = display === 'compact' ? '.agent-compact-name' : '.tool-card-name';
         assert.deepEqual(await evaluate(`[...document.querySelectorAll('${names}')].map(el => el.textContent)`),
           ['review', 'Send message to review', 'Send message to Main agent', 'review']);
+        const labels = display === 'compact' ? '.agent-compact-name .overflow-fade-text' : '.tool-card-name';
+        const typography = await evaluate(`(() => {
+          const host = document.getElementById('root');
+          const settings = document.documentElement.dataset;
+          const titles = [...document.querySelectorAll('${labels}')];
+          const font = element => { const {fontFamily, fontSize} = getComputedStyle(element); return [fontFamily, fontSize]; };
+          settings.uiFontLatin = 'serif';
+          settings.replyFontCjk = 'serif';
+          host.style.setProperty('--ui-scale', '0.8');
+          host.style.setProperty('--code-scale', '1.2');
+          const samples = ${display === 'compact' ? '[false, true]' : '[false]'}.map(grouped => {
+            host.classList.toggle('coherent-flat', grouped);
+            return {row: font(titles[1].closest('.tool-compact-line, .tool-card-head')), messages: titles.slice(1, 3).map(font), name: font(titles[0])};
+          });
+          host.classList.remove('coherent-flat');
+          host.style.removeProperty('--ui-scale');
+          host.style.removeProperty('--code-scale');
+          delete settings.uiFontLatin;
+          delete settings.replyFontCjk;
+          return samples;
+        })()`);
+        for (const {row, messages} of typography) {
+          assert.equal(row[1], '12px', `${currentCase}: tool text uses the UI size`);
+          assert.deepEqual(messages, [row, row], `${currentCase}: both recipients inherit the surrounding font and size`);
+        }
+        if (display === 'compact') {
+          assert.notEqual(typography[0].row[0], typography[1].row[0], 'grouped steps use the separate reply font');
+          assert.match(typography[0].name[0], /monospace/);
+          assert.equal(typography[0].name[1], '18px', 'standalone agent identifiers still use the code size');
+        }
+        const mainLabel = `document.querySelectorAll('${labels}')[2]`;
+        const childLabel = `document.querySelectorAll('${labels}')[1]`;
+        const mainButton = `${mainLabel}.closest('button')`;
+        await evaluate(`${mainLabel}.click()`);
+        assert.equal(await evaluate(`${mainButton}.ariaExpanded`), 'true', `${currentCase}: clicking the main-agent title expands its message`);
+        await until(`document.querySelector('.agent-call-prompt')?.textContent === 'Progress report'`);
+        await evaluate(`${mainLabel}.click()`);
+        assert.equal(await evaluate(`${mainButton}.ariaExpanded`), 'false', `${currentCase}: clicking the title again collapses its message`);
+        await evaluate(`${childLabel}.click()`);
+        assert.deepEqual(await evaluate('window.openedAgents'), [firstId], `${currentCase}: only the subagent title opens a pane`);
         const buttons = display === 'compact' ? '.agent-compact-toggle.is-tail' : '.tool-card-open[aria-expanded]';
+        assert.equal(await evaluate(`document.querySelectorAll('${buttons}')[1].ariaExpanded`), 'false', `${currentCase}: opening a pane does not toggle its details`);
         await evaluate(`[...document.querySelectorAll('${buttons}')].forEach(button => button.click())`);
         await until(`document.querySelectorAll('.agent-call-details').length === 4 && document.body.innerText.includes('Archived result')`);
         const rows = await evaluate(`[...document.querySelectorAll('.agent-call-details')].map(row => [row.querySelector('strong').textContent, row.querySelector('dt').textContent, row.querySelector('dd').textContent.trim()])`);
