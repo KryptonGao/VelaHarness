@@ -11,6 +11,7 @@ import '../pr-inbox.css';
 import type { SidebarResize } from "../hooks/useSidebarResize";
 import { PageColumns, PageNav, PageNavItem } from "./PageNavigation";
 import { Icon, type IconName } from "./icons";
+import { SettingsSelect } from './settings/SettingsSelect';
 
 export const relationLabels: Record<PrRelation | 'all', [string, string]> = {
   all: ['全部关联', 'All related'], authored: ['我创建的', 'Authored'], reviewRequested: ['待我审查', 'Review requested'],
@@ -170,13 +171,26 @@ export function PrInboxPage({ active, sidebarResize, onOpenConversation }: { sid
             <div className="pr-inbox-filters">
               <label className="pr-inbox-search"><Icon name="search" size={14} />
                 <input ref={searchRef} value={keyword} aria-label={tr('搜索已加载 PR', 'Search loaded PRs')} placeholder={tr('搜索已加载 PR：标题、仓库或 #编号', 'Search loaded PRs: title, repository or #number')} onChange={e => { setKeyword(e.target.value); resetPage(); }} /></label>
-              <select aria-label={tr('仓库（已加载范围）', 'Repository (loaded results)')} value={query.repository ?? ''} onChange={e => { setQuery(q => ({ ...q, repository: e.target.value || null })); resetPage(); }}>
-                <option value="">{tr('所有仓库', 'All repositories')}</option>{repositories.map(repo => <option key={repo}>{repo}</option>)}</select>
-              <select aria-label={tr('状态', 'State')} value={query.state} onChange={e => { setQuery(q => ({ ...q, state: e.target.value as PrInboxQuery['state'] })); resetPage(); }}>
-                {([['openAndDraft', '打开与草稿', 'Open & draft'], ['open', '仅打开', 'Open'], ['draft', '仅草稿', 'Draft'], ['merged', '已合并', 'Merged'], ['closed', '已关闭', 'Closed'], ['all', '全部状态', 'All states']] as const).map(([value, zh, en]) => <option key={value} value={value}>{tr(zh, en)}</option>)}
-              </select>
-              <select aria-label={tr('排序', 'Sort')} value={sort} onChange={e => { setSort(e.target.value); resetPage(); }}>
-                <option value="attention">{tr('需要关注优先', 'Attention first')}</option><option value="updated">{tr('最近更新', 'Recently updated')}</option><option value="repository">{tr('按仓库', 'Repository')}</option></select>
+              <SettingsSelect label={tr('仓库（已加载范围）', 'Repository (loaded results)')} value={query.repository ?? ''}
+                options={[{ value: '', label: tr('所有仓库', 'All repositories') }, ...repositories.map(repo => ({ value: repo, label: repo }))]}
+                onChange={repository => { setQuery(q => ({ ...q, repository: repository || null })); resetPage(); }} />
+              <SettingsSelect label={tr('状态', 'State')} value={query.state}
+                options={[
+                  { value: 'openAndDraft', label: tr('打开与草稿', 'Open & draft') },
+                  { value: 'open', label: tr('仅打开', 'Open') },
+                  { value: 'draft', label: tr('仅草稿', 'Draft') },
+                  { value: 'merged', label: tr('已合并', 'Merged') },
+                  { value: 'closed', label: tr('已关闭', 'Closed') },
+                  { value: 'all', label: tr('全部状态', 'All states') },
+                ]}
+                onChange={state => { setQuery(q => ({ ...q, state: state as PrInboxQuery['state'] })); resetPage(); }} />
+              <SettingsSelect label={tr('排序', 'Sort')} value={sort}
+                options={[
+                  { value: 'attention', label: tr('需要关注优先', 'Attention first') },
+                  { value: 'updated', label: tr('最近更新', 'Recently updated') },
+                  { value: 'repository', label: tr('按仓库', 'Repository') },
+                ]}
+                onChange={value => { setSort(value); resetPage(); }} />
             </div>
           </div>
           {(localError || list?.error) && <div className="pr-inbox-notice" role="alert">
