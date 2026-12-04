@@ -573,7 +573,7 @@ function ConversationRow({ conversation, active, activity, reason, priority, loc
   useEffect(() => {
     const text = titleRef.current;
     const viewport = text?.parentElement;
-    if (!active || !text || !viewport) return;
+    if (!text || !viewport) return;
     const observer = new ResizeObserver(() => {
       const distance = Math.max(0, text.getBoundingClientRect().width - viewport.getBoundingClientRect().width);
       const duration = distance * 1000 / TITLE_SCROLL_PX_PER_SECOND + 2 * TITLE_SCROLL_HOLD_MS;
@@ -583,7 +583,7 @@ function ConversationRow({ conversation, active, activity, reason, priority, loc
     observer.observe(text);
     observer.observe(viewport);
     return () => observer.disconnect();
-  }, [active, activity]);
+  }, [activity]);
   const draftLocation = useSyncExternalStore(composerDrafts.subscribePresence,
     () => composerDrafts.conversationDraftLocation(conversation.id), () => null);
   const draftHint = draftLocation === "workbench"

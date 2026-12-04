@@ -322,7 +322,7 @@
     mask-image: var(--overflow-fade-right);
   }
   @media (prefers-reduced-motion: no-preference) {
-    .subchat-item.active:hover .subchat-title > span {
+    .subchat-item:hover .subchat-title > span {
       width: max-content;
       mask-image: none;
       animation: subchat-title-scroll var(--title-scroll-duration) 100ms infinite alternate;
@@ -332,7 +332,7 @@
 }
 /* Keep the fades on the stationary viewport, not on the moving text. */
 @media (prefers-reduced-motion: no-preference) {
-  .subchat-item.active:hover .subchat-title {
+  .subchat-item:hover .subchat-title {
     --overflow-fade-mask: linear-gradient(to right, transparent, #000 min(10px, 15%), #000 calc(100% - min(10px, 15%)), transparent);
     animation: vela-overflow-fade auto linear both;
     animation-timeline: scroll(self inline);

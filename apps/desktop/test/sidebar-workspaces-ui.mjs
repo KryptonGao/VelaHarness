@@ -102,9 +102,8 @@ if (!process.versions.electron) {
     const scrolling = `getComputedStyle(${text}).animationName === 'subchat-title-scroll'`;
     await movePointer(pointOnTitle);
     await until(`${title}.matches(':hover') && ${title}.scrollWidth > ${title}.clientWidth`);
-    assert.equal(await evaluate(scrolling), false, 'Unselected title stays still');
-    await evaluate(`${titleRow}.querySelector('.subchat-item').click()`);
     await until(scrolling);
+    assert.equal(await evaluate(`${group}.querySelector('.subchat-item.active').title`), 'Respond to greeting', 'Hover preserves the selected chat');
     await until(`${text}.getBoundingClientRect().left < ${title}.getBoundingClientRect().left - 1`);
     const viewportMask = `getComputedStyle(${title}).maskImage`;
     assert.match(await evaluate(viewportMask), /to right, rgba\(0, 0, 0, 0\).+rgba\(0, 0, 0, 0\)\)$/, 'Both viewport edges fade while the text moves');
@@ -128,6 +127,8 @@ if (!process.versions.electron) {
       assert.ok(Math.abs(displacement - 4) < 0.1, `Expected 4px in 100ms for ${value}, got ${displacement}`);
     }
     await renameTitle('统一界面设计');
+    await evaluate(`${titleRow}.querySelector('.subchat-item').click()`);
+    await until(`${titleRow}.querySelector('.subchat-item.active') && ${scrolling}`);
     await reducedMotion('reduce');
     await until(`!(${scrolling}) && ${mask}.includes('linear-gradient')`);
     await reducedMotion('no-preference');
