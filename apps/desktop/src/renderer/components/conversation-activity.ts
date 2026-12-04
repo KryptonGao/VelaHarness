@@ -30,6 +30,8 @@ const priority: Record<ActivityReason, number> = {
   waiting: 0, error: 1, priority: 2, streaming: 3, starting: 3, recent: 4,
 };
 
+const activityWindowMs = 5 * 24 * 60 * 60 * 1000;
+
 export function activityDay(timestamp: number): number {
   const date = new Date(timestamp);
   date.setHours(0, 0, 0, 0);
@@ -49,9 +51,11 @@ export function groupActivityConversations(
   const groups: Record<ActivityGroupId, ConversationSummary[]> = {
     priority: [], today: [], yesterday: [], earlier: [],
   };
-  const ranked = conversations.filter(isListedConversation).map(conversation => ({
-    conversation, rank: priority[activityReason(conversation, options)],
-  })).sort((a, b) => a.rank - b.rank || b.conversation.updatedAt - a.conversation.updatedAt || a.conversation.id.localeCompare(b.conversation.id));
+  const cutoff = now - activityWindowMs;
+  const ranked = conversations
+    .filter(conversation => conversation.updatedAt >= cutoff && isListedConversation(conversation))
+    .map(conversation => ({ conversation, rank: priority[activityReason(conversation, options)] }))
+    .sort((a, b) => a.rank - b.rank || b.conversation.updatedAt - a.conversation.updatedAt || a.conversation.id.localeCompare(b.conversation.id));
   for (const { conversation, rank } of ranked) {
     const group = rank < priority.recent ? "priority"
       : conversation.updatedAt >= today ? "today"

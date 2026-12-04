@@ -54,6 +54,20 @@ describe("sidebar activity", () => {
     assert.equal(nextDay[0]!.id, "yesterday");
   });
 
+  it("includes the five-day boundary and expires even priority chats as time advances", () => {
+    const cutoff = now - 5 * 24 * 60 * 60 * 1000;
+    const chats = [
+      conversation("marked", cutoff - 1),
+      conversation("boundary", cutoff),
+      conversation("updated", now, { createdAt: cutoff - 1 }),
+    ];
+    const options = { priorityConversations: { marked: true } };
+    const visible = (at: number) => groupActivityConversations(chats, options, at)
+      .flatMap(group => group.conversations.map(item => item.id));
+    assert.deepEqual(visible(now), ["updated", "boundary"]);
+    assert.deepEqual(visible(now + 1), ["updated"]);
+  });
+
   it("keeps tied timestamps deterministic without making the selected chat jump to the top", () => {
     const groups = groupActivityConversations([conversation("b", now), conversation("a", now)], {}, now);
     assert.deepEqual(groups[0]!.conversations.map(item => item.id), ["a", "b"]);

@@ -137,11 +137,12 @@ export function Sidebar({
     const buttons = sidebarRef.current?.querySelectorAll<HTMLButtonElement>(".subchat-priority") ?? [];
     [...buttons].find(button => button.dataset.conversationId === id && !button.closest("[inert]"))?.focus();
   }, [priorityConversations]);
-  const [today, setToday] = useState(() => activityDay(Date.now()));
+  const [activityNow, setActivityNow] = useState(Date.now);
+  const today = activityDay(activityNow);
   const locale = useAppLocale();
   useEffect(() => {
     if (view !== "activity") return;
-    const refresh = () => setToday(activityDay(Date.now()));
+    const refresh = () => setActivityNow(Date.now());
     refresh();
     const timer = window.setInterval(refresh, 60_000);
     window.addEventListener("focus", refresh);
@@ -160,8 +161,8 @@ export function Sidebar({
   );
   const activityOptions = useMemo(() => ({ priorityConversations, waitingConversationIds }), [priorityConversations, waitingConversationIds]);
   const activityGroups = useMemo(
-    () => groupActivityConversations(allConversations, activityOptions, today),
-    [allConversations, activityOptions, today],
+    () => groupActivityConversations(allConversations, activityOptions, activityNow),
+    [allConversations, activityOptions, activityNow],
   );
   const togglePriority = (id: string) => {
     if (document.activeElement instanceof HTMLElement && document.activeElement.dataset.conversationId === id) {
@@ -375,7 +376,7 @@ export function Sidebar({
               </MotionList>
             </section>
           )}</MotionList>
-          {activityGroups.length === 0 ? <div className="sidebar-empty-hint" role="status">{tr("还没有会话", "No chats yet")}</div> : null}
+          {activityGroups.length === 0 ? <div className="sidebar-empty-hint" role="status">{tr("最近 5 天没有活跃会话", "No active chats in the last 5 days")}</div> : null}
         </div> : <>
           {pinnedGroups.length > 0 ? <section className="sidebar-pinned-workspaces" aria-label={tr("置顶", "Pinned")}>
             <button className="sidebar-section-title sidebar-section-toggle" type="button"
