@@ -1613,7 +1613,7 @@ const Message = memo(function Message({
   canManageChanges: boolean;
   getQuestion: QuestionLookup;
   onReplyQuestion: QuestionReplyHandler;
-  /** 只有用户消息的图片会打开全屏查看器;助手消息沿用同一个组件时不需要传。 */
+  /** 打开用户消息的图片附件。 */
   onOpenImage?: (request: ImageViewerRequest) => void;
   editDisabled?: boolean;
   onEdit?: (text: string) => Promise<void>;

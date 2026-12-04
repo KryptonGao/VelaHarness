@@ -36,7 +36,7 @@ import { Icon } from "./icons";
 /** 旁聊回复同样按帧限速展示,避免模型输出太快时文字一下子涌出。 */
 function PacedReply({ text, pending = false }: { text: string; pending?: boolean }) {
   const { text: paced } = usePacedText(text, pending);
-  return <Markdown text={paced} streaming={pending || paced.length < text.length} fade="reply" />;
+  return <Markdown text={paced} streaming={pending || paced.length < text.length} fade="reply" previewImages />;
 }
 
 export function SideChatView({ workspace, threadId, number, initialEntries, onBack, onPersisted, onBusyChange, onDeleted, onInboxConsumed, conversationId, locale, visible, inbox, models, hiddenModels, defaultChoice }: {

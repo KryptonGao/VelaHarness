@@ -14,14 +14,19 @@ const files = ["first.txt", "second.txt", "third.txt", "fourth.txt", examplePath
 if (params.has("fileReferences")) {
   files.push(terminalPath, "examples/one/duplicate.ts", "examples/two/duplicate.ts");
   const getMessages = window.vela!.getMessages;
-  window.vela!.getMessages = async id => (await getMessages(id)).map(message =>
-    id === "main-chat" && message.role === "assistant" ? { ...message, text: [
+  window.vela!.getMessages = async id => (await getMessages(id)).flatMap(message =>
+    id === "main-chat" && message.role === "assistant" ? [{ ...message, text: [
       `改动入口：\`${terminalPath}:21\``,
       `同一文件的另一处：\`TerminalCloseDialog.tsx:64\`。查看整个文件：\`./${terminalPath}\`。`,
       "Unresolved: `missing.ts`. Ambiguous: `duplicate.ts`.",
       `\`\`\`\n${terminalPath}:21\n\`\`\``,
       `External: [\`${terminalPath}:21\`](https://example.test/source).`,
-    ].join("\n\n") } : message);
+      "![Workspace image](image.png)",
+      ['```vela-ui', '{"op":"begin","id":"note","version":1}', '{"op":"node","id":"root","type":"text","props":{"text":"Illustrations"}}', '{"op":"commit"}', '```'].join("\n"),
+      `[![Linked image](data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32"><rect width="64" height="32" fill="green"/></svg>')})](https://example.test/image)`,
+      "Section between the illustrations.\n\n".repeat(45),
+      "![Repeated workspace image](image.png)",
+    ].join("\n\n") }, { ...message, id: "other-reply", text: "![Another reply](image.png)" }] : [message]);
 }
 const reads: string[] = [];
 const externalOpens: string[] = [];

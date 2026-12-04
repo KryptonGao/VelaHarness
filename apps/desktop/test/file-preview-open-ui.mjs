@@ -175,6 +175,47 @@ if (!process.versions.electron) {
       if (keyCode === "Enter") win.webContents.sendInputEvent({ type: "char", keyCode: "\r" });
       win.webContents.sendInputEvent({ type: "keyUp", keyCode });
     };
+    const viewedImage = "document.querySelector('.image-viewer[role=\"dialog\"] .image-viewer-image.is-ready')";
+    const imageTrigger = (tag, alt) => `${reply} ${tag}:has(> img[alt="${alt}"])`;
+    const inChatViewport = trigger => `(() => {
+      const image = document.querySelector('${trigger} > img');
+      const rect = image.getBoundingClientRect();
+      const chat = image.closest('.chat-scroll-area').getBoundingClientRect();
+      return rect.top >= chat.top && rect.bottom <= chat.bottom;
+    })()`;
+    await until(`!!document.querySelector('${reply} img[alt="Another reply"]')`);
+    for (const [alt, tag] of [["Workspace image", "button"], ["Linked image", "a"], ["Repeated workspace image", "button"]]) {
+      const trigger = imageTrigger(tag, alt);
+      let returnTrigger = trigger;
+      const image = `document.querySelector('${trigger} > img')`;
+      await until(`${image}?.naturalWidth > 0`);
+      if (tag === "button") await press(trigger, "Enter");
+      else {
+        await evaluate(`${image}.scrollIntoView({ block: 'center', behavior: 'instant' })`);
+        await clickTarget(`${trigger} > img`);
+      }
+      await until(`${viewedImage}?.src === ${image}.src && ${viewedImage}.alt === ${image}.alt`);
+      if (alt === "Linked image") {
+        await until("document.querySelector('.image-viewer-counter')?.textContent === '2 / 3'");
+        await evaluate(`${viewedImage}.dispatchEvent(new WheelEvent('wheel', { deltaY: -160, bubbles: true, cancelable: true }))`);
+        await until("parseInt(document.querySelector('.image-viewer-percent').textContent) > 105");
+        for (const [key, expected] of [["Right", "Repeated workspace image"], ["Right", "Workspace image"],
+          ["Left", "Repeated workspace image"], ["Left", "Linked image"], ["Right", "Repeated workspace image"]]) {
+          await press(".image-viewer", key);
+          await until(`${viewedImage}?.alt === ${JSON.stringify(expected)}`);
+        }
+        returnTrigger = imageTrigger("button", "Repeated workspace image");
+      } else if (alt === "Repeated workspace image") {
+        await press(".image-viewer", "Left");
+        await until(`${viewedImage}?.alt === 'Linked image'`);
+        returnTrigger = imageTrigger("a", "Linked image");
+      }
+      if (returnTrigger !== trigger) assert.equal(await evaluate(inChatViewport(returnTrigger)), false);
+      await press(".image-viewer", "Escape");
+      await until(`!document.querySelector('.image-viewer') && document.activeElement.matches('${returnTrigger}') && ${inChatViewport(returnTrigger)}`);
+    }
+    console.log("PASS reply illustrations cycle within one reply and dismiss to the visible, focused current thumbnail");
+    await evaluate(`document.querySelector('${ref(21)}').scrollIntoView({ block: 'center', behavior: 'instant' })`);
     await clickTarget(ref(21));
     await checkLine(21);
     await press(ref(64), "Enter");

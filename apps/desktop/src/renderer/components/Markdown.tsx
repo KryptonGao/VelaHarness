@@ -8,8 +8,9 @@ import { trailingParagraphEnd, partitionMarkdown, wholeMarkdown, type MarkdownPa
 import { remarkScriptGap } from "./markdown-script-gap";
 import { advanceFreshCuts, completeInline, remarkFresh, type FreshCuts } from "./markdown-fresh";
 import { useReducedMotion } from "../hooks/useMotionPresence";
-import { MarkdownAnchor, MarkdownCode } from "./MarkdownFileReference";
-import { tr, useAppLocale } from "../locale";
+import { InsideMarkdownLink, MarkdownAnchor, MarkdownCode } from "./MarkdownFileReference";
+import { ReplyImagePreview, ReplyImagePreviewContext } from "./ReplyImagePreview";
+import { tr, trf, useAppLocale } from "../locale";
 import { ConversationLinkContext } from "./ConversationLinkContext";
 import { MermaidBlock, MermaidStreamingContext } from "./MermaidBlock";
 import { mermaidSourceFromPre } from "./mermaid-source";
@@ -50,10 +51,21 @@ function MarkdownPre({ node, children }: { node?: unknown; children?: ReactNode 
 
 function MarkdownLink({ href, children }: { href?: string; children?: ReactNode }) {
   const openLink = useContext(ConversationLinkContext);
+  const preview = useContext(ReplyImagePreviewContext);
   if (!href) return <span>{children}</span>;
   return (
     <MarkdownAnchor href={href} target="_blank" rel="noreferrer noopener" onClick={(event) => {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (preview) {
+        const link = event.currentTarget;
+        const image = event.target instanceof HTMLImageElement ? event.target
+          : event.target === link && !link.textContent.trim() ? link.querySelector("img") : null;
+        if (image?.hasAttribute("data-reply-image")) {
+          event.preventDefault();
+          preview(image, link);
+          return;
+        }
+      }
       if (openLink?.(href)) event.preventDefault();
     }}>
       {children}
@@ -62,8 +74,18 @@ function MarkdownLink({ href, children }: { href?: string; children?: ReactNode 
 }
 
 function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
+  const preview = useContext(ReplyImagePreviewContext);
+  const insideLink = useContext(InsideMarkdownLink);
+  const imageRef = useRef<HTMLImageElement>(null);
   if (!src) return null;
-  return <img src={src} alt={alt ?? ""} />;
+  const image = <img ref={imageRef} src={src} alt={alt ?? ""} data-reply-image={preview ? "" : undefined} />;
+  if (!preview || insideLink) return image;
+  return <button className="md-image-trigger" type="button" aria-haspopup="dialog"
+    title={tr("全屏查看", "View full screen")}
+    aria-label={alt ? trf("全屏查看图片 {0}", "View image {0} full screen", alt) : tr("全屏查看", "View full screen")}
+    onClick={event => { if (imageRef.current) preview(imageRef.current, event.currentTarget); }}>
+    {image}
+  </button>;
 }
 
 type WorkspaceImageState = { status: "loading" } | { status: "ready"; src: string } | { status: "missing" };
@@ -72,7 +94,7 @@ type WorkspaceImageState = { status: "loading" } | { status: "ready"; src: strin
 function ReplyImage({ src, alt }: { src?: string; alt?: string }) {
   const source = useMemo(() => classifyChatImageSrc(src ?? ""), [src]);
   if (source.kind === "none") return null;
-  if (source.kind === "remote") return <img src={source.src} alt={alt ?? ""} />;
+  if (source.kind === "remote") return <MarkdownImage src={source.src} alt={alt} />;
   return <WorkspaceImage path={source.path} alt={alt} />;
 }
 
@@ -102,7 +124,7 @@ function WorkspaceImage({ path, alt }: { path: string; alt?: string }) {
   if (state.status === "loading") {
     return <span className="md-image-pending" role="img" aria-busy="true" aria-label={alt || tr("正在加载图片", "Loading image")} />;
   }
-  if (state.status === "ready") return <img src={state.src} alt={alt ?? ""} />;
+  if (state.status === "ready") return <MarkdownImage src={state.src} alt={alt} />;
   return <span className="md-image-fallback">{alt || tr("图片无法显示", "Image unavailable")}</span>;
 }
 
@@ -161,10 +183,11 @@ const MarkdownBlockView = memo(function MarkdownBlockView({ text, components, en
 /** soft:思考内容轻轻淡入;pop:正式回复先淡入、轻轻弹起再落回。 */
 export type MarkdownFade = "reply" | "thinking";
 
-export const Markdown = memo(function Markdown({ text, streaming = false, fade = false, resumed = false, trailing, localImages = false }: {
+export const Markdown = memo(function Markdown({ text, streaming = false, fade = false, resumed = false, trailing, localImages = false, previewImages = localImages }: {
   text: string;
   /** 正式回复:图片地址可以是本地文件(工作区内或绝对路径),其余场景仍只接受网络图片。 */
   localImages?: boolean;
+  previewImages?: boolean;
   streaming?: boolean;
   /** 流式追加的文字逐批出现的动画;已显示的文字不重播。 */
   fade?: MarkdownFade | false;
@@ -184,12 +207,13 @@ export const Markdown = memo(function Markdown({ text, streaming = false, fade =
   const initialOffsets = useRef(new Set((streaming && !resumed ? partition.blocks.slice(0, -1) : partition.blocks).map((block) => block.offset)));
   useLayoutEffect(() => { committed.current = partition; }, [partition]);
   const lastOffset = partition.blocks.at(-1)?.offset;
-  return (
-    <div className="md-content">
+  const content = (
+    <div className={previewImages ? "md-content md-preview-images" : "md-content"}>
       {partition.blocks.map((block) => <MarkdownBlockView key={block.offset} text={block.text}
         trailing={block.offset === lastOffset ? trailing : undefined}
         components={components} localImages={localImages} fade={fade} completing={streaming && block.offset === lastOffset} motionAllowed={!reduced && !partition.wholeDocument} entering={streaming && !reduced && !partition.wholeDocument &&
           block.offset === lastOffset && !initialOffsets.current.has(block.offset)} />)}
     </div>
   );
+  return previewImages ? <ReplyImagePreview>{content}</ReplyImagePreview> : content;
 });

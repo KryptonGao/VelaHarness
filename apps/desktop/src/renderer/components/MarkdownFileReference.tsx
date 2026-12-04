@@ -5,7 +5,7 @@ import { Icon } from "./icons";
 import { useFilePreview } from "./preview/FilePreviewContext";
 import { parseFileReference } from "./preview/file-reference";
 
-const InsideMarkdownLink = createContext(false);
+export const InsideMarkdownLink = createContext(false);
 
 export function MarkdownAnchor({ children, ...props }: ComponentProps<"a">) {
   return <a {...props}><InsideMarkdownLink.Provider value={true}>{children}</InsideMarkdownLink.Provider></a>;

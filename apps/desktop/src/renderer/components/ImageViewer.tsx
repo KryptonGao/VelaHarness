@@ -48,12 +48,16 @@ import {
 export interface ViewerImage {
   src: string;
   alt: string;
+  /** Inline image to reveal when the viewer closes on this gallery entry. */
+  thumbnail?: HTMLImageElement;
 }
 
 export interface ImageViewerRequest {
   images: ViewerImage[];
   /** 打开时定位到第几张。 */
   index: number;
+  /** Keep the horizontal arrow keys available for switching reply illustrations at any zoom. */
+  navigateWhileZoomed?: boolean;
   /** 缩略图矩形;进出场动画从它出发、回到它,拿不到就只淡入淡出。 */
   origin: Rect | null;
   /** 缩略图元素;关闭后把焦点还回去。 */
@@ -133,7 +137,9 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
   }, []);
   // 已经应用过变换的图片序号:-1 表示当前图片还没开始布局。
   const startedRef = useRef(-1);
+  const openingOrigin = useRef(request.origin);
   const indexRef = useRef(index);
+  const dismissalFocusRef = useRef<HTMLElement | null>(null);
   const imageSizeRef = useRef<Size>({ width: 1, height: 1 });
   const fitRef = useRef(1);
   const transformRef = useRef<ViewerTransform>({ scale: 1, x: 0, y: 0 });
@@ -187,7 +193,8 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
     rootRef.current?.focus({ preventScroll: true });
     return () => {
       // 关闭后焦点回到缩略图,否则会掉到 body 上,键盘用户找不到刚才的位置。
-      const target = request.focusTarget;
+      const selected = dismissalFocusRef.current;
+      const target = selected?.isConnected ? selected : request.focusTarget;
       if (target?.isConnected) target.focus({ preventScroll: true });
     };
   }, [request]);
@@ -304,10 +311,11 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
       event.preventDefault();
       const bounds = zoomBounds(imageSizeRef.current, viewportSize());
       const horizontal = direction.x !== 0;
-      if (arrowIntent(transformRef.current.scale, bounds) === "pan" || (horizontal && count < 2)) {
-        panByArrow(direction);
-      } else if (horizontal) {
+      const zoomed = arrowIntent(transformRef.current.scale, bounds) === "pan";
+      if (horizontal && count > 1 && (request.navigateWhileZoomed || !zoomed)) {
         step(direction.x);
+      } else if (horizontal || zoomed) {
+        panByArrow(direction);
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
@@ -423,7 +431,6 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
   /** 图片解码完成后才开始布局:第一张从缩略图飞出来,换图则淡入并重新适配。 */
   function beginOpen(size: Size): void {
     if (startedRef.current === index || closingRef.current) return;
-    const first = startedRef.current < 0;
     startedRef.current = index;
     imageSizeRef.current = size;
     const viewport = viewportSize();
@@ -431,7 +438,7 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
     fitRef.current = bounds.min;
     setZoomRange({ min: Math.max(1, Math.round(bounds.min * 100)), max: Math.max(1, Math.round(bounds.max * 100)) });
     const fit: ViewerTransform = { scale: bounds.min, x: 0, y: 0 };
-    const origin = first ? request.origin : null;
+    const origin = openingOrigin.current;
     const from = origin && !reducedMotion ? thumbTransform(origin, size, viewport) : fit;
     stopMotion();
     transformRef.current = from;
@@ -443,8 +450,15 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
     }
   }
 
-  function resolveOrigin(): Rect | null {
-    const node = request.focusTarget;
+  function prepareCloseOrigin(): Rect | null {
+    const selected = indexRef.current;
+    const thumbnail = request.images[selected]?.thumbnail;
+    let node = request.focusTarget;
+    if (selected !== request.index && thumbnail?.isConnected) {
+      thumbnail.scrollIntoView({ behavior: "instant", block: "center", inline: "nearest" });
+      dismissalFocusRef.current = thumbnail.closest<HTMLElement>("button, a[href]");
+      node = thumbnail;
+    }
     if (!node?.isConnected) return null;
     const rect = node.getBoundingClientRect();
     if (rect.width < 1 || rect.height < 1) return null;
@@ -462,7 +476,7 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
     closingRef.current = true;
     setOpen(false);
     stopMotion();
-    const origin = resolveOrigin();
+    const origin = prepareCloseOrigin();
     // 退场动画可能因为元素被卸载而收不到结束事件,留一个兜底卸载时间。
     closeTimerRef.current = window.setTimeout(finishClose, 620);
     if (!origin || reducedMotion || startedRef.current < 0) {
@@ -518,6 +532,7 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
 
   function step(delta: number): void {
     if (closingRef.current || count < 2) return;
+    openingOrigin.current = null;
     hideHint();
     stopMotion();
     setIndex((value) => nextIndex(value, delta, count));

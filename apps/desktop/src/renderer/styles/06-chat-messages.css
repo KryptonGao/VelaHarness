@@ -223,6 +223,20 @@
   border-radius: 8px;
   margin: 0.55em 0;
 }
+.md-preview-images { container-type: inline-size; }
+.md-image-trigger,
+.md-preview-images a img[data-reply-image] {
+  max-width: min(100%, 100cqi * 2 / 3);
+}
+.md-preview-images img[data-reply-image] { max-height: 50vh; }
+.md-image-trigger {
+  display: block;
+  margin: 0.55em 0;
+  border-radius: 8px;
+  cursor: zoom-in;
+}
+.md-content .md-image-trigger img { margin: 0; }
+.md-preview-images a img { cursor: zoom-in; }
 .md-content input[type="checkbox"] {
   appearance: auto;
   margin: 0 0.4em 0 0;
