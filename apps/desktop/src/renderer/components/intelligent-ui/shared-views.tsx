@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, useId, useMemo, useState } from "react";
 import {
   composeRefreshRequest,
   safeExternalUrl,
@@ -138,17 +138,7 @@ export function SourceNotice({ snapshot }: { snapshot: UiSourceSnapshot | undefi
   </div>;
 }
 
-/** 复制/导出反馈：短暂显示结果。 */
-export function useFlash(): [string | null, (text: string) => void] {
-  const [text, setText] = useState<string | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
-  return [text, (next: string) => {
-    setText(next);
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setText(null), 1800);
-  }];
-}
+export { useFlash } from "../../hooks/useFlash";
 
 export async function copyToClipboard(text: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(text); return true; } catch { return false; }

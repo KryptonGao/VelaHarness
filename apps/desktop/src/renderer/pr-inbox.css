@@ -75,8 +75,6 @@
 .pr-inbox-markdown .task-list-item { list-style:none; position:relative; }
 .pr-inbox-markdown .task-list-item input[type=checkbox] { position:absolute; inset-inline-start:-1.35em; top:.4em; width:1em; height:1em; margin:0; padding:0; accent-color:var(--accent-blue); }
 .pr-inbox-markdown pre { max-width:100%; overflow:auto; padding:12px; background:var(--bg-card-surface); border-radius:7px; font-size:calc(12px * var(--code-scale)); }
-.pr-inbox-markdown table { display:block; overflow:auto; border-collapse:collapse; }
-.pr-inbox-markdown th,.pr-inbox-markdown td { padding:5px 10px; border:1px solid var(--border-subtle); }
 .pr-inbox-link-url { font-size:calc(12px * var(--ui-scale)); color:var(--text-secondary); }
 .pr-inbox-checks { min-width:0; font-size:calc(13px * var(--ui-scale)); position:sticky; top:16px; align-self:start; max-height:calc(100vh - 150px); overflow:auto; padding:2px; }
 .pr-inbox-checks section { border:1px solid var(--border-subtle); border-radius:10px; padding:12px 14px; margin-bottom:12px; }

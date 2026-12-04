@@ -1,3 +1,4 @@
+import { ContentTable } from "./ContentTable";
 import type { Components } from "react-markdown";
 import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
@@ -38,7 +39,7 @@ const baseComponents: Components = {
   a: MarkdownLink,
   code: MarkdownCode,
   img: MarkdownImage,
-  table: MarkdownTable,
+  table: ContentTable,
   pre: MarkdownPre,
 };
 
@@ -129,14 +130,6 @@ function WorkspaceImage({ path, alt }: { path: string; alt?: string }) {
 }
 
 const replyComponents: Components = { ...baseComponents, img: ReplyImage };
-
-function MarkdownTable({ children }: { children?: ReactNode }) {
-  return (
-    <div className="md-table-scroll">
-      <table>{children}</table>
-    </div>
-  );
-}
 
 function safeUrl(url: string): string {
   const value = url.trim();

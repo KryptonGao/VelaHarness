@@ -39,8 +39,4 @@
 .tool-value-fields .tool-value-fields > div { grid-template-columns: minmax(0, 1fr); row-gap: 1px; }
 .tool-value-fields .tool-value-children { margin-left: 6px; }
 .tool-value-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-.tool-value-table-scroll { overflow-x: auto; max-width: 100%; margin: 5px 0; }
-.tool-value-table { width: 100%; border-collapse: collapse; font-size: calc(12px * var(--ui-scale)); color: var(--text-secondary); }
-.tool-value-table th, .tool-value-table td { text-align: start; vertical-align: top; padding: 7px 9px; border-bottom: 1px solid var(--border-subtle); min-width: 64px; max-width: 360px; overflow-wrap: anywhere; }
-.tool-value-table th { color: var(--text-muted); font-weight: 500; background: var(--bg-surface-subtle); }
 @container (max-width: 360px) { .tool-result-fields > div { grid-template-columns: minmax(0, 1fr); gap: 1px; } }

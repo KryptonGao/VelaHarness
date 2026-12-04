@@ -18,6 +18,7 @@ if (!process.versions.electron) {
         import { useState } from "react";
         import { flushSync } from "react-dom";
         import { createRoot } from "react-dom/client";
+        import { ContentTable } from "./src/renderer/components/ContentTable";
         import { ImageViewer } from "./src/renderer/components/ImageViewer";
         import { LiquidGlassContext } from "./src/renderer/components/liquid-glass";
         import { installFocusModality } from "./src/renderer/focus-modality";
@@ -25,6 +26,7 @@ if (!process.versions.electron) {
         import "./src/renderer/styles/01-tokens-themes.css";
         import "./src/renderer/styles/02-base.css";
         import "./src/renderer/styles/18-image-viewer.css";
+        import "./src/renderer/styles/content-table.css";
         setActiveLocale("en");
         installFocusModality();
         function Fixture() {
@@ -37,6 +39,10 @@ if (!process.versions.electron) {
           };
           return <LiquidGlassContext.Provider value={scheme}>
             <button id="open" onClick={event => setRequest({ images: window.images, index: 0, origin: null, focusTarget: event.currentTarget })}>Open</button>
+            <ContentTable>
+              <thead><tr><th>Item</th><th>Value</th></tr></thead>
+              <tbody>{Array.from({ length: 160 }, (_, n) => <tr key={n}><td>Row {n}</td><td>{n}</td></tr>)}</tbody>
+            </ContentTable>
             {request && <ImageViewer request={request} onClose={() => setRequest(null)} />}
           </LiquidGlassContext.Provider>;
         }
@@ -208,6 +214,23 @@ async function checkViewer(BrowserWindow, directory) {
     await key("Escape", 27);
     await until("!document.querySelector('.image-viewer') && document.activeElement.id === 'open'");
     console.log("PASS: native and lazy Glisse chrome, fit and keyboard focus, safe image sampling, load failure, and dismissal");
+
+    await run(`window.tableTrigger = document.querySelector('.content-table button[aria-haspopup="dialog"]');
+      window.inlineTable = document.querySelector('.content-table-scroll table');
+      tableTrigger.click();`);
+    await until("document.querySelector('.image-viewer-table.is-ready table') && button('Zoom in') && !button('Zoom in').disabled");
+    await until("button('Reset to fit').textContent === '100%' && Math.abs(viewerImage().getBoundingClientRect().top) < 1");
+    assert.equal(await run("document.fullscreenElement === null && viewerImage().querySelectorAll('tbody tr').length === 160"), true);
+    await contents.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseWheel", x: 400, y: 180, deltaX: 0, deltaY: -160 });
+    await until("parseInt(button('Reset to fit').textContent) > 125");
+    await key("0", 48);
+    await until("button('Zoom out').disabled");
+    assert.equal(await run("inlineTable.isConnected && inlineTable.closest('.content-table').inert"), true);
+    await key("Escape", 27);
+    assert.equal(await run("document.querySelector('.content-table-scroll table') === inlineTable && inlineTable.checkVisibility({ opacityProperty: true, visibilityProperty: true })"), true);
+    await until("!document.querySelector('.image-viewer') && document.activeElement === tableTrigger");
+    assert.equal(await run("inlineTable.isConnected && !inlineTable.closest('.content-table').inert"), true);
+    console.log("PASS: long tables open at reading size, zoom around the pointer, fit every row, and return to the trigger");
   } finally {
     glassDownload.resolve();
     pendingImage.resolve();

@@ -84,7 +84,6 @@ export const uiCopy = {
   // ----- 图表、示意图（IUI-10） -----
   dataTable: () => tr("查看数据表", "View data table"),
   copyData: () => tr("复制数据", "Copy data"),
-  copyTable: () => tr("复制表格", "Copy table"),
   saveImage: () => tr("保存图片", "Save image"),
   imageSaved: () => tr("已保存", "Saved"),
   imageFailed: () => tr("保存失败", "Couldn't save"),

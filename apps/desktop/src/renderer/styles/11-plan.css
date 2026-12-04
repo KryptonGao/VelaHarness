@@ -280,21 +280,13 @@
 .plan-doc-body .md-content ol,
 .plan-doc-body .md-content blockquote,
 .plan-doc-body .md-content pre,
-.plan-doc-body .md-content .md-table-scroll { margin: 0.7em 0; }
+.plan-doc-body .md-content .content-table { margin: 0.7em 0; }
 .plan-doc-body .md-content code { font-size: calc(13px * var(--code-scale)); }
 .plan-doc-body .md-content pre { font-size: calc(13px * var(--code-scale)); }
 .plan-doc-body .md-content blockquote {
   border-left: 3px solid var(--border-strong, var(--border-subtle));
   padding-left: 12px;
   color: var(--text-secondary);
-}
-.plan-doc-body .md-content .md-table-scroll { overflow-x: auto; }
-.plan-doc-body .md-content table { border-collapse: collapse; font-size: calc(13.5px * var(--ui-scale)); }
-.plan-doc-body .md-content th,
-.plan-doc-body .md-content td {
-  border: 1px solid var(--border-subtle);
-  padding: 6px 10px;
-  text-align: left;
 }
 
 .plan-doc-footer {

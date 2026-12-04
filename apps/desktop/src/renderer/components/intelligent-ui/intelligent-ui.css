@@ -127,15 +127,10 @@ h3.iui-heading { font-size: calc(16px * var(--ui-scale)); } h4.iui-heading { fon
 .iui-table-block { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .iui-table-tools { display: flex; align-items: center; gap: 8px; }
 .iui-table-tools .iui-input { max-width: 240px; }
-.iui-table-scroll { max-width: 100%; overflow-x: auto; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); }
-.iui-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: calc(13.5px * var(--ui-scale)); }
 .iui-table caption { text-align: left; padding: 8px 10px; color: var(--text-muted); font-size: calc(12.5px * var(--ui-scale)); caption-side: top; }
-.iui-table th, .iui-table td { padding: 8px 10px; border-bottom: 1px solid var(--border-subtle); vertical-align: top; text-align: left; }
-.iui-table thead th { background: var(--bg-surface-subtle); font-weight: 600; white-space: nowrap; }
-.iui-table tbody tr:last-child td { border-bottom: 0; }
 .iui-table .iui-align-right { text-align: right; } .iui-table .iui-align-center { text-align: center; }
 .iui-num { font-variant-numeric: tabular-nums; }
-.iui-th-toggle, .iui-td-toggle { width: 1%; padding-right: 0; }
+.iui-table :is(.iui-th-toggle, .iui-td-toggle) { min-width: 0; width: 1%; padding-inline: 0; }
 .iui-detail-row td { background: var(--bg-surface-subtle); color: var(--text-secondary); }
 .iui-empty-row { text-align: center !important; color: var(--text-muted); }
 .iui-sort, .iui-expand { border: 0; background: none; color: inherit; font: inherit; font-weight: inherit; cursor: pointer; padding: 2px 4px; border-radius: var(--radius-xs); }

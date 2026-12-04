@@ -17,6 +17,7 @@ import { useLiquidGlassScheme } from "./liquid-glass";
 import {
   CLICK_SLOP,
   MOMENTUM_MIN_VELOCITY,
+  MAX_ZOOM_MULTIPLIER,
   ZOOM_STEP,
   anchorPoint,
   arrowIntent,
@@ -64,6 +65,12 @@ export interface ImageViewerRequest {
   focusTarget: HTMLElement | null;
 }
 
+export interface TableViewerRequest {
+  tableWidth: number;
+  origin: Rect;
+  focusTarget: HTMLButtonElement;
+}
+
 interface Springs {
   scale: SpringState;
   x: SpringState;
@@ -104,13 +111,18 @@ type Motion =
  * 全屏图片查看器。图片按视口适配居中,滚轮定点缩放、拖动平移(越界阻尼、松手带惯性),
  * 双击在适配与放大之间切换。所有变换逐帧写进 DOM,不经过 React 渲染,拖动时不会掉帧。
  */
-export function ImageViewer({ request, onClose }: { request: ImageViewerRequest; onClose: () => void }) {
+export function ImageViewer({ request, onClose, children }: { onClose: () => void } & (
+  | { request: ImageViewerRequest; children?: never }
+  | { request: TableViewerRequest; children: ReactNode }
+)) {
+  const gallery = "images" in request ? request : null;
+  const tableView = "tableWidth" in request ? request : null;
   const reducedMotion = useReducedMotion();
   const glassEnabled = useLiquidGlassScheme() !== null;
   const [viewerGlass, setViewerGlass] = useState<ViewerGlass | null>(null);
   const glass = glassEnabled ? viewerGlass : null;
-  const count = request.images.length;
-  const [index, setIndex] = useState(() => clamp(request.index, 0, Math.max(0, count - 1)));
+  const count = gallery?.images.length ?? 1;
+  const [index, setIndex] = useState(() => clamp(gallery?.index ?? 0, 0, Math.max(0, count - 1)));
   const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
   const [open, setOpen] = useState(false);
   const [percent, setPercent] = useState(100);
@@ -120,6 +132,7 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
   const rootRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const chromeFocus = useRef<string | null>(null);
   const swapChromeRef = useCallback((node: HTMLDivElement | null) => {
@@ -163,7 +176,7 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
   } | null>(null);
   const samplesRef = useRef<PointerSample[]>([]);
 
-  const current = request.images[index] ?? request.images[0];
+  const current = gallery?.images[index] ?? gallery?.images[0];
   const zoomOutTitle = tr("缩小 (−)", "Zoom out (−)");
   const fitTitle = tr("重置为适应窗口 (0)", "Reset to fit (0)");
   const zoomInTitle = tr("放大 (+)", "Zoom in (+)");
@@ -243,10 +256,17 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
 
   useEffect(() => {
     const onResize = () => {
-      if (startedRef.current < 0 || closingRef.current) return;
+      if (closingRef.current) return;
+      const sheet = sheetRef.current;
+      if (sheet) {
+        const size = { width: sheet.offsetWidth, height: sheet.offsetHeight };
+        if (startedRef.current < 0) { beginOpen(size); return; }
+        imageSizeRef.current = size;
+      }
+      if (startedRef.current < 0) return;
       const image = imageSizeRef.current;
       const viewport = viewportSize();
-      const bounds = zoomBounds(image, viewport);
+      const bounds = viewerBounds(image, viewport);
       const before = transformRef.current;
       const wasFit = shouldRecenter(before.scale, fitRef.current);
       const scale = wasFit ? bounds.min : clamp(before.scale, bounds.min, bounds.max);
@@ -259,13 +279,20 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
       updatePercent();
       refreshGlassBackdrop();
     };
+    const sheet = sheetRef.current;
+    const observer = sheet ? new ResizeObserver(onResize) : null;
+    if (sheet) observer?.observe(sheet);
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", onResize);
+    };
   }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing) return;
+      // A linked image inside a table can open its own viewer above this one.
+      if (event.isComposing || rootRef.current?.matches(":has(~ .image-viewer)")) return;
       if (closingRef.current) {
         event.preventDefault();
         event.stopPropagation();
@@ -309,10 +336,10 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
               : null;
       if (!direction) return;
       event.preventDefault();
-      const bounds = zoomBounds(imageSizeRef.current, viewportSize());
+      const bounds = viewerBounds(imageSizeRef.current, viewportSize());
       const horizontal = direction.x !== 0;
       const zoomed = arrowIntent(transformRef.current.scale, bounds) === "pan";
-      if (horizontal && count > 1 && (request.navigateWhileZoomed || !zoomed)) {
+      if (horizontal && count > 1 && (gallery?.navigateWhileZoomed || !zoomed)) {
         step(direction.x);
       } else if (horizontal || zoomed) {
         panByArrow(direction);
@@ -322,6 +349,11 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
 
+  function viewerBounds(size: Size, viewport: Size) {
+    const bounds = zoomBounds(size, viewport);
+    return tableView ? { min: bounds.min, max: MAX_ZOOM_MULTIPLIER } : bounds;
+  }
+
   function viewportSize(): Size {
     const rect = stageRef.current?.getBoundingClientRect();
     if (rect && rect.width > 1 && rect.height > 1) return { width: rect.width, height: rect.height };
@@ -329,12 +361,13 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
   }
 
   function writeTransform(): void {
-    const node = imgRef.current;
+    const node = sheetRef.current ?? imgRef.current;
     if (!node) return;
     const { scale, x, y } = transformRef.current;
     // 图片用 left/top: 50% 对齐容器中心,再让 -50% 的位移把它自己的中心挪到那里;
     // 之后才是缩放与平移,于是 x/y 始终是「图片中心相对视口中心的偏移」。
-    node.style.transform = `translate(-50%, -50%) translate3d(${x}px, ${y}px, 0) scale(${scale})`;
+    const pan = sheetRef.current ? `translate(${x}px, ${y}px)` : `translate3d(${x}px, ${y}px, 0)`;
+    node.style.transform = `translate(-50%, -50%) ${pan} scale(${scale})`;
   }
 
   function refreshGlassBackdrop(): void {
@@ -434,32 +467,39 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
     startedRef.current = index;
     imageSizeRef.current = size;
     const viewport = viewportSize();
-    const bounds = zoomBounds(size, viewport);
+    const bounds = viewerBounds(size, viewport);
     fitRef.current = bounds.min;
     setZoomRange({ min: Math.max(1, Math.round(bounds.min * 100)), max: Math.max(1, Math.round(bounds.max * 100)) });
-    const fit: ViewerTransform = { scale: bounds.min, x: 0, y: 0 };
+    // Long tables open at reading size, starting at the top left. Reset still fits every row.
+    const scale = tableView && bounds.min < 0.85 ? 1 : bounds.min;
+    const target: ViewerTransform = {
+      scale,
+      x: Math.max(0, (size.width * scale - viewport.width) / 2),
+      y: Math.max(0, (size.height * scale - viewport.height) / 2),
+    };
     const origin = openingOrigin.current;
-    const from = origin && !reducedMotion ? thumbTransform(origin, size, viewport) : fit;
+    const from = origin && !reducedMotion ? thumbTransform(origin, size, viewport) : target;
     stopMotion();
     transformRef.current = from;
     writeTransform();
     updatePercent();
     setStatus("ready");
-    if (from.scale !== fit.scale || from.x !== 0 || from.y !== 0) {
-      startMotion({ kind: "move", springs: springsFrom(from), target: fit });
+    if (from.scale !== target.scale || from.x !== target.x || from.y !== target.y) {
+      startMotion({ kind: "move", springs: springsFrom(from), target });
     }
   }
 
   function prepareCloseOrigin(): Rect | null {
     const selected = indexRef.current;
-    const thumbnail = request.images[selected]?.thumbnail;
+    const thumbnail = gallery?.images[selected]?.thumbnail;
     let node = request.focusTarget;
-    if (selected !== request.index && thumbnail?.isConnected) {
+    if (selected !== gallery?.index && thumbnail?.isConnected) {
       thumbnail.scrollIntoView({ behavior: "instant", block: "center", inline: "nearest" });
       dismissalFocusRef.current = thumbnail.closest<HTMLElement>("button, a[href]");
       node = thumbnail;
     }
     if (!node?.isConnected) return null;
+    if (tableView) return tableView.origin;
     const rect = node.getBoundingClientRect();
     if (rect.width < 1 || rect.height < 1) return null;
     return rect;
@@ -494,7 +534,7 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
   function animateScale(nextScale: number, anchor: Point): void {
     if (closingRef.current || startedRef.current < 0) return;
     const image = imageSizeRef.current;
-    const bounds = zoomBounds(image, viewportSize());
+    const bounds = viewerBounds(image, viewportSize());
     const base = { ...transformRef.current };
     const scale = clamp(nextScale, bounds.min, bounds.max);
     if (Math.abs(scale - base.scale) < 1e-4) return;
@@ -509,7 +549,7 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
   function resetZoom(): void {
     if (closingRef.current || startedRef.current < 0) return;
     hideHint();
-    const bounds = zoomBounds(imageSizeRef.current, viewportSize());
+    const bounds = viewerBounds(imageSizeRef.current, viewportSize());
     startMotion({
       kind: "move",
       springs: springsFrom(transformRef.current),
@@ -546,7 +586,7 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
     const viewport = viewportSize();
     const rect = stageRef.current?.getBoundingClientRect()
       ?? { left: 0, top: 0, width: viewport.width, height: viewport.height };
-    const bounds = zoomBounds(image, viewport);
+    const bounds = viewerBounds(image, viewport);
     if (bounds.max - bounds.min < 1e-4) return;
     const factor = wheelZoomFactor(event.deltaY, event.deltaMode, viewport.height);
     const before = transformRef.current;
@@ -565,7 +605,7 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
   }
 
   function onStagePointerDown(event: ReactPointerEvent<HTMLDivElement>): void {
-    if (event.button !== 0 || closingRef.current || startedRef.current < 0) return;
+    if (event.button !== 0 || closingRef.current || startedRef.current < 0 || tableControl(event.target)) return;
     const stage = stageRef.current;
     if (!stage || status !== "ready") return;
     // 直接接管当前呈现值:打开动画或缩放动画还没结束也能抓住图片。
@@ -579,7 +619,7 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
       originY: transformRef.current.y,
       limits: panLimits(imageSizeRef.current, transformRef.current.scale, viewportSize()),
       moved: 0,
-      onImage: event.target === imgRef.current,
+      onImage: event.target === imgRef.current || !!sheetRef.current?.contains(event.target as Node),
     };
     samplesRef.current = [{ t: performance.now(), x: event.clientX, y: event.clientY }];
   }
@@ -623,13 +663,17 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
     });
   }
 
+  function tableControl(target: EventTarget) {
+    return sheetRef.current && target instanceof Element && target.closest("button, a[href], input, select, textarea, summary");
+  }
+
   function onStageDoubleClick(event: ReactMouseEvent<HTMLDivElement>): void {
-    if (closingRef.current || startedRef.current < 0) return;
+    if (closingRef.current || startedRef.current < 0 || tableControl(event.target)) return;
     const stage = stageRef.current;
     if (!stage) return;
     event.preventDefault();
     const image = imageSizeRef.current;
-    const bounds = zoomBounds(image, viewportSize());
+    const bounds = viewerBounds(image, viewportSize());
     const next = doubleClickScale(transformRef.current.scale, bounds);
     const anchor = next === bounds.min
       ? { x: 0, y: 0 }
@@ -640,7 +684,9 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
   function trapTab(event: KeyboardEvent): void {
     const root = rootRef.current;
     if (!root) return;
-    const focusables = Array.from(root.querySelectorAll<HTMLButtonElement>(VIEWER_BUTTONS));
+    const focusables = Array.from(root.querySelectorAll<HTMLElement>(tableView
+      ? `${VIEWER_BUTTONS}, a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary`
+      : VIEWER_BUTTONS));
     const first = focusables[0];
     const last = focusables[focusables.length - 1];
     if (!first || !last) return;
@@ -656,7 +702,7 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
     event.stopPropagation();
   }
 
-  if (!current) return null;
+  if (!current && !tableView) return null;
 
   const zoomActions: (ToolbarItem & { title: string })[] = [
     {
@@ -693,7 +739,7 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
       className={`image-viewer${open ? " is-open" : ""}${closingRef.current ? " is-leaving" : ""}`}
       role="dialog"
       aria-modal="true"
-      aria-label={tr("图片查看器", "Image viewer")}
+      aria-label={tableView ? tr("表格查看器", "Table viewer") : tr("图片查看器", "Image viewer")}
       tabIndex={-1}
     >
       <div
@@ -705,9 +751,14 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
         onPointerCancel={onStagePointerUp}
         onDoubleClick={onStageDoubleClick}
       >
-        {status === "failed" ? (
+        {tableView ? (
+          <div ref={sheetRef} className={`image-viewer-image image-viewer-table md-content${status === "ready" ? " is-ready" : ""}`}
+            style={{ width: `max(${tableView.tableWidth}px, min(1040px, 88vw))` }}>
+            {children}
+          </div>
+        ) : status === "failed" ? (
           <p className="image-viewer-error">{tr("这张图片无法显示", "This image could not be displayed")}</p>
-        ) : (
+        ) : current ? (
           <img
             key={index}
             ref={imgRef}
@@ -718,7 +769,7 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
             onLoad={(event) => beginOpen({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
             onError={() => setStatus("failed")}
           />
-        )}
+        ) : null}
       </div>
       <div key={glass ? "glass" : "native"} ref={swapChromeRef} inert={closingRef.current}
         className={glass ? "image-viewer-glass" : undefined} data-theme={glass ? "dark" : undefined}>
@@ -744,7 +795,7 @@ export function ImageViewer({ request, onClose }: { request: ImageViewerRequest;
             <>
               <glass.Button className="image-viewer-glass-close" size="md" aria-label={closeLabel} title={closeTitle}
                 icon={<Icon name="close" />} onClick={dismiss} />
-              <glass.Toolbar aria-label={tr("图片缩放", "Image zoom")} className="image-viewer-glass-toolbar" ref={toolbarRef} items={[
+              <glass.Toolbar aria-label={tableView ? tr("表格缩放", "Table zoom") : tr("图片缩放", "Image zoom")} className="image-viewer-glass-toolbar" ref={toolbarRef} items={[
                 zoomActions,
                 ...(counter === null ? [] : [<glass.Glass key="count" className="image-viewer-glass-counter" variant="regular">{counter}</glass.Glass>]),
               ]} />

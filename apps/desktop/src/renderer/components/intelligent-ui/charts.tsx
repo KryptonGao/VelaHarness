@@ -13,6 +13,7 @@ import {
   type UiSourceNote,
   type UiStateDefinition,
 } from "@vela/shared";
+import { ContentTable } from "../ContentTable";
 import { uiCopy } from "./copy";
 import { exportSvgAsPng } from "./image-export";
 import { copyToClipboard, DataMeta, SourceNotice, useFlash, useSource } from "./shared-views";
@@ -95,14 +96,12 @@ function ChartShell({ props, table, tsv, svgRef, children, from }: {
     {props.caption ? <div className="iui-description">{str(props.caption)}</div> : null}
     <details className="iui-chart-data">
       <summary>{uiCopy.dataTable()}</summary>
-      <div className="iui-table-scroll" role="region" aria-label={uiCopy.dataTable()} tabIndex={0}>
-        <table className="iui-table">
-          <thead><tr>{table.head.map((cell, index) => <th key={index} scope="col">{cell}</th>)}</tr></thead>
-          <tbody>{table.rows.map((row, index) => <tr key={index}>{row.map((cell, column) => column === 0
-            ? <th key={column} scope="row">{cell}</th>
-            : <td key={column} className="iui-num">{cell}</td>)}</tr>)}</tbody>
-        </table>
-      </div>
+      <ContentTable className="iui-table" scrollClassName="iui-table-scroll" label={uiCopy.dataTable()} copyText={() => tsv}>
+        <thead><tr>{table.head.map((cell, index) => <th key={index} scope="col">{cell}</th>)}</tr></thead>
+        <tbody>{table.rows.map((row, index) => <tr key={index}>{row.map((cell, column) => column === 0
+          ? <th key={column} scope="row">{cell}</th>
+          : <td key={column} className="iui-num">{cell}</td>)}</tr>)}</tbody>
+      </ContentTable>
     </details>
     <div className="iui-chart-tools">
       <button type="button" className="iui-tool" onClick={() => void copyToClipboard(tsv).then(ok => setFlash(ok ? uiCopy.copied() : uiCopy.copyFailed()))}>

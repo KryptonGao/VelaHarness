@@ -1,3 +1,4 @@
+import { ContentTable } from "../ContentTable";
 import type { Components } from "react-markdown";
 import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
@@ -42,7 +43,7 @@ const previewComponents: Components = {
   img: PreviewImage,
   code: PreviewCode,
   pre: PreviewPre,
-  table: PreviewTable,
+  table: ContentTable,
   h1: PreviewHeading(1),
   h2: PreviewHeading(2),
   h3: PreviewHeading(3),
@@ -303,14 +304,6 @@ function TokenLines({ lines }: { lines: ThemedToken[][] }) {
       ))}
     </span>
   ));
-}
-
-function PreviewTable({ children }: { children?: ReactNode }) {
-  return (
-    <div className="md-table-scroll">
-      <table>{children}</table>
-    </div>
-  );
 }
 
 function scrollToHeading(event: MouseEvent<HTMLAnchorElement>, slug: string) {

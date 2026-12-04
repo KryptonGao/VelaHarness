@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { JsonValue } from "@vela/shared";
+import { ContentTable } from "./ContentTable";
 import { tr, trf, useAppLocale } from "../locale";
 import { resultPageSize, resultRecord, scalarTableColumns } from "./tool-result-model";
 import "./tool-result-details.css";
@@ -25,11 +26,10 @@ export function StructuredValue({ value, depth = 0 }: { value: JsonValue; depth?
     {trf("继续显示（剩余 {0} 项）", "Show more ({0} remaining)", length - visible)}
   </button> : null;
   const content = array ? columns ? <>
-    <div className="tool-value-table-scroll" tabIndex={0} role="region" aria-label={tr("结构化结果表格", "Structured results table")}>
-      <table className="tool-value-table"><thead><tr>{columns.map(key => <th scope="col" key={key}>{key}</th>)}</tr></thead>
-        <tbody>{value.slice(0, visible).map((row, index) => <tr key={index}>{columns.map(key => <td key={key}><Scalar value={resultRecord(row) ? row[key] : undefined} /></td>)}</tr>)}</tbody>
-      </table>
-    </div>{showMore}
+    <ContentTable className="tool-value-table" scrollClassName="tool-value-table-scroll" label={tr("结构化结果表格", "Structured results table")}>
+      <thead><tr>{columns.map(key => <th scope="col" key={key}>{key}</th>)}</tr></thead>
+      <tbody>{value.slice(0, visible).map((row, index) => <tr key={index}>{columns.map(key => <td key={key}><Scalar value={resultRecord(row) ? row[key] : undefined} /></td>)}</tr>)}</tbody>
+    </ContentTable>{showMore}
   </> : <>
     <ol className="tool-value-list">{value.slice(0, visible).map((item, index) => <li key={index}><StructuredValue value={item} depth={depth + 1} /></li>)}</ol>{showMore}
   </> : <>

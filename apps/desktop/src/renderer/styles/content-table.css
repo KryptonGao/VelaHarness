@@ -1,0 +1,98 @@
+.content-table {
+  position: relative;
+  container-type: inline-size;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--text-primary);
+  font-size: calc(14px * var(--ui-scale));
+  line-height: 1.5;
+}
+.content-table-scroll {
+  max-width: 100%;
+  overflow: auto;
+}
+.content-table-grid {
+  width: 100%;
+  border-collapse: collapse;
+  font: inherit;
+  font-weight: 400;
+}
+.content-table-grid :is(th, td) {
+  min-width: 5ch;
+  padding-block: 0.9em;
+  padding-inline: 0 1.7em;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.content-table-grid :where(th, td):where(:not([align])) { text-align: start; }
+.content-table-grid :is(th, td):last-child { padding-inline-end: 0; }
+.content-table-grid thead th {
+  padding-block: 0.45em 0.55em;
+  border-bottom: 1px solid var(--border-strong);
+}
+.content-table-grid th,
+.content-table-grid tbody td:first-child:not([colspan]) { font-weight: 600; }
+.content-table-grid tbody tr + tr > :is(th, td) { border-top: 1px solid var(--border-subtle); }
+@container (min-width: 35em) {
+  .content-table-grid thead th:first-child:nth-last-child(2) { width: 40%; }
+}
+
+.content-table-corner {
+  position: relative;
+  width: max-content;
+  margin-inline-start: auto;
+}
+.content-table-actions {
+  display: flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.content-table-corner:hover .content-table-actions,
+.content-table-actions:has(:focus-visible) { opacity: 1; }
+.content-table-actions button {
+  display: grid;
+  place-items: center;
+  width: 29px;
+  height: 23px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  color: var(--text-secondary);
+  background: transparent;
+  cursor: pointer;
+}
+.content-table-actions button:hover { color: var(--text-primary); background: var(--bg-hover); }
+.content-table-actions button:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: -1px; }
+.content-table-error {
+  position: absolute;
+  inset-inline-end: calc(100% + 8px);
+  top: 50%;
+  transform: translateY(-50%);
+  white-space: nowrap;
+  font-size: 0.85em;
+  color: var(--text-secondary);
+}
+.image-viewer-image.image-viewer-table {
+  box-sizing: border-box;
+  min-width: min-content;
+  padding: 1.25em 1.65em;
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: calc(18px * var(--ui-scale));
+  line-height: 1.5;
+  /* Let Chromium repaint text at its current scale instead of enlarging a cached layer. */
+  will-change: auto;
+}
+.image-viewer-table .content-table-grid thead th:first-child:nth-last-child(2) { width: 40%; }
+@media (hover: none) {
+  .content-table-actions { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .content-table-actions { transition: none; }
+}

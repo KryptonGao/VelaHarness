@@ -20,6 +20,7 @@ import {
   type UiStateDefinition,
   type UiValue,
 } from "@vela/shared";
+import { ContentTable } from "../ContentTable";
 import { LiquidGlassSlider } from "../liquid-glass";
 import { BarChart, LineChart, PieChart } from "./charts";
 import { uiCopy } from "./copy";
@@ -233,7 +234,13 @@ function Segmented({ props, kind, children }: { props: Props; kind: "tabs" | "se
 
 // ---------- 数据展示 ----------
 
-function Table({ props, id }: { props: Props; id: string }) {
+// Inline and enlarged tables each need their own IDs for expandable row details.
+function TableBody({ children }: { children: (id: string) => ReactNode }) {
+  const id = useId();
+  return <tbody>{children(id)}</tbody>;
+}
+
+function Table({ props }: { props: Props }) {
   const { values } = useUiRuntime();
   const columns = props.columns as TableColumn[];
   const from = typeof props.from === "string" ? props.from : undefined;
@@ -243,7 +250,6 @@ function Table({ props, id }: { props: Props; id: string }) {
     () => from ? sourceRows(snapshot).map(row => ({ cells: row as Record<string, UiScalar>, detail: null })) : props.rows as TableRow[],
     [from, snapshot, props.rows],
   );
-  const [flash, setFlash] = useFlash();
   const filterSpec = props.filter as { bind: string; column: string; allValue: string } | undefined;
   const defaultSort = props.defaultSort as { column: string; direction: "asc" | "desc" } | undefined;
   const [sort, setSort] = useState<TableView["sort"]>(defaultSort ?? null);
@@ -263,57 +269,49 @@ function Table({ props, id }: { props: Props; id: string }) {
     <SourceNotice snapshot={snapshot} />
     <DataMeta status={props.status as UiDataStatus | undefined} source={props.source as UiSourceNote | undefined} from={from} />
   </div>;
-  const copyTable = () => {
-    const text = toTsv(columns.map(column => column.label), indexes.map(index => columns.map(column => formatCell(rows[index].cells[column.key], column, labels))));
-    void copyToClipboard(text).then(ok => setFlash(ok ? uiCopy.copied() : uiCopy.copyFailed()));
-  };
+  const copyText = () => toTsv(columns.map(column => column.label),
+    indexes.map(index => columns.map(column => formatCell(rows[index].cells[column.key], column, labels))));
   return <div className="iui-table-block">
     {props.searchable === true ? <div className="iui-table-tools">
       <label className="iui-label" htmlFor={searchId}>{uiCopy.search()}</label>
       <input id={searchId} className="iui-input" type="search" value={search} maxLength={100} onChange={event => setSearch(event.target.value)} />
     </div> : null}
-    <div className="iui-table-scroll" role="region" aria-label={caption || undefined} tabIndex={0}>
-      <table className="iui-table">
-        {caption ? <caption>{caption}</caption> : null}
-        <thead><tr>
-          {expandable ? <th scope="col" className="iui-th-toggle"><span className="iui-sr-only">{uiCopy.expand()}</span></th> : null}
-          {columns.map(column => {
-            const direction = sort?.column === column.key ? sort.direction : null;
-            return <th key={column.key} scope="col" className={`iui-align-${column.align}`}
-              aria-sort={direction ? (direction === "asc" ? "ascending" : "descending") : column.sortable ? "none" : undefined}>
-              {column.sortable
-                ? <button type="button" className="iui-sort" onClick={() => setSort(nextSort(sort, column.key))} title={uiCopy.sortBy(column.label)}>
-                    {column.label}<span aria-hidden="true">{direction === "asc" ? " ↑" : direction === "desc" ? " ↓" : " ↕"}</span>
-                    {direction ? <span className="iui-sr-only">{direction === "asc" ? uiCopy.sortedAsc() : uiCopy.sortedDesc()}</span> : null}
-                  </button>
-                : column.label}
-            </th>;
-          })}
-        </tr></thead>
-        <tbody>
-          {indexes.length === 0 ? <tr><td colSpan={columns.length + (expandable ? 1 : 0)} className="iui-empty-row">{str(props.emptyText) || uiCopy.noRows()}</td></tr> : null}
-          {indexes.map(index => {
-            const row = rows[index];
-            const isOpen = open.has(index);
-            const detailId = `${id}-r${index}`;
-            return <Fragment key={index}>
-              <tr>
-                {expandable ? <td className="iui-td-toggle">{row.detail ? <button type="button" className="iui-expand" aria-expanded={isOpen} aria-controls={detailId}
-                  aria-label={isOpen ? uiCopy.collapse() : uiCopy.expand()}
-                  onClick={() => setOpen(current => { const next = new Set(current); if (next.has(index)) next.delete(index); else next.add(index); return next; })}>
-                  <span aria-hidden="true">{isOpen ? "▾" : "▸"}</span></button> : null}</td> : null}
-                {columns.map(column => <td key={column.key} className={`iui-align-${column.align}${typeof row.cells[column.key] === "number" ? " iui-num" : ""}`}>
-                  {formatCell(row.cells[column.key], column, labels)}</td>)}
-              </tr>
-              {row.detail && isOpen ? <tr className="iui-detail-row"><td id={detailId} colSpan={columns.length + 1}><InlineText text={row.detail} /></td></tr> : null}
-            </Fragment>;
-          })}
-        </tbody>
-      </table>
-    </div>
-    <div className="iui-chart-tools">
-      <button type="button" className="iui-tool" onClick={copyTable}>{flash ?? uiCopy.copyTable()}</button>
-    </div>
+    <ContentTable className="iui-table" scrollClassName="iui-table-scroll" label={caption} copyText={copyText}>
+      {caption ? <caption>{caption}</caption> : null}
+      <thead><tr>
+        {expandable ? <th scope="col" className="iui-th-toggle"><span className="iui-sr-only">{uiCopy.expand()}</span></th> : null}
+        {columns.map(column => {
+          const direction = sort?.column === column.key ? sort.direction : null;
+          return <th key={column.key} scope="col" className={`iui-align-${column.align}`}
+            aria-sort={direction ? (direction === "asc" ? "ascending" : "descending") : column.sortable ? "none" : undefined}>
+            {column.sortable
+              ? <button type="button" className="iui-sort" onClick={() => setSort(nextSort(sort, column.key))} title={uiCopy.sortBy(column.label)}>
+                  {column.label}<span aria-hidden="true">{direction === "asc" ? " ↑" : direction === "desc" ? " ↓" : " ↕"}</span>
+                  {direction ? <span className="iui-sr-only">{direction === "asc" ? uiCopy.sortedAsc() : uiCopy.sortedDesc()}</span> : null}
+                </button>
+              : column.label}
+          </th>;
+        })}
+      </tr></thead>
+      <TableBody>{id => indexes.length === 0
+        ? <tr><td colSpan={columns.length + (expandable ? 1 : 0)} className="iui-empty-row">{str(props.emptyText) || uiCopy.noRows()}</td></tr>
+        : indexes.map(index => {
+          const row = rows[index];
+          const isOpen = open.has(index);
+          const detailId = `${id}-r${index}`;
+          return <Fragment key={index}>
+            <tr>
+              {expandable ? <td className="iui-td-toggle">{row.detail ? <button type="button" className="iui-expand" aria-expanded={isOpen} aria-controls={detailId}
+                aria-label={isOpen ? uiCopy.collapse() : uiCopy.expand()}
+                onClick={() => setOpen(current => { const next = new Set(current); if (next.has(index)) next.delete(index); else next.add(index); return next; })}>
+                <span aria-hidden="true">{isOpen ? "▾" : "▸"}</span></button> : null}</td> : null}
+              {columns.map(column => <td key={column.key} className={`iui-align-${column.align}${typeof row.cells[column.key] === "number" ? " iui-num" : ""}`}>
+                {formatCell(row.cells[column.key], column, labels)}</td>)}
+            </tr>
+            {row.detail && isOpen ? <tr className="iui-detail-row"><td id={detailId} colSpan={columns.length + 1}><InlineText text={row.detail} /></td></tr> : null}
+          </Fragment>;
+        })}</TableBody>
+    </ContentTable>
     <DataMeta status={props.status as UiDataStatus | undefined} source={props.source as UiSourceNote | undefined} from={from} />
   </div>;
 }
@@ -471,7 +469,7 @@ function Body({ node }: { node: UiNode }) {
       {props.title ? <h4 className="iui-card-title">{str(props.title)}</h4> : null}
       {props.description ? <div className="iui-description">{str(props.description)}</div> : null}
       <Children node={node} /></section>;
-    case "table": return <Table props={props} id={node.id} />;
+    case "table": return <Table props={props} />;
     case "stat": return <Stat props={props} />;
     case "progress": return <Progress props={props} />;
     case "list": return <List props={props} />;

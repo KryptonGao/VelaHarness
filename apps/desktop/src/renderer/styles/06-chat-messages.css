@@ -4,7 +4,7 @@
 .agent-reply-prose .md-content ol,
 .agent-reply-prose .md-content blockquote,
 .agent-reply-prose .md-content pre,
-.agent-reply-prose .md-content .md-table-scroll {
+.agent-reply-prose .md-content .content-table {
   margin: 0.85em 0;
 }
 .agent-reply-prose .md-content li {
@@ -39,7 +39,7 @@
 .md-content ol,
 .md-content blockquote,
 .md-content pre,
-.md-content .md-table-scroll {
+.md-content .content-table {
   margin: 0.55em 0;
 }
 .md-content h1,
@@ -194,27 +194,6 @@
 .agent-reply-prose .md-content blockquote,
 .agent-reply-prose .md-content del {
   color: inherit;
-}
-.md-table-scroll {
-  max-width: 100%;
-  overflow-x: auto;
-}
-.md-content table {
-  width: max-content;
-  min-width: 100%;
-  border-collapse: collapse;
-  font-size: calc(15px * var(--ui-scale));
-}
-.md-content th,
-.md-content td {
-  border: 1px solid var(--border-subtle);
-  padding: 6px 10px;
-  text-align: left;
-  vertical-align: top;
-}
-.md-content th {
-  background: var(--bg-surface-subtle);
-  font-weight: 600;
 }
 .md-content img {
   display: block;
