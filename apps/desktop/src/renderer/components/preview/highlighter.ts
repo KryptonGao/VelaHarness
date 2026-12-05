@@ -3,10 +3,12 @@ import {
   type GrammarState,
   type HighlighterCore,
   type LanguageRegistration,
-  type ThemeRegistrationAny,
+  type DynamicImportThemeRegistration,
   type ThemedToken,
 } from "shiki/core";
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
+import type { CSSProperties } from "react";
+import type { CodeTheme } from "../../code-themes";
 import { createLogger } from "../../logger";
 import { createIncrementalTokenizer, type IncrementalTokenizer } from "./incremental-tokenizer";
 
@@ -20,29 +22,15 @@ export interface HighlightResult {
   lines: ThemedToken[][];
 }
 
-/**
- * token 颜色是 CSS 变量,由 styles.css 里的各个应用主题给出具体值,
- * 切换主题时无需重新分词。
- */
-const velaTheme: ThemeRegistrationAny = {
-  name: "vela",
-  type: "light",
-  colors: { "editor.foreground": "var(--syntax-fg)", "editor.background": "var(--bg-code)" },
-  tokenColors: [
-    { settings: { foreground: "var(--syntax-fg)" } },
-    { scope: ["comment", "punctuation.definition.comment"], settings: { foreground: "var(--syntax-comment)", fontStyle: "italic" } },
-    { scope: ["string", "string.quoted", "string.template", "punctuation.definition.string"], settings: { foreground: "var(--syntax-string)" } },
-    { scope: ["constant.numeric", "constant.language", "constant.character.escape"], settings: { foreground: "var(--syntax-number)" } },
-    { scope: ["keyword", "storage", "variable.language", "punctuation.definition.tag"], settings: { foreground: "var(--syntax-keyword)" } },
-    // 赋值、比较等符号运算符保持正文色;new / typeof 这类词形运算符仍按关键字着色。
-    { scope: ["keyword.operator"], settings: { foreground: "var(--syntax-fg)" } },
-    { scope: ["keyword.operator.new", "keyword.operator.expression", "keyword.operator.word"], settings: { foreground: "var(--syntax-keyword)" } },
-    // 只给函数名着色,不让整个调用表达式(含括号和参数)染成函数色。
-    { scope: ["entity.name.function", "support.function", "meta.function-call.generic", "variable.function"], settings: { foreground: "var(--syntax-function)" } },
-    { scope: ["entity.name.type", "support.type", "support.class", "entity.name.class", "entity.name.namespace", "entity.name.tag"], settings: { foreground: "var(--syntax-type)" } },
-    { scope: ["entity.other.attribute-name", "variable.other.readwrite.alias"], settings: { foreground: "var(--syntax-attr)" } },
-    { scope: ["variable", "meta.property-name"], settings: { foreground: "var(--syntax-fg)" } },
-  ],
+const themeImports: Record<CodeTheme, DynamicImportThemeRegistration> = {
+  "github-light": () => import("shiki/themes/github-light.mjs"),
+  "github-dark": () => import("shiki/themes/github-dark.mjs"),
+  "vitesse-light": () => import("shiki/themes/vitesse-light.mjs"),
+  "vitesse-dark": () => import("shiki/themes/vitesse-dark.mjs"),
+  "min-light": () => import("shiki/themes/min-light.mjs"),
+  "min-dark": () => import("shiki/themes/min-dark.mjs"),
+  "github-light-high-contrast": () => import("shiki/themes/github-light-high-contrast.mjs"),
+  "github-dark-high-contrast": () => import("shiki/themes/github-dark-high-contrast.mjs"),
 };
 
 type LangImport = () => Promise<{ default: LanguageRegistration[] }>;
@@ -139,7 +127,7 @@ const pendingLangs = new Map<string, Promise<boolean>>();
 function getHighlighter(): Promise<HighlighterCore> {
   if (!highlighterPromise) {
     highlighterPromise = createHighlighterCore({
-      themes: [velaTheme],
+      themes: [],
       langs: [],
       engine: createJavaScriptRegexEngine({ forgiving: true }),
     });
@@ -194,26 +182,34 @@ export function languageForFence(info: string): string | null {
 }
 
 /** shiki 在渲染进程主线程同步分词;过大的文本直接退回纯文本,避免卡死整个界面。 */
-const maxHighlightChars = 120_000;
+export const maxHighlightChars = 120_000;
 /** 单行过长(如压缩后的 JS/JSON)时 TextMate 分词会极慢,超过该长度的行不再分词。 */
 const maxHighlightLineLength = 2000;
 /** 单行分词耗时上限(毫秒)。 */
 const maxHighlightLineMs = 100;
 
-async function highlightWithLanguage(lang: string, content: string): Promise<ThemedToken[][] | null> {
-  if (!langImports[lang]) return null;
-  let highlighter: HighlighterCore;
+async function prepareHighlighter(lang: string, theme: CodeTheme): Promise<HighlighterCore | null> {
+  if (!Object.hasOwn(langImports, lang)) return null;
   try {
-    highlighter = await getHighlighter();
+    const highlighter = await getHighlighter();
+    const [supported] = await Promise.all([
+      ensureLanguage(highlighter, lang),
+      highlighter.getLoadedThemes().includes(theme) ? undefined : highlighter.loadTheme(themeImports[theme]),
+    ]);
+    return supported ? highlighter : null;
   } catch (error) {
-    log.error("highlighter creation failed", error);
+    log.error(`highlighter setup failed: ${lang}, ${theme}`, error);
     return null;
   }
-  if (!(await ensureLanguage(highlighter, lang))) return null;
+}
+
+export async function highlightSnippet(lang: string, content: string, theme: CodeTheme): Promise<ThemedToken[][] | null> {
+  const highlighter = await prepareHighlighter(lang, theme);
+  if (!highlighter) return null;
   try {
     const result = highlighter.codeToTokens(content, {
       lang,
-      theme: velaTheme,
+      theme,
       tokenizeMaxLineLength: maxHighlightLineLength,
       tokenizeTimeLimit: maxHighlightLineMs,
     });
@@ -228,21 +224,14 @@ async function highlightWithLanguage(lang: string, content: string): Promise<The
  * 某个语言的增量分词器:文本只在末尾追加时(流式写入的差异)只对新增的行分词,而不是整份重来。
  * 语言不支持或加载失败时返回 null。
  */
-export async function createLineTokenizer(lang: string): Promise<IncrementalTokenizer | null> {
-  if (!langImports[lang]) return null;
-  let highlighter: HighlighterCore;
-  try {
-    highlighter = await getHighlighter();
-  } catch (error) {
-    log.error("highlighter creation failed", error);
-    return null;
-  }
-  if (!(await ensureLanguage(highlighter, lang))) return null;
+export async function createLineTokenizer(lang: string, theme: CodeTheme): Promise<IncrementalTokenizer | null> {
+  const highlighter = await prepareHighlighter(lang, theme);
+  if (!highlighter) return null;
   return createIncrementalTokenizer<GrammarState>((text, state) => {
     try {
       const result = highlighter.codeToTokens(text, {
         lang,
-        theme: velaTheme,
+        theme,
         tokenizeMaxLineLength: maxHighlightLineLength,
         tokenizeTimeLimit: maxHighlightLineMs,
         ...(state ? { grammarState: state } : {}),
@@ -258,17 +247,22 @@ export async function createLineTokenizer(lang: string): Promise<IncrementalToke
 }
 
 /** 按文件路径高亮;语言不支持或加载失败时返回 null(纯文本)。 */
-export async function highlightDocument(path: string, content: string): Promise<HighlightResult | null> {
+export async function highlightDocument(path: string, content: string, theme: CodeTheme): Promise<HighlightResult | null> {
   const lang = languageForPath(path);
   if (!lang || content.length > maxHighlightChars) return null;
   // 先让出一次事件循环,保证切换/关闭标签等交互先绘制,再做同步分词。
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
-  const lines = await highlightWithLanguage(lang, content);
+  const lines = await highlightSnippet(lang, content, theme);
   if (!lines) return null;
   return { lang, lines };
 }
 
-/** 按围栏语言高亮一段代码;语言不支持或加载失败时返回 null。 */
-export async function highlightSnippet(lang: string, content: string): Promise<ThemedToken[][] | null> {
-  return highlightWithLanguage(lang, content);
+export function tokenStyle(token: ThemedToken): CSSProperties {
+  const flags = token.fontStyle ?? 0;
+  return {
+    color: token.color,
+    fontStyle: flags & 1 ? "italic" : undefined,
+    fontWeight: flags & 2 ? 600 : undefined,
+    textDecoration: flags & 4 ? "underline" : undefined,
+  };
 }

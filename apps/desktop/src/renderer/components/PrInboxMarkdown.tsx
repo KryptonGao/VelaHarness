@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { HighlightedCode } from './HighlightedCode';
 import { ContentTable } from './ContentTable';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -10,6 +11,7 @@ export function PrMarkdown({ text, target }: { text: string; target: PrTarget })
   const [error, setError] = useState<string | null>(null);
   return <div className="pr-inbox-markdown">{error && <p role="alert">{error}</p>}<ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{
     table: ContentTable,
+    code: HighlightedCode,
     a: ({ href, children }) => {
       let safe = false;
       try { const url = new URL(href ?? ''); safe = url.protocol === 'https:' && url.hostname === target.host && url.pathname.toLowerCase().startsWith(`/${target.owner}/${target.repo}/`.toLowerCase()); } catch {}

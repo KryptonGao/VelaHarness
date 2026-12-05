@@ -7,6 +7,7 @@ import {
   thinkingGroupHeightStops,
   toolDetailHeightStops,
 } from "../thinking-group-height";
+import { codeThemes, isCodeThemeFamily } from "../code-themes";
 import { uiStorage } from "../ui-storage";
 import { clampThinkingActivityDelayMs, defaultThinkingActivityDelayMs } from "../thinking-activity-delay";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -67,6 +68,8 @@ const conversationLinkTargetKey = "vela.conversationLinkTarget";
 const appearanceKey = "vela.appearance";
 const lightThemeKey = "vela.theme.light";
 const darkThemeKey = "vela.theme.dark";
+const lightCodeThemeKey = "vela.codeTheme.light";
+const darkCodeThemeKey = "vela.codeTheme.dark";
 const customThemesKey = "vela.theme.custom";
 /** 各自定义主题推导出的变量缓存:index.html 首帧前读它上色,避免先闪一下默认主题。 */
 const customThemeVarsKey = "vela.theme.customVars";
@@ -250,6 +253,8 @@ export function usePreferences() {
     readStored(infoLayoutKey, (value): value is InfoLayout => value === "sidebar" || value === "floating" || value === "cards", "floating"),
   );
   const [appearance, setAppearance] = useState<Appearance>(() => readStored(appearanceKey, isAppearance, "system"));
+  const [lightCodeTheme, setLightCodeTheme] = useState(() => readStored(lightCodeThemeKey, isCodeThemeFamily, "GitHub"));
+  const [darkCodeTheme, setDarkCodeTheme] = useState(() => readStored(darkCodeThemeKey, isCodeThemeFamily, "GitHub"));
   const [customThemes, setCustomThemes] = useState<CustomTheme[]>(() =>
     parseCustomThemes(readStoredJson(customThemesKey, (value): value is unknown[] => Array.isArray(value), [])),
   );
@@ -525,6 +530,8 @@ export function usePreferences() {
     writeStored(elasticScrollKey, String(elasticScroll));
   }, [elasticScroll]);
   useEffect(() => writeStored(inputPredictionModelKey, JSON.stringify(inputPredictionModel)), [inputPredictionModel]);
+  useEffect(() => writeStored(lightCodeThemeKey, lightCodeTheme), [lightCodeTheme]);
+  useEffect(() => writeStored(darkCodeThemeKey, darkCodeTheme), [darkCodeTheme]);
   useEffect(() => writeStored(fileIconThemeKey, fileIconTheme), [fileIconTheme]);
   useEffect(() => writeStored(hiddenModelsKey, JSON.stringify(hiddenModels)), [hiddenModels]);
   useEffect(() => {
@@ -646,6 +653,11 @@ export function usePreferences() {
     setInfoLayout,
     appearance,
     scheme,
+    codeTheme: scheme === "dark" ? codeThemes[darkCodeTheme].dark : codeThemes[lightCodeTheme].light,
+    lightCodeTheme,
+    darkCodeTheme,
+    setLightCodeTheme,
+    setDarkCodeTheme,
     theme,
     lightTheme,
     darkTheme,

@@ -65,6 +65,7 @@ import { useReplyFocus } from "./browser/reply-store";
 import { BrowserPanelLinkContext } from "./components/ConversationLinkContext";
 import { routeConversationLink } from "./browser/conversation-link-policy";
 import { useModels } from "./hooks/useModels";
+import { CodeThemeContext } from "./code-themes";
 import { usePreferences } from "./hooks/usePreferences";
 import { emptyConversationTabs, emptyPresentation, emptyWorkspaceTabs, isConversationTabs, isPresentation, isWorkspaceTabs, useWorkbenchEntry, useWorkbenchField } from "./hooks/useWorkbenchState";
 import { useFilePreviewOpenMode } from "./hooks/useFilePreviewOpenMode";
@@ -1130,6 +1131,7 @@ export function App() {
     <ThinkingGroupModeContext.Provider value={preferences.thinkingGroupMode}>
     <ThinkingActivityDelayContext.Provider value={preferences.thinkingActivityDelayEnabled ? preferences.thinkingActivityDelayMs : 0}>
     <ThinkingModelCatalogContext.Provider value={models.catalog?.models ?? []}>
+    <CodeThemeContext.Provider value={preferences.codeTheme}>
     <FileIconThemeProvider value={preferences.fileIconTheme} scheme={preferences.scheme}>
       <AppLocaleProvider locale={preferences.locale}>
         <RecipeActionsContext.Provider value={recipeActions}>
@@ -1548,6 +1550,7 @@ export function App() {
         </RecipeActionsContext.Provider>
       </AppLocaleProvider>
     </FileIconThemeProvider>
+    </CodeThemeContext.Provider>
     </ThinkingModelCatalogContext.Provider>
     </ThinkingActivityDelayContext.Provider>
     </ThinkingGroupModeContext.Provider>

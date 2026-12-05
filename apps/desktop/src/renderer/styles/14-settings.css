@@ -327,6 +327,57 @@ button.settings-select-trigger:hover:not(:disabled) { background-color: var(--se
 .settings-textarea::placeholder,
 .settings-form input::placeholder { color: var(--text-muted); }
 .settings-choice-row,
+.code-theme-previews {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(260px * var(--code-scale) + 54px)), 1fr));
+  gap: 14px;
+}
+.code-theme-preview {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-card-surface);
+}
+.code-theme-preview figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.code-theme-preview-label {
+  display: grid;
+  gap: 2px;
+  color: var(--text-secondary);
+  font-size: calc(13px * var(--ui-scale));
+}
+.code-theme-preview-label strong { color: var(--text-primary); font-size: calc(14px * var(--ui-scale)); }
+.code-theme-preview-badge {
+  padding: 3px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-surface-subtle);
+  color: var(--text-secondary);
+  font-size: calc(12px * var(--ui-scale));
+  white-space: nowrap;
+}
+.code-theme-preview[aria-current="true"] .code-theme-preview-badge { color: var(--text-primary); font-weight: 600; }
+.code-theme-preview pre {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 7px;
+  padding: 8px 10px;
+  overflow-x: auto;
+  border-radius: var(--radius-sm);
+  background: var(--bg-code);
+  color: var(--syntax-fg);
+  font: calc(12px * var(--code-scale))/1.65 var(--font-mono);
+}
+.code-theme-preview code { font: inherit; }
+.code-theme-preview-gutter { color: var(--text-secondary); user-select: none; }
+
 .settings-font-row { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
 .settings-font-row:first-of-type { margin-top: 0; }
 .settings-font-label { flex: none; min-width: 72px; font-size: calc(13px * var(--ui-scale)); color: var(--text-secondary); }

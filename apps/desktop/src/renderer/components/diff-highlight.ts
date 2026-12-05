@@ -2,12 +2,13 @@
  * 差异高亮的共享逻辑:按文件语言分别对旧/新两侧整体分词,再把 token 贴回每一行。
  * 单个差异过大时跳过高亮,只渲染纯文本,避免一次创建过多 DOM。
  */
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { CodeThemeContext, type CodeTheme } from "../code-themes";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createLineTokenizer, highlightSnippet, languageForPath, type ThemedToken } from "./preview/highlighter";
 import type { IncrementalTokenizer } from "./preview/incremental-tokenizer";
 
 const maxHighlightChars = 400_000;
-const fontStyleMask = { italic: 1, bold: 2 } as const;
+export { tokenStyle } from "./preview/highlighter";
 
 export type TokenLines = ThemedToken[][];
 
@@ -20,6 +21,7 @@ export interface HighlightedDiff {
 export const STREAMING_HIGHLIGHT_INTERVAL_MS = 300;
 
 interface HighlightInput {
+  theme: CodeTheme;
   path: string | null | undefined;
   oldLines: string[];
   newLines: string[];
@@ -27,8 +29,9 @@ interface HighlightInput {
   newText: string;
 }
 
-/** 一份差异两侧各自的增量分词器,随语言存在;语言变了就重建。 */
+/** 一份差异两侧各自的增量分词器,语言或高亮主题变化时重建。 */
 interface SideTokenizers {
+  theme: CodeTheme;
   lang: string;
   old: Promise<IncrementalTokenizer | null>;
   next: Promise<IncrementalTokenizer | null>;
@@ -39,14 +42,14 @@ interface SideTokenizers {
  * 差异在末尾增长时,每一侧只对新增的行分词,没变的行沿用原来的 token 数组;
  * 分段进行并在段间让出主线程,长文本不会一次卡住界面。
  */
-async function highlightDiff({ path, oldLines, newLines, oldText, newText }: HighlightInput, tokenizers: { current: SideTokenizers | null }): Promise<HighlightedDiff | null> {
+async function highlightDiff({ theme, path, oldLines, newLines, oldText, newText }: HighlightInput, tokenizers: { current: SideTokenizers | null }): Promise<HighlightedDiff | null> {
   const lang = languageForPath(path ?? "");
   if (!lang) return null;
   if (oldText.length + newText.length > maxHighlightChars) return null;
   const wrap = markupFragmentWrapper(lang, `${oldText}\n${newText}`);
   if (wrap) {
     // 补了标签头的片段每次都要整体处理,不走增量。
-    const highlightSide = (text: string): Promise<TokenLines | null> => highlightSnippet(lang, wrap + text).then((lines) => lines?.slice(1) ?? null);
+    const highlightSide = (text: string): Promise<TokenLines | null> => highlightSnippet(lang, wrap + text, theme).then((lines) => lines?.slice(1) ?? null);
     const [old, next] = await Promise.all([
       oldLines.length > 0 ? highlightSide(oldText) : Promise.resolve(null),
       newLines.length > 0 ? highlightSide(newText) : Promise.resolve(null),
@@ -55,8 +58,8 @@ async function highlightDiff({ path, oldLines, newLines, oldText, newText }: Hig
     const alignedNew = alignTokens(next, newLines.length);
     return alignedOld || alignedNew ? { old: alignedOld, new: alignedNew } : null;
   }
-  if (tokenizers.current?.lang !== lang) {
-    tokenizers.current = { lang, old: createLineTokenizer(lang), next: createLineTokenizer(lang) };
+  if (tokenizers.current?.lang !== lang || tokenizers.current.theme !== theme) {
+    tokenizers.current = { lang, theme, old: createLineTokenizer(lang, theme), next: createLineTokenizer(lang, theme) };
   }
   const sides = tokenizers.current;
   const [old, next] = await Promise.all([
@@ -81,12 +84,13 @@ export function useDiffHighlight(
   newLines: string[],
   throttleMs = 0,
 ): HighlightedDiff | null {
+  const theme = useContext(CodeThemeContext);
   const oldText = useMemo(() => oldLines.join("\n"), [oldLines]);
   const newText = useMemo(() => newLines.join("\n"), [newLines]);
   const [highlight, setHighlight] = useState<HighlightedDiff | null>(null);
   const throttled = throttleMs > 0;
-  const latest = useRef<HighlightInput>({ path, oldLines, newLines, oldText, newText });
-  latest.current = { path, oldLines, newLines, oldText, newText };
+  const latest = useRef<HighlightInput>({ theme, path, oldLines, newLines, oldText, newText });
+  latest.current = { theme, path, oldLines, newLines, oldText, newText };
   const state = useRef<{ seq: number; lastStart: number; timer: number | undefined; done: HighlightInput | null }>({ seq: 0, lastStart: 0, timer: undefined, done: null });
   const tokenizers = useRef<SideTokenizers | null>(null);
 
@@ -100,14 +104,15 @@ export function useDiffHighlight(
     const input = latest.current;
     // 流式结束时内容没变,节流期间算出的结果已经对得上,不必清空再重算。
     const done = run.done;
-    if (done && done.path === input.path && done.oldText === input.oldText && done.newText === input.newText) return;
+    if (done && done.theme === theme && done.path === input.path && done.oldText === input.oldText && done.newText === input.newText) return;
+    run.done = null;
     setHighlight(null);
     void highlightDiff(input, tokenizers).then((result) => {
       if (seq !== run.seq) return;
       run.done = input;
       setHighlight(result);
     });
-  }, [throttled, path, oldText, newText, oldLines.length, newLines.length]);
+  }, [throttled, theme, path, oldText, newText, oldLines.length, newLines.length]);
 
   // 流式增长:已有定时器时它会读取最新内容,不重复排队,也不会被连续的增量一直推迟。
   useEffect(() => {
@@ -126,7 +131,7 @@ export function useDiffHighlight(
         setHighlight(result);
       });
     }, wait);
-  }, [throttled, throttleMs, path, oldText, newText]);
+  }, [throttled, throttleMs, theme, path, oldText, newText]);
 
   useEffect(() => () => {
     const run = state.current;
@@ -135,7 +140,7 @@ export function useDiffHighlight(
     run.seq += 1;
   }, []);
 
-  return highlight;
+  return state.current.done?.theme === theme ? highlight : null;
 }
 
 const markupTag = /<\/?[a-zA-Z][\w-]*(?:\s[^<>]*)?\/?>|<!--/;
@@ -167,13 +172,4 @@ export function alignTokens(lines: TokenLines | null, count: number): TokenLines
 
 function isBlankLine(tokens: ThemedToken[] | undefined): boolean {
   return Boolean(tokens && tokens.every((token) => token.content === ""));
-}
-
-/** shiki token 的样式:颜色用 CSS 变量,切主题时重新高亮才拿得到新值。 */
-export function tokenStyle(token: ThemedToken): CSSProperties {
-  const style: CSSProperties = {};
-  if (token.color) style.color = token.color;
-  if (token.fontStyle && token.fontStyle & fontStyleMask.italic) style.fontStyle = "italic";
-  if (token.fontStyle && token.fontStyle & fontStyleMask.bold) style.fontWeight = 600;
-  return style;
 }

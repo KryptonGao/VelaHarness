@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { codeThemes, isCodeThemeFamily } from "../../code-themes";
 import { serifLatinInUse } from "../../font-detect";
 import type { Appearance, FileIconTheme, PreferencesApi, ReplyFontFace, UiFontFace } from "../../hooks/usePreferences";
 import {
@@ -17,11 +18,14 @@ import {
 } from "../../themes";
 import { randomThemeColors } from "../../theme-random";
 import type { SettingsCopy } from "../settings-copy";
+import { CodeThemePreview } from "./CodeThemePreview";
 import { CustomThemeEditor } from "./CustomThemeEditor";
 import { Segmented, SettingsBlock, SettingsGroup, SettingsSwitch } from "./primitives";
 import { ThemeGroup } from "./ThemeGroup";
 import { FontSizeControl } from "./FontSizeControl";
 import { codeFontSizeRange, uiFontSizeRange } from "../../font-size";
+
+const codeThemeOptions = Object.keys(codeThemes).filter(isCodeThemeFamily).map(id => ({ id, label: id }));
 
 export function AppearancePage({ copy, preferences }: { copy: SettingsCopy; preferences: PreferencesApi }) {
   const { appearance, theme, lightTheme, darkTheme, customThemes, fileIconTheme, setAppearance, setFileIconTheme } = preferences;
@@ -142,6 +146,22 @@ export function AppearancePage({ copy, preferences }: { copy: SettingsCopy; pref
         >
           {editing?.theme.scheme === "dark" ? editor : null}
         </ThemeGroup>
+      </SettingsBlock>
+      <SettingsBlock id="code-theme" title={text.codeTheme} layout="inline">
+        <div className="settings-font-row">
+          <span className="settings-font-label">{text.light}</span>
+          <Segmented menu label={`${text.codeTheme} · ${text.light}`} value={preferences.lightCodeTheme} options={codeThemeOptions} onChange={preferences.setLightCodeTheme} />
+        </div>
+        <div className="settings-font-row">
+          <span className="settings-font-label">{text.dark}</span>
+          <Segmented menu label={`${text.codeTheme} · ${text.dark}`} value={preferences.darkCodeTheme} options={codeThemeOptions} onChange={preferences.setDarkCodeTheme} />
+        </div>
+      </SettingsBlock>
+      <SettingsBlock title={text.codePreview} hint={text.codePreviewHint}>
+        <div className="code-theme-previews">
+          <CodeThemePreview scheme="light" family={preferences.lightCodeTheme} active={preferences.scheme === "light"} text={text} />
+          <CodeThemePreview scheme="dark" family={preferences.darkCodeTheme} active={preferences.scheme === "dark"} text={text} />
+        </div>
       </SettingsBlock>
       </SettingsGroup>
       <SettingsGroup title={copy.sections.textAndIcons}>

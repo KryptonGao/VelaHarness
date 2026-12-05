@@ -59,6 +59,25 @@ try {
   assert.equal(items.length, development ? 22 : 21);
   assert.ok(items.includes("Hooks"));
   assert.ok(items.includes("Notifications"));
+  await ev("[...document.querySelectorAll('.settings-nav-item')].find(n => n.textContent === 'Appearance').click()");
+  const themePicker = mode => `document.querySelector('[role=combobox][aria-label="Syntax highlighting theme · ${mode}"]')`;
+  const options = "[...document.querySelectorAll('.settings-menu [role=option]')]";
+  for (const [mode, family] of [["Dark", "Minimal"], ["Light", "Vitesse"]]) {
+    await ev(`${themePicker(mode)}.click()`);
+    assert.deepEqual(await ev(`${options}.map(option => option.textContent.trim())`), ["GitHub", "Vitesse", "Minimal", "GitHub HC"]);
+    await ev(`${options}.find(option => option.textContent.trim() === '${family}').click()`);
+    await until(() => ev(`window.vela.uiStorage.getItem('vela.codeTheme.${mode.toLowerCase()}') === '${family}'`), `saved ${mode} code theme`);
+  }
+  assert.equal(await ev(`${themePicker("Dark")}.textContent.trim()`), "Minimal");
+  assert.equal(await ev("document.documentElement.dataset.scheme"), "light");
+  const previewColor = mode => `[...document.querySelectorAll('.code-theme-preview pre[data-scheme="${mode}"] code span')].find(token => token.textContent === '45')?.style.color`;
+  await until(() => ev(`${previewColor("light")} === 'rgb(47, 121, 138)' && ${previewColor("dark")} === 'rgb(248, 248, 248)'`), "Vitesse Light and Minimal Dark previews");
+  const activePreview = "document.querySelector('.code-theme-preview[aria-current=true]')?.getAttribute('aria-label')";
+  assert.equal(await ev(activePreview), "Light preview");
+  await ev("[...document.querySelectorAll('[data-setting-id=theme] [role=radio]')].find(button => button.textContent === 'Dark').click()");
+  await until(() => ev(`${activePreview} === 'Dark preview'`), "dark preview is active");
+  await ev("[...document.querySelectorAll('[data-setting-id=theme] [role=radio]')].find(button => button.textContent === 'Light').click()");
+  console.log("PASS independent code theme settings, live previews and active scheme");
   await ev("[...document.querySelectorAll('.settings-nav-item')].find(n => n.textContent === 'Subagents').click()");
   await until(() => ev("!!document.querySelector('.custom-agent-add:enabled')"), "subagent settings loaded");
   await ev("document.querySelector('.custom-agent-add').click()");

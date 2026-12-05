@@ -1,8 +1,9 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useContentArrival } from "../BatchMotion";
 import { useFilePreview } from "./FilePreviewContext";
 import { localizeError, tr, trf } from "../../locale";
-import { highlightDocument, type ThemedToken } from "./highlighter";
+import { CodeThemeContext, type CodeTheme } from "../../code-themes";
+import { highlightDocument, tokenStyle, type ThemedToken } from "./highlighter";
 import { ImageViewer, type ImageViewerRequest } from "../ImageViewer";
 import { SelectionActions } from "../SelectionActions";
 import { replyStore } from "../../browser/reply-store";
@@ -11,8 +12,6 @@ import { replyStore } from "../../browser/reply-store";
 const maxRenderRows = 8000;
 /** 单行最多渲染的字符数;压缩文件常见一行上百 KB,整段放进 DOM 会让布局卡死。 */
 const maxRenderLineChars = 3000;
-
-const fontStyleMask = { italic: 1, bold: 2, underline: 4 } as const;
 
 type ActiveLineSource = "selection" | "jump";
 
@@ -27,11 +26,12 @@ export function CodePane({ onOpenExternal, commentConversationId, onCommentAdded
   commentConversationId?: string | null;
   onCommentAdded?: () => void;
 }) {
+  const theme = useContext(CodeThemeContext);
   const preview = useFilePreview();
   const tab = preview?.activeTab ?? null;
   const content = preview?.activeContent ?? null;
 
-  const [highlight, setHighlight] = useState<{ tabId: string; source: string; lines: ThemedToken[][] } | null>(null);
+  const [highlight, setHighlight] = useState<{ tabId: string; source: string; theme: CodeTheme; lines: ThemedToken[][] } | null>(null);
   const [activeLine, setActiveLine] = useState<{ tabId: string; line: number; source: ActiveLineSource } | null>(null);
   const [imageView, setImageView] = useState<ImageViewerRequest | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -50,23 +50,22 @@ export function CodePane({ onOpenExternal, commentConversationId, onCommentAdded
     anchorLine.current = 0;
   }, [tab?.id]);
 
-  // 读取完成后异步高亮;只有文本变化才重新分词,主题色由 CSS 变量决定。
   useEffect(() => {
     if (!tab || !sourceText) return;
     const tabId = tab.id;
     let active = true;
-    void highlightDocument(tabId, sourceText).then((result) => {
-      if (active) setHighlight(result ? { tabId, source: sourceText, lines: result.lines } : null);
+    void highlightDocument(tabId, sourceText, theme).then((result) => {
+      if (active) setHighlight(result ? { tabId, source: sourceText, theme, lines: result.lines } : null);
     });
     return () => {
       active = false;
     };
-  }, [tab?.id, sourceText]);
+  }, [tab?.id, sourceText, theme]);
 
   // 行数与高亮结果对齐时才使用 token,否则退回纯文本。
   const rows = useMemo<CodeRow[]>(() => {
     const highlightLines =
-      highlight && highlight.tabId === tab?.id && highlight.source === sourceText ? highlight.lines : null;
+      highlight && highlight.theme === theme && highlight.tabId === tab?.id && highlight.source === sourceText ? highlight.lines : null;
     if (highlightLines) {
       // shiki 对结尾换行会多算一个空行,先与文本行数对齐。
       const aligned =
@@ -88,7 +87,7 @@ export function CodePane({ onOpenExternal, commentConversationId, onCommentAdded
       text,
       tokens: null,
     }));
-  }, [plainLines, sourceText, highlight, tab?.id]);
+  }, [plainLines, sourceText, highlight, theme, tab?.id]);
 
   // 恢复该标签的上次滚动位置;行数/内容变化后要重新应用,
   // 否则异步读入内容或文件变短时浏览器会把 scrollTop 夹回顶部。
@@ -339,13 +338,6 @@ function CodeNotice({
       ) : null}
     </div>
   );
-}
-
-function tokenStyle(token: ThemedToken): { color?: string; fontStyle?: "italic" } {
-  const style: { color?: string; fontStyle?: "italic" } = {};
-  if (token.color) style.color = token.color;
-  if (token.fontStyle && token.fontStyle & fontStyleMask.italic) style.fontStyle = "italic";
-  return style;
 }
 
 function splitLines(text: string): string[] {

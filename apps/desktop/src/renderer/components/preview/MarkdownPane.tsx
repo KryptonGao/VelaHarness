@@ -10,7 +10,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type MouseEvent,
   type ReactNode,
 } from "react";
@@ -20,7 +19,7 @@ import {
   headingSlug,
 } from "./markdown-path";
 import { splitFrontmatter, type FrontmatterEntry } from "./markdown-frontmatter";
-import { highlightSnippet, languageForFence, type ThemedToken } from "./highlighter";
+import { HighlightedCode } from "../HighlightedCode";
 import { tr } from "../../locale";
 import { useFilePreview } from "./FilePreviewContext";
 import { MarkdownAnchor, MarkdownCode } from "../MarkdownFileReference";
@@ -28,7 +27,6 @@ import { MermaidBlock } from "../MermaidBlock";
 import { isMermaidLanguage } from "../mermaid-source";
 
 const remarkPlugins = [remarkGfm, remarkBreaks];
-const fontStyleMask = { italic: 1, bold: 2 } as const;
 
 interface PreviewMarkdownContextValue {
   documentPath: string;
@@ -264,46 +262,9 @@ function PreviewCode({
   if (isBlock) {
     const text = raw.replace(/\n$/, "");
     if (isMermaidLanguage(className)) return <MermaidBlock code={text} />;
-    const info = languageName(className);
-    return <FencedCode info={info} code={text} />;
+    return <pre className="md-code-block"><HighlightedCode className={className}>{text}</HighlightedCode></pre>;
   }
   return <MarkdownCode>{children}</MarkdownCode>;
-}
-
-function FencedCode({ info, code }: { info: string; code: string }) {
-  const lang = languageForFence(info);
-  const [lines, setLines] = useState<ThemedToken[][] | null>(null);
-
-  useEffect(() => {
-    if (!lang) return;
-    let active = true;
-    setLines(null);
-    void highlightSnippet(lang, code).then((tokens) => {
-      if (active) setLines(tokens);
-    });
-    return () => {
-      active = false;
-    };
-  }, [lang, code]);
-
-  return (
-    <pre className="md-code-block">
-      <code>{lines ? <TokenLines lines={lines} /> : code}</code>
-    </pre>
-  );
-}
-
-function TokenLines({ lines }: { lines: ThemedToken[][] }) {
-  return lines.map((tokens, index) => (
-    <span key={index}>
-      {index > 0 ? "\n" : null}
-      {tokens.map((token, tokenIndex) => (
-        <span key={tokenIndex} style={tokenStyle(token)}>
-          {token.content}
-        </span>
-      ))}
-    </span>
-  ));
 }
 
 function scrollToHeading(event: MouseEvent<HTMLAnchorElement>, slug: string) {
@@ -317,20 +278,6 @@ function scrollToHeading(event: MouseEvent<HTMLAnchorElement>, slug: string) {
       return;
     }
   }
-}
-
-function languageName(className: string | undefined): string {
-  if (!className) return "";
-  const match = /language-([^\s]+)/.exec(className);
-  return match?.[1] ?? "";
-}
-
-function tokenStyle(token: ThemedToken): CSSProperties {
-  const style: CSSProperties = {};
-  if (token.color) style.color = token.color;
-  if (token.fontStyle && token.fontStyle & fontStyleMask.italic) style.fontStyle = "italic";
-  if (token.fontStyle && token.fontStyle & fontStyleMask.bold) style.fontWeight = 600;
-  return style;
 }
 
 function flattenText(children: ReactNode): string {

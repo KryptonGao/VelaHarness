@@ -18,12 +18,15 @@ if (!process.versions.electron) {
       stdin: { contents: `
         import React, { useState } from 'react';
         import { createRoot } from 'react-dom/client';
+        import { CodeThemeContext } from './apps/desktop/src/renderer/code-themes';
         import { ToolList } from './apps/desktop/src/renderer/components/ToolCard';
         import { AppLocaleProvider } from './apps/desktop/src/renderer/locale';
         import { streamedFileActivity } from './packages/agent/src/tool-stream';
         const context = Array.from({length: 12}, (_, i) => ' ' + (77 + i) + ' const unchanged = ' + 'long_context_'.repeat(14));
         const changes = Array.from({length: 28}, (_, i) => '+' + (89 + i) + ' const added = ' + i);
         function Fixture() {
+          const [codeTheme, setCodeTheme] = useState('github-light');
+          window.setCodeTheme = setCodeTheme;
           const [kind, setKind] = useState('add');
           const [streaming, setStreaming] = useState(false);
           const [extra, setExtra] = useState(0);
@@ -63,11 +66,11 @@ if (!process.versions.electron) {
             activity: numberCase.stage === 'stream' || numberCase.stage === 'interrupted' ? numberPreview
               : {path: 'apps/numbering.ts', diff: numberCase.diff ?? '-73 const previous = 1;\\n+73 const current = 2;\\n+74 const extra = 3;\\n 74 const tail = 4;'},
           };
-          return <AppLocaleProvider locale="zh-CN"><div className="thinking-group-rail" style={{width: 620, margin: 24, '--tool-detail-height': '180px'}}>
+          return <AppLocaleProvider locale="zh-CN"><CodeThemeContext.Provider value={codeTheme}><div className="thinking-group-rail" style={{width: 620, margin: 24, '--tool-detail-height': '180px'}}>
             <ToolList key={numberCase ? 'number-' + numberCase.display + numberCase.name : statCase ? statCase.display + statCase.fold : syntaxCase?.path ?? kind}
               tools={numberTool ? [numberTool] : statCase ? Array.from({length: 3}, (_, i) => ({...tool, id: 'stat-' + i, status: 'done', activity: {path: 'apps/example' + i + '.txt', diff: '-1 old\\n+1 new'}})) : [tool]}
               display={numberCase?.display ?? statCase?.display ?? 'compact'} fold={numberCase ? 'none' : statCase?.fold ?? 'none'} />
-          </div></AppLocaleProvider>;
+          </div></CodeThemeContext.Provider></AppLocaleProvider>;
         }
         createRoot(document.getElementById('root')).render(<Fixture />);
       `, resolveDir: resolve(here, "../../.."), loader: "tsx" },
@@ -350,7 +353,7 @@ if (!process.versions.electron) {
         }
       }
       // Streaming diffs must tokenize both sides before the tool finishes, including newly received lines.
-      const hasTokens = selector => `document.querySelector(${JSON.stringify(selector + ' .tool-code-text span[style*="--syntax-"]')})`;
+      const hasTokens = selector => `document.querySelector(${JSON.stringify(selector + ' .tool-code-text span[style*="color:"]')})`;
       for (const syntaxCase of [
         {path: 'apps/stream-edit.mjs', name: 'edit'},
         {path: 'apps/stream-write.ts', name: 'write'},
@@ -370,7 +373,12 @@ if (!process.versions.electron) {
           await evaluate('window.grow()');
           await until("document.querySelector('.tool-diff-line:last-child .tool-code-text').textContent === 'const extra = 9'");
           await until(hasTokens('.tool-diff-line:last-child'));
-          assert.ok(await evaluate("Array.from(document.querySelectorAll('.tool-diff-line:last-child .tool-code-text span')).some(el => el.textContent === '9' && el.style.color === 'var(--syntax-number)')"), 'New streamed content must receive syntax colors');
+          const numberColor = "Array.from(document.querySelectorAll('.tool-diff-line:last-child .tool-code-text span')).find(el => el.textContent === '9')?.style.color";
+          await until(`${numberColor} === 'rgb(0, 92, 197)'`); // GitHub Light
+          await evaluate("window.setCodeTheme('min-dark')");
+          await until(`${numberColor} === 'rgb(248, 248, 248)'`); // Same streamed line in Minimal Dark
+          await evaluate("window.setCodeTheme('github-light')");
+          await until(`${numberColor} === 'rgb(0, 92, 197)'`);
         }
         await evaluate('window.finish()');
         await until("!!document.querySelector('.tool-compact-item .compact.is-done')");

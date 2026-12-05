@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, type ComponentProps, type ReactNode } from "react";
 import { tr } from "../locale";
+import { HighlightedCode } from "./HighlightedCode";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { Icon } from "./icons";
 import { useFilePreview } from "./preview/FilePreviewContext";
@@ -13,7 +14,8 @@ export function MarkdownAnchor({ children, ...props }: ComponentProps<"a">) {
 
 export function MarkdownCode({ className, children }: { className?: string; children?: ReactNode }) {
   const insideLink = useContext(InsideMarkdownLink);
-  const reference = !insideLink && !className && typeof children === "string" ? parseFileReference(children) : null;
+  if (className) return <HighlightedCode className={className}>{children}</HighlightedCode>;
+  const reference = !insideLink && typeof children === "string" ? parseFileReference(children) : null;
   if (!reference) return <code className={className}>{children}</code>;
   return <InlineFileReference {...reference}>{children}</InlineFileReference>;
 }

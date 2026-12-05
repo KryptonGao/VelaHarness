@@ -1,12 +1,13 @@
 import { traceCodePages } from "./trace-model";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type {
   TraceDetails,
   TraceKind,
   TraceNode,
   TraceStatus,
 } from "@vela/shared";
-import { highlightSnippet, type ThemedToken } from "../preview/highlighter";
+import { CodeThemeContext } from "../../code-themes";
+import { highlightSnippet, tokenStyle, type ThemedToken } from "../preview/highlighter";
 import { Markdown } from "../Markdown";
 import { tr, trf } from "../../locale";
 import { useSlidingTabIndicator } from "../useSlidingTabIndicator";
@@ -89,6 +90,7 @@ export function TraceCode({
   content: string;
   language?: string;
 }) {
+  const theme = useContext(CodeThemeContext);
   const [page, setPage] = useState(0),
     [tokens, setTokens] = useState<ThemedToken[][] | null>(null),
     [copied, setCopied] = useState(false);
@@ -101,13 +103,13 @@ export function TraceCode({
     let alive = true;
     setTokens(null);
     if (language !== "text" && part.length < 80000)
-      void highlightSnippet(language, part).then((t) => {
+      void highlightSnippet(language, part, theme).then((t) => {
         if (alive) setTokens(t);
       });
     return () => {
       alive = false;
     };
-  }, [part, language]);
+  }, [part, language, theme]);
   useEffect(() => {
     setPage(0);
   }, [language]);
@@ -140,7 +142,7 @@ export function TraceCode({
             ? tokens.map((line, i) => (
                 <span className="trace-code-line" key={i}>
                   {line.map((t, j) => (
-                    <span key={j} style={{ color: t.color }}>
+                    <span key={j} style={tokenStyle(t)}>
                       {t.content}
                     </span>
                   ))}
