@@ -3,7 +3,7 @@ import { QuestionContext } from "./QuestionContext";
 import { LazyMount } from "./LazyMount";
 import { VersionControlView } from "./version-control/VersionControlView";
 import { webChatMessages } from "./web-chat-messages";
-import { isAgentBusy, visualToolName, type AppState, type AskUserQuestionRequest, type InteractionMode, type ToolTrace } from "@vela/shared";
+import { isAgentBusy, parseRunningSummary, visualToolName, type AppState, type AskUserQuestionRequest, type InteractionMode, type ToolTrace } from "@vela/shared";
 import { createPortal } from "react-dom";
 import { Fragment, memo, startTransition, useCallback, useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useOptimistic, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useAgentWorkspace } from "./AgentPanel";
@@ -53,18 +53,17 @@ import { SideChatLauncherContext } from "./selection-actions";
 import { replyStore, useReplyCards } from "../browser/reply-store";
 import { handoffCommands } from "./annotation-images";
 import { OpenInAppButton } from "./OpenInAppButton";
-import { CoherentGroup, CoherentThought, ThinkingGroup } from "./Thinking";
-import { groupsByReply, useNamedThinkingMessages, useThinkingGroupMode } from "./ThinkingGroupModeContext";
-import { partitionThinkingGroups, supportsThinkingGroups } from "../thinking-model";
+import { Thinking } from "./Thinking";
+import { ToolSequence } from "./ToolSequence";
+import { useThinkingDisplayMessages } from "./ThinkingGroupModeContext";
+import { supportsThinkingGroups } from "../thinking-model";
 import { ThinkingSummaryContext } from "./ThinkingSummaryContext";
 import type { ThinkingSummariesApi } from "../hooks/useThinkingSummaries";
-import { ToolCard, ToolList, CompactToolGroup, CompactToolLine, ToolRunGroup, type QuestionLookup } from "./ToolCard";
+import { ToolList, type QuestionLookup } from "./ToolCard";
 import { VisualToolCard } from "./VisualToolCard";
-import { toolCompactKind } from "./tool-compact";
-import { attachFollowerTools, buildTurnItems, groupCoherentItems, groupProcessItems, hasCoherentTools, isFlatCoherentGroup, latestThoughtId, type CoherentNode, type ProcessNode } from "./tool-sequence";
 import { readToolDuration } from "./tool-duration";
 import { foldSequenceId } from "./tool-fold-state";
-import { selectFinalReplies } from "./final-replies";
+import { selectFinalReplies, type FinalReply } from "./final-replies";
 import { useToolExpanded, useToolProcessDetails, useToolsDuration } from "./ToolProcessContext";
 import { PlanPreviewList } from "./PlanPanel";
 import { collectPlanIds, planReferenceModel } from "../plan-draft";
@@ -148,7 +147,7 @@ interface MessageTurn {
 }
 
 /** 按轮次缓存最终回复数组:新数组会让 CompletedAssistantTurn 的 memo 失效,流式时所有历史轮次每帧都重渲染。 */
-const finalRepliesCache = new WeakMap<MessageTurn, UiMessage[]>();
+const finalRepliesCache = new WeakMap<MessageTurn, FinalReply[]>();
 
 function groupMessagesIntoTurns(messages: UiMessage[], previous: MessageTurn[]): MessageTurn[] {
   const turns: MessageTurn[] = [];
@@ -191,11 +190,11 @@ function ChatTurnRows({ turns, indices, windowRef, renderTurn }: {
   </div>;
 }
 
-function joinReplyText(replies: UiMessage[]): string {
+function joinReplyText(replies: FinalReply[]): string {
   return replies.map((reply) => reply.text.trim()).filter(Boolean).join("\n\n");
 }
 
-function lastTextReplyId(replies: readonly UiMessage[]): string | null {
+function lastTextReplyId(replies: readonly FinalReply[]): string | null {
   for (let index = replies.length - 1; index >= 0; index -= 1) {
     if (replies[index]!.text.trim().length > 0) return replies[index]!.id;
   }
@@ -382,8 +381,7 @@ export function ChatView({
   onOpenBackgroundTasks,
   onOpenPlan,
 }: ChatViewProps) {
-  const messages = useNamedThinkingMessages(sourceMessages);
-  const thinkingGroupMode = useThinkingGroupMode();
+  const messages = useThinkingDisplayMessages(sourceMessages);
   const tabIdPrefix = useId();
   const [views, setViews] = useState<Record<string, ConversationViewKey>>({});
   const [vcMounted, setVcMounted] = useState(false);
@@ -1267,7 +1265,8 @@ export function ChatView({
             const finalReply = finalReplies[finalReplies.length - 1] ?? null;
             const lastAssistant = turn.assistants[turn.assistants.length - 1] ?? null;
             const isCurrentTurn = index === turns.length - 1;
-            const canCollapse = finalReplies.length > 0 && (!isCurrentTurn || (
+            const awaitingAnswer = hasPendingQuestion && turn.assistants.some(message => message.tools.some(tool => getQuestion(tool.id)));
+            const canCollapse = !awaitingAnswer && finalReplies.length > 0 && (!isCurrentTurn || (
               session?.status === "ready" &&
               (lastAssistant?.turnStartedAt === undefined || lastAssistant.turnCompletedAt !== undefined)
             ));
@@ -1302,6 +1301,7 @@ export function ChatView({
                 ) : null}
                 {canCollapse && finalReply && lastAssistant ? (
                   <CompletedAssistantTurn
+                    conversationId={activeConversationId}
                     key={lastAssistant.id}
                     measureProcess={isCurrentTurn && measureLatestProcess}
                     processContentRef={isCurrentTurn ? latestProcessRef : undefined}
@@ -1330,12 +1330,14 @@ export function ChatView({
                 ) : turn.assistants.length > 0 ? (
                   <div className="assistant-live-turn" data-turn-id={!turn.user ? turn.id : undefined}>
                     {liveStartedAt !== undefined ? <TurnProgressHeader startedAt={liveStartedAt} quota={quotaProviderId(session?.modelProvider)} /> : null}
-                    {toolFold === "position" || (groupsByReply(thinkingGroupMode) && turn.assistants.some(supportsThinkingGroups)) ? (
+                    {toolFold === "position" || turn.assistants.some(supportsThinkingGroups) ? (
                       <article className="assistant-block">
                         <ToolSequence
+                          conversationId={activeConversationId}
                           messages={webChatMessages(turn.assistants)}
                           activeAssistantId={activeAssistantId}
                           entering={entering}
+                          toolFold={toolFold}
                           toolDisplay={toolDisplay}
                           getQuestion={getQuestion}
                           onReplyQuestion={onReplyQuestion}
@@ -1352,12 +1354,12 @@ export function ChatView({
                       </article>
                     ) : (
                       // 每一步 assistant 的思考都跟着自己的工具调用走;Thinking 组件负责运行中展开、结束后折叠。
-                      attachFollowerTools(webChatMessages(turn.assistants)).map(({ message, memberIds }) => (
+                      webChatMessages(turn.assistants).map((message) => (
                         <Message
                           key={message.id}
                           message={message}
                           thinkingActive={message.id === activeAssistantId && !message.text && message.tools.length === 0}
-                          streaming={activeAssistantId !== undefined && memberIds.includes(activeAssistantId)}
+                          streaming={activeAssistantId === message.id}
                           entering={entering.has(message.id)}
                           changes={turnChanges.get(message.id) ?? null}
                           onOpenChanges={onOpenChanges}
@@ -1742,19 +1744,10 @@ function AssistantMessageContent({
     <>
       {message.thinking ? (
         thinkingDisclosure ? (
-          <ThinkingGroup
-            messageId={message.id}
-            model={message.model}
-            modelName={message.modelName}
-            text={message.thinking}
-            active={thinkingActive}
-            live={streaming && (!message.text || message.tools.some((tool) => tool.status === "running"))}
-            showActivityIndicator={toolDisplay === "compact"}
-            tools={preTextTools}
-            forceOpen={preTextTools.some((tool) => getQuestion(tool.id) !== null)}
-          >
+          <>
+            <Thinking messageId={message.id} text={message.thinking} active={thinkingActive} showActivityIndicator={toolDisplay === "compact"} />
             {tools}
-          </ThinkingGroup>
+          </>
         ) : (
           <>
             <div className="stream-prose-block thinking-text process-thinking-text">
@@ -1777,202 +1770,8 @@ function AssistantMessageContent({
   );
 }
 
-/** 位置关系折叠:整轮拍平成序列后合并相邻工具;思考、可见正文和交互卡片都会打断。 */
-function ToolSequence(props: Omit<Parameters<typeof ModelToolSequence>[0], "coherent">) {
-  const enabled = groupsByReply(useThinkingGroupMode());
-  const sections = useMemo(() => partitionThinkingGroups(props.messages, enabled), [props.messages, enabled]);
-  return <>{sections.map(section => (
-    <ModelToolSequence {...props} key={section.id} messages={section.messages} coherent={section.coherent}
-      activeAssistantId={section.messages.some(message => message.id === props.activeAssistantId) ? props.activeAssistantId : undefined} />
-  ))}</>;
-}
-
-function ModelToolSequence({
-  messages,
-  activeAssistantId,
-  entering,
-  includeText,
-  includeTool,
-  toolDisplay,
-  getQuestion,
-  onReplyQuestion,
-  coherent,
-}: {
-  messages: UiMessage[];
-  coherent: boolean;
-  activeAssistantId?: string;
-  entering?: Set<string>;
-  includeText?: (message: UiMessage) => boolean;
-  includeTool?: (tool: ToolTrace, message: UiMessage) => boolean;
-  toolDisplay: ToolDisplay;
-  getQuestion: QuestionLookup;
-  onReplyQuestion: QuestionReplyHandler;
-}) {
-  const groupMode = useThinkingGroupMode();
-  const codexModern = groupMode === "codex-modern";
-  const codex = groupMode === "codex" || codexModern;
-  const items = useMemo(() => buildTurnItems(messages, { includeText, includeTool }), [messages, includeText, includeTool]);
-  const nodes = useMemo(() => coherent ? [] : groupProcessItems(items, toolDisplay), [coherent, items, toolDisplay]);
-  const coherentNodes = useMemo(() => coherent ? groupCoherentItems(items) : [], [coherent, items]);
-  const messageById = useMemo(() => new Map(messages.map((message) => [message.id, message])), [messages]);
-  const compact = toolDisplay === "compact";
-
-  const withEnter = (key: string, messageId: string, content: ReactNode): ReactNode =>
-    entering?.has(messageId)
-      ? <div key={key} className="message-enter">{content}</div>
-      : <Fragment key={key}>{content}</Fragment>;
-
-  const renderTool = (node: Extract<ProcessNode, { type: "tool" | "run" }>): ReactNode => {
-    if (node.type === "run") {
-      return withEnter(node.id, node.messageId, compact ? <CompactToolGroup tools={node.tools} sequenceId={node.id} /> : <ToolRunGroup tools={node.tools} />);
-    }
-    return withEnter(
-      node.id,
-      node.messageId,
-      compact && toolCompactKind(node.tool.name) ? (
-        <CompactToolLine tool={node.tool} />
-      ) : (
-        <ToolCard tool={node.tool} getQuestion={getQuestion} onReplyQuestion={onReplyQuestion} compact={compact} />
-      ),
-    );
-  };
-
-  const renderToolList = (nodes: Extract<ProcessNode, { type: "tool" | "run" }>[]): ReactNode => (
-    <div key={`tools:${nodes[0]!.id}`} className={compact ? "tool-card-list is-compact" : "tool-card-list"}>
-      {nodes.map((node) => renderTool(node))}
-    </div>
-  );
-  const nodeTools = (nodes: Extract<ProcessNode, { type: "tool" | "run" }>[]) =>
-    nodes.flatMap((node) => node.type === "run" ? node.tools : [node.tool]);
-
-  const output: ReactNode[] = [];
-  let buffer: Extract<ProcessNode, { type: "tool" | "run" }>[] = [];
-  const flushTools = () => {
-    if (buffer.length === 0) return;
-    output.push(renderToolList(buffer));
-    buffer = [];
-  };
-
-  // 连贯模式:正文是唯一的分界,两段正文之间的思考和工具按到达顺序合成一组。
-  const renderCoherentGroup = (node: Extract<CoherentNode, { type: "group" }>, last: boolean): ReactNode => {
-    const tools = node.entries.flatMap((entry) => entry.type === "tool" ? [entry.tool] : []);
-    const activeMessage = activeAssistantId ? messageById.get(activeAssistantId) : undefined;
-    const live = Boolean(activeAssistantId && (tools.some((tool) => tool.status === "running") || (last && !activeMessage?.text)));
-    // Codex 风格:总结只出现在进行中的标题上,没有工具的分组结束后不再保留。
-    if (codex && !live && !hasCoherentTools(node.entries)) return null;
-    const latestId = latestThoughtId(node.entries);
-    const content: ReactNode[] = [];
-    let run: Extract<ProcessNode, { type: "tool" }>[] = [];
-    const flushRun = () => {
-      if (run.length === 0) return;
-      content.push(renderToolList(run));
-      run = [];
-    };
-    for (const entry of node.entries) {
-      if (entry.type === "tool") {
-        run.push(entry);
-        continue;
-      }
-      if (codex) continue;
-      flushRun();
-      const message = messageById.get(entry.messageId);
-      content.push(
-        <CoherentThought
-          key={entry.id}
-          messageId={entry.messageId}
-          text={entry.text}
-          active={entry.messageId === activeAssistantId && Boolean(message && !message.text && message.tools.length === 0)}
-          expanded={live && entry.id === latestId}
-        />,
-      );
-    }
-    flushRun();
-    // 步骤很少的分组没必要折叠,思考和工具直接平铺。
-    if (!codex && isFlatCoherentGroup(node.entries)) {
-      return withEnter(node.id, node.messageId, <div className="coherent-flat">{content}</div>);
-    }
-    return withEnter(
-      node.id,
-      node.messageId,
-      <CoherentGroup
-        entries={node.entries}
-        live={live}
-        showActivityIndicator={compact}
-        forceOpen={tools.some((tool) => getQuestion(tool.id) !== null)}
-        codex={codex}
-        codexModern={codexModern}
-      >
-        {content}
-      </CoherentGroup>,
-    );
-  };
-  coherentNodes.forEach((node, index) => {
-    output.push(node.type === "group" ? renderCoherentGroup(node, index === coherentNodes.length - 1) : node.type === "visual" ? withEnter(
-      node.id,
-      node.messageId,
-      <VisualToolCard tool={node.tool} />,
-    ) : withEnter(
-      node.id,
-      node.messageId,
-      <div className="agent-reply-prose"><AssistantMarkdown messageId={node.messageId} text={node.text} streaming={node.messageId === activeAssistantId} /></div>,
-    ));
-  });
-
-  for (let index = 0; index < nodes.length; index += 1) {
-    const node = nodes[index]!;
-    if (node.type === "tool" || node.type === "run") {
-      buffer.push(node);
-      continue;
-    }
-    flushTools();
-    if (node.type === "thinking") {
-      const message = messageById.get(node.messageId);
-      const active = node.messageId === activeAssistantId && Boolean(message && !message.text && message.tools.length === 0);
-      // groupProcessItems 已把跨过正文的后续工具移到标题思考之后。
-      const grouped: Extract<ProcessNode, { type: "tool" | "run" }>[] = [];
-      while (index + 1 < nodes.length) {
-        const next = nodes[index + 1]!;
-        if (next.type !== "tool" && next.type !== "run") break;
-        grouped.push(next);
-        index += 1;
-      }
-      const activeMessage = activeAssistantId ? messageById.get(activeAssistantId) : undefined;
-      const tools = nodeTools(grouped);
-      const ownsActiveMessage = node.messageId === activeAssistantId || grouped.some((item) => item.messageId === activeAssistantId);
-      const live = Boolean(activeAssistantId && (tools.some((tool) => tool.status === "running")
-        || (!activeMessage?.text && ownsActiveMessage)));
-      output.push(withEnter(
-        node.id,
-        node.messageId,
-        <ThinkingGroup
-          messageId={node.messageId}
-          model={message?.model}
-          modelName={message?.modelName}
-          text={node.text}
-          active={active}
-          live={live}
-          showActivityIndicator={compact}
-          tools={tools}
-          forceOpen={tools.some((tool) => getQuestion(tool.id) !== null)}
-        >
-          {grouped.length > 0 ? renderToolList(grouped) : null}
-        </ThinkingGroup>,
-      ));
-    } else {
-      output.push(
-        withEnter(
-          node.id,
-          node.messageId,
-          <div className="agent-reply-prose"><AssistantMarkdown messageId={node.messageId} text={node.text} streaming={node.messageId === activeAssistantId} /></div>,
-        ),
-      );
-    }
-  }
-  flushTools();
-  return <>{output}</>;
-}
-
 const CompletedAssistantTurn = memo(function CompletedAssistantTurn({
+  conversationId,
   turnId,
   messages,
   finalReplies,
@@ -1997,9 +1796,10 @@ const CompletedAssistantTurn = memo(function CompletedAssistantTurn({
   processContentRef,
   deferred,
 }: {
+  conversationId: string | null;
   turnId?: string;
   messages: UiMessage[];
-  finalReplies: UiMessage[];
+  finalReplies: FinalReply[];
   elapsed: string | null;
   changes: TurnChanges | null;
   onOpenChanges: () => void;
@@ -2021,7 +1821,6 @@ const CompletedAssistantTurn = memo(function CompletedAssistantTurn({
   processContentRef?: (node: HTMLDivElement | null) => void;
   deferred: boolean;
 }) {
-  const thinkingGroupMode = useThinkingGroupMode();
   const [expanded, setExpanded] = useToolExpanded(foldSequenceId(messages[0]?.id ? `turn:${messages[0].id}` : undefined), toolDisplay === "compact");
   const details = useToolProcessDetails();
   const toolsDuration = useToolsDuration(messages.flatMap(message => message.tools));
@@ -2033,10 +1832,13 @@ const CompletedAssistantTurn = memo(function CompletedAssistantTurn({
   const displayedElapsed = turnDuration === null || stopped ? elapsed : formatWholeSeconds(turnDuration);
   const quotaWindows = useTurnQuota(startedAt);
   const processId = useId();
-  const isFinalReply = (message: UiMessage) => finalReplies.some((reply) => reply.id === message.id);
+  const finalText = new Map(finalReplies.map(reply => [reply.id, reply.text]));
+  const finalParts = new Set(finalReplies.flatMap(reply => reply.parts.map(part => part.id)));
+  const includeProcessText = (_message: UiMessage, segmentId: string) => !finalParts.has(segmentId);
+  const includeProcessTool = (tool: ToolTrace) => tool.name !== visualToolName || !finalParts.has(tool.id);
   const visibleMessages = webChatMessages(messages);
-  const hasProcess = visibleMessages.some(message => message.thinking || (!isFinalReply(message) && message.text)
-    || message.tools.some(tool => tool.name !== visualToolName || !isFinalReply(message)));
+  const hasProcess = visibleMessages.some(message => message.thinking || (message.text && finalText.get(message.id) !== message.text)
+    || message.tools.some(includeProcessTool) || (supportsThinkingGroups(message) && message.runningSummaries?.some(marker => parseRunningSummary(marker.summary))));
   const triggerContent = (
     <>
       <span>{!displayedElapsed ? tr("查看过程", "View process") : stopped ? trf("你在 {0}后停止了", "You stopped after {0}", displayedElapsed) : trf("用时 {0}", "Took {0}", displayedElapsed)}</span>
@@ -2069,27 +1871,29 @@ const CompletedAssistantTurn = memo(function CompletedAssistantTurn({
           <div className="time-spent-body-inner">
             <div className="turn-process-content" ref={hasProcess ? processContentRef : undefined}>
               <LazyMount open={expanded || measureProcess}>{() => <>
-              {toolFold === "position" || (groupsByReply(thinkingGroupMode) && messages.some(supportsThinkingGroups)) ? (
+              {toolFold === "position" || messages.some(supportsThinkingGroups) ? (
                 <article className="assistant-block assistant-turn-process-item">
                   <ToolSequence
+                    conversationId={conversationId}
                     messages={visibleMessages}
-                    includeText={(message) => !isFinalReply(message)}
-                    includeTool={(tool, message) => !(tool.name === visualToolName && isFinalReply(message))}
+                    toolFold={toolFold}
+                    includeText={includeProcessText}
+                    includeTool={includeProcessTool}
                     toolDisplay={toolDisplay ?? "card"}
                     getQuestion={getQuestion}
                     onReplyQuestion={onReplyQuestion}
                   />
                 </article>
               ) : (
-                attachFollowerTools(visibleMessages).map(({ message }) => (
+                visibleMessages.map((message) => (
                   <article className="assistant-block assistant-turn-process-item" key={message.id}>
                     <AssistantMessageContent
                       message={message}
                       thinkingActive={false}
                       thinkingDisclosure
                       showTools
-                      showVisualTools={!isFinalReply(message)}
-                      showText={!isFinalReply(message)}
+                      showVisualTools={message.tools.some(tool => tool.name === visualToolName && includeProcessTool(tool))}
+                      showText={includeProcessText(message, `${message.id}:text`)}
                       changes={null}
                       onOpenChanges={onOpenChanges}
                       onReviewTurn={onReviewTurn}
@@ -2108,21 +1912,11 @@ const CompletedAssistantTurn = memo(function CompletedAssistantTurn({
         </div>
       </div>
       ) : null}
-      {finalReplies.map((reply) => {
-        const visuals = reply.tools.filter((tool) => tool.name === visualToolName);
-        return (
-          <Fragment key={reply.id}>
-            {reply.text ? (
-              <div className="agent-reply-prose">
-                <AssistantMarkdown messageId={reply.id} text={reply.text} />
-              </div>
-            ) : null}
-            {visuals.map((tool) => (
-              <VisualToolCard key={tool.id} tool={tool} />
-            ))}
-          </Fragment>
-        );
-      })}
+      {finalReplies.flatMap(reply => reply.parts.map(part => part.kind === "text" ? (
+        <div className="agent-reply-prose" key={part.id}>
+          <AssistantMarkdown messageId={reply.id} text={part.text} precedingText={part.precedingText} fullText={part.fullText} />
+        </div>
+      ) : <VisualToolCard key={part.id} tool={part.tool} />))}
       <PlanPreviewList planIds={collectPlanIds(messages)} />
       <ReplyActions
         text={joinReplyText(finalReplies)}

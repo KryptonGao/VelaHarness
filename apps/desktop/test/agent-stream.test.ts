@@ -349,3 +349,77 @@ describe("子代理列表校验", () => {
     assert.equal(activity?.model?.modelId, "reviewer");
   });
 });
+
+describe("running summary events", () => {
+  for (const scope of ["main", "child"]) {
+    it(`${scope} keeps stage anchors, late results and invalidations on the originating message`, () => {
+      let messages: UiMessage[] = [];
+      const apply = (event: AgentRuntimeStreamEvent) => {
+        messages = scope === "main"
+          ? applyStreamEvent({ c: messages }, { ...event, conversationId: "c" }).c!
+          : applyAgentStreamEvent({ c: { a: messages } }, "c", "a", sanitizeAgentEvent(event)!).c!.a!;
+      };
+      const origin = { model: "private-alias", provider: "custom", modelName: "GPT custom" };
+      const summary = { inProgress: "Reading files", completed: "Read files" };
+      apply({ type: "assistant_start", ...origin });
+      apply({ type: "running_summary", id: "first", toolIndex: 0, summary });
+      apply({ type: "tool_start", toolCallId: "edit", toolName: "edit", activity: { path: "a.ts", streaming: { added: 1, removed: 0 } } });
+      apply({ type: "tool_start", toolCallId: "read", toolName: "read", activity: { path: "b.ts" } });
+      apply({ type: "tool_start", toolCallId: "edit", toolName: "edit", activity: { path: "a.ts" } });
+      apply({ type: "assistant_start", ...origin });
+      apply({ type: "running_summary", id: "second", toolIndex: 0, summary: { inProgress: "Checking changes", completed: "Checked changes" } });
+      apply({ type: "tool_start", toolCallId: "diff", toolName: "bash", activity: { command: "git diff" } });
+      apply({ type: "tool_end", toolCallId: "diff", toolName: "bash", isError: false, activity: { body: "clean" } });
+      apply({ type: "tool_output", toolCallId: "read", activity: { body: "partial" } });
+      assert.equal(messages[0]!.tools[0]!.activity.body, "partial");
+      apply({ type: "tool_end", toolCallId: "read", toolName: "read", isError: true, activity: { body: "file missing" } });
+      const textPositions = [{ afterCallId: "diff", end: 6 }];
+      apply({ type: "assistant_end", textPositions, turnStopped: true });
+      const second = messages[1]!;
+      apply({ type: "running_summary", id: "first", toolIndex: 0, summary: null });
+      assert.equal(messages[1], second);
+      assert.deepEqual(messages.map(message => message.tools.map(tool => [tool.id, tool.status, tool.resultRecorded])),
+        [[["read", "error", true], ["edit", "running", false]], [["diff", "done", true]]]);
+      assert.deepEqual(messages.map(message => message.runningSummaries?.map(marker => [marker.id, marker.summary?.completed])),
+        [[["first", undefined]], [["second", "Checked changes"]]]);
+      assert.deepEqual(second.textPositions, textPositions);
+      assert.equal(second.modelName, origin.modelName);
+      assert.equal(second.turnStopped, true);
+      assert.equal(second.tools[0]!.activity.command, "git diff");
+      assert.equal(messages[0]!.tools[0]!.activity.body, "file missing");
+    });
+  }
+});
+
+it("restores a child stage once when its tool result arrives during the history read", () => {
+  const saved = toUiMessage({
+    id: "saved", role: "assistant", model: "alias", modelName: "GPT custom", provider: "local", text: "Checking", thinking: "", timestamp: 123,
+    tools: [{ id: "call", name: "bash", status: "done", resultRecorded: false, activity: { command: "git diff" } }],
+    runningSummaries: [{ id: "group", toolIndex: 0, summary: { inProgress: "Checking changes", completed: "Checked changes" } }],
+  });
+  const live = reduce([{ type: "tool_end", toolCallId: "call", toolName: "bash", isError: true, activity: { command: "git diff", body: "failed" } }]);
+  const restored = mergeAgentHistory(live, [saved]);
+  assert.equal(restored?.length, 1);
+  assert.equal(restored[0]!.id, live[0]!.id);
+  assert.equal(restored[0]!.runningSummaries?.[0]?.id, "group");
+  assert.equal(restored[0]!.tools[0]?.status, "error");
+  assert.equal(restored[0]!.tools[0]?.activity.body, "failed");
+});
+
+it("starts new calls on the new turn when a provider reuses its IDs", () => {
+  const marker = { type: "running_summary", id: "label", toolIndex: 0,
+    summary: { inProgress: "Reading files", completed: "Read files" } } as const;
+  const start = { type: "tool_start", sourceEntryId: "entry-one", toolCallId: "call-1", toolName: "read", activity: { path: "one" } } as const;
+  const messages = reduce([
+    { type: "assistant_start", model: "gpt" }, marker, start,
+    { type: "tool_end", toolCallId: start.toolCallId, toolName: "read", isError: false, activity: { path: "one", body: "first" } },
+    { type: "user_message", text: "Next task" }, { type: "assistant_start", model: "gpt" },
+    { ...marker, summary: { inProgress: "Reading two", completed: "Read two" } }, { ...start, sourceEntryId: "entry-two", activity: { path: "two" } },
+  ]);
+  assert.equal(messages[0]?.tools[0]?.activity.body, "first");
+  assert.equal(messages[0]?.tools[0]?.sourceEntryId, "entry-one");
+  assert.equal(messages[2]?.tools[0]?.sourceEntryId, "entry-two");
+  assert.equal(messages[0]?.runningSummaries?.[0]?.summary?.completed, "Read files");
+  assert.equal(messages[2]?.tools[0]?.status, "running");
+  assert.equal(messages[2]?.runningSummaries?.[0]?.summary?.completed, "Read two");
+});

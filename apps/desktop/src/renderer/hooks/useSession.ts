@@ -1,5 +1,6 @@
 import type {
   AgentInfo,
+  AssistantTextPosition,
   AgentRuntimeStreamEvent,
   AgentControlAction,
   AgentStatus,
@@ -19,7 +20,7 @@ import type {
   ToolTrace,
   TranscriptMessage,
 } from "@vela/shared";
-import { agentStatuses, emptyAgentUsage, parseCustomSubagentIdentity, parseOutcomeSubmission, parseRecommendedActions, parseToolPresentation, parseVisualDemo, thinkingLevels } from "@vela/shared";
+import { agentStatuses, emptyAgentUsage, parseCustomSubagentIdentity, parseOutcomeSubmission, parseRecommendedActions, parseRunningSummary, parseToolPresentation, parseVisualDemo, thinkingLevels } from "@vela/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createMessageStore, emptyMessages, messageScope, type MessageStore } from "./message-store";
 import { createDelegatedEditQueue } from "./delegated-edits";
@@ -52,6 +53,9 @@ export interface UiMessage {
   text: string;
   thinking: string;
   tools: ToolTrace[];
+  runningSummaries?: TranscriptMessage["runningSummaries"];
+  textPositions?: AssistantTextPosition[];
+  turnFailed?: boolean;
   /** role 为 user 时随消息发出的图片附件。 */
   images?: ImageAttachment[];
   /** 这条 assistant 消息里 <proposed_plan> 对应的 revision id；聊天里据此显示 Plan Preview。 */
@@ -784,19 +788,46 @@ function hasAgentHistory(messages: readonly UiMessage[] | undefined): boolean {
   return Boolean(messages?.some((message) => message.historical));
 }
 
-/**
- * 把子代理历史接到实时消息前面。窗口重开时子代理往往还在跑,实时事件会先于历史读取到达,
- * 桶里只有重开之后的片段;历史只含已结束的消息,不会和仍在流式的那条重复。
- * user 消息一送出就已结束并落盘,实时流开头那条会和历史末尾的同一条重复,这里丢掉实时那份。
- * 已经回填过返回 null,调用方保持原样。
- */
+/** A window can start receiving results while its initial history read is in flight.
+ * Restore the saved call positions, then reconcile newer events by their SDK call IDs. */
 export function mergeAgentHistory(live: readonly UiMessage[] | undefined, history: readonly UiMessage[]): UiMessage[] | null {
   if (hasAgentHistory(live)) return null;
-  const pending = live ?? [];
-  const first = pending[0];
-  const lastUser = history.findLast((message) => message.role === "user");
-  const duplicated = first?.role === "user" && lastUser?.text === first.text && lastUser.inputSender === first.inputSender;
-  return [...history, ...(duplicated ? pending.slice(1) : pending)];
+  if (!live?.length) return [...history];
+  const result = [...history];
+  const owners = new Map<string, number>();
+  for (const [index, message] of history.entries()) {
+    for (const call of [...message.tools, ...(message.runningSummaries ?? [])]) {
+      owners.set(call.id, owners.has(call.id) ? -1 : index);
+    }
+  }
+  const lastUser = history.findLast(message => message.role === "user");
+  for (const [i, message] of live.entries()) {
+    if (i === 0 && message.role === "user" && lastUser?.text === message.text && lastUser.inputSender === message.inputSender
+      && (lastUser.sourceTimestamp === undefined || message.sourceTimestamp === undefined || lastUser.sourceTimestamp === message.sourceTimestamp)) continue;
+    const call = message.tools[0] ?? message.runningSummaries?.[0];
+    const source = message.tools[0]?.sourceEntryId;
+    const index = source ? history.findIndex(saved => saved.entryId === source) : call && owners.get(call.id);
+    if (index === undefined || index < 0) {
+      result.push(message);
+      continue;
+    }
+    const saved = result[index]!;
+    const tools = [...saved.tools];
+    for (const current of message.tools) {
+      const position = tools.findIndex(tool => tool.id === current.id);
+      if (position < 0) tools.push(current);
+      else if (!tools[position]!.resultRecorded) tools[position] = { ...tools[position], ...current };
+    }
+    const markers = new Map(saved.runningSummaries?.map(marker => [marker.id, marker]));
+    for (const marker of message.runningSummaries ?? []) markers.set(marker.id, marker);
+    result[index] = {
+      ...message, ...saved, id: message.id, tools,
+      ...(markers.size ? { runningSummaries: [...markers.values()] } : {}),
+      ...(message.turnStopped ? { turnStopped: true } : {}),
+      ...(message.turnFailed ? { turnFailed: true } : {}),
+    };
+  }
+  return result;
 }
 
 export function toUiMessage(message: TranscriptMessage): UiMessage {
@@ -808,13 +839,14 @@ export function toUiMessage(message: TranscriptMessage): UiMessage {
     ...(message.role === "assistant" ? modelMetadata(message) : {}),
     text: message.text,
     thinking: message.thinking,
-    tools: message.tools.map((tool) => ({ ...tool, activity: sanitizeActivity(tool.activity) })),
+    tools: message.tools.map((tool) => ({ ...tool, ...(message.entryId && { sourceEntryId: message.entryId }), activity: sanitizeActivity(tool.activity) })),
     images: message.images ? message.images.map((image) => ({ ...image })) : undefined,
     planIds: message.planIds ? [...message.planIds] : undefined,
     timestamp: message.timestamp ?? undefined,
     turnStartedAt: message.turnStartedAt,
     turnCompletedAt: message.turnCompletedAt,
-    ...(message.turnStopped ? { turnStopped: true } : {}),
+    ...(message.runningSummaries?.length ? { runningSummaries: message.runningSummaries } : {}),
+    ...agentTimestamp(message),
     historical: true,
   };
 }
@@ -877,7 +909,7 @@ export function stampLastAssistant(
 export function applyStreamEvent(buckets: MessageBuckets, event: StreamUpdate, startedAt?: number): MessageBuckets {
   const id = event.conversationId;
   const next = applyToMessages(buckets[id] ?? [], event, startedAt);
-  return { ...buckets, [id]: next };
+  return next === buckets[id] ? buckets : { ...buckets, [id]: next };
 }
 
 function applyToMessages(messages: UiMessage[], event: StreamUpdate, startedAt?: number): UiMessage[] {
@@ -893,7 +925,8 @@ function applyToMessages(messages: UiMessage[], event: StreamUpdate, startedAt?:
   if (event.type === "assistant_start") {
     const last = messages[messages.length - 1];
     // 发送时预建或上一轮遗留的空 assistant 块直接复用,避免出现两个空气泡。
-    if (last?.role === "assistant" && !last.text && !last.thinking && last.tools.length === 0 && !last.planIds?.length) {
+    if (last?.role === "assistant" && !last.text && !last.thinking && last.tools.length === 0
+      && !last.runningSummaries?.length && !last.planIds?.length && !last.turnStopped && !last.turnFailed) {
       const next = applyAssistantMetadata(messages, event);
       if (startedAt === undefined || last.turnStartedAt === startedAt) return next;
       return [...next.slice(0, -1), { ...next.at(-1)!, turnStartedAt: startedAt }];
@@ -904,48 +937,81 @@ function applyToMessages(messages: UiMessage[], event: StreamUpdate, startedAt?:
     ];
   }
   if (event.type === "assistant_update" || event.type === "assistant_end") return applyAssistantMetadata(messages, event);
-  const next = ensureAssistant(messages, startedAt);
-  const last = next[next.length - 1];
-  if (!last || last.role !== "assistant") return next;
+  return isProcessEvent(event) ? applyProcessEvent(messages, event, startedAt) : messages;
+}
 
-  if (event.type === "text_delta") {
-    last.text += event.delta;
-  } else if (event.type === "thinking_delta") {
-    last.thinking += event.delta;
-  } else if (event.type === "tool_start") {
+type ProcessEvent = Extract<AgentRuntimeStreamEvent, { type: "text_delta" | "thinking_delta" | "running_summary" | "tool_start" | "tool_output" | "tool_end" }>;
+
+function isProcessEvent(event: { type: string }): event is ProcessEvent {
+  return event.type === "text_delta" || event.type === "thinking_delta" || event.type === "running_summary" ||
+    event.type === "tool_start" || event.type === "tool_output" || event.type === "tool_end";
+}
+
+function applyProcessEvent(messages: UiMessage[], event: ProcessEvent, startedAt?: number): UiMessage[] {
+  if (event.type === "running_summary") {
+    // The local validator can retract a marker after later calls have started.
+    const ownsMarker = (message: UiMessage) => message.runningSummaries?.some(marker => marker.id === event.id);
+    const owner = event.summary === null ? messages.findLastIndex(message => ownsMarker(message))
+      : messages.length && ownsMarker(messages.at(-1)!) ? messages.length - 1 : -1;
+    const next = owner < 0 ? ensureAssistant(messages, startedAt) : messages.with(owner, { ...messages[owner]! });
+    const message = next[owner < 0 ? next.length - 1 : owner]!;
+    const marker = { id: event.id, toolIndex: event.toolIndex, summary: parseRunningSummary(event.summary) };
+    const markers = message.runningSummaries ?? [];
+    message.runningSummaries = owner < 0 ? [...markers, marker] : markers.map(existing => existing.id === marker.id ? marker : existing);
+    return next;
+  }
+  if (event.type === "text_delta" || event.type === "thinking_delta") {
+    const next = ensureAssistant(messages, startedAt);
+    const message = next.at(-1)!;
+    if (event.type === "text_delta") message.text += event.delta;
+    else message.thinking += event.delta;
+    return next;
+  }
+
+  // A result may arrive after another assistant message, stage, or user interaction.
+  // A fresh start belongs to this assistant. Some providers reuse a call ID in a later turn.
+  const owner = event.type === "tool_start"
+    ? messages.at(-1)?.role === "assistant" ? messages.length - 1 : -1
+    : messages.findLastIndex(message => message.tools.some(tool => tool.id === event.toolCallId));
+  if (event.type === "tool_output" && owner < 0) return messages;
+  const next = owner < 0 ? ensureAssistant(messages, startedAt) : messages.with(owner, { ...messages[owner]! });
+  const message = next[owner < 0 ? next.length - 1 : owner]!;
+  const position = message.tools.findIndex(tool => tool.id === event.toolCallId);
+  const previous = message.tools[position];
+  const activity = sanitizeActivity(event.activity);
+  if (event.type === "tool_start") {
+    if (previous && previous.status !== "running") return messages;
     noteToolStart(event.toolCallId);
-    // edit / write 在参数流式生成时就会先报一次，开始执行时同一个调用再报一次：原位替换，不重复建卡片。
-    const position = last.tools.findIndex(tool => tool.id === event.toolCallId);
-    const previous = last.tools[position];
-    const activity = sanitizeActivity(event.activity);
+    const provisional = Boolean(activity.streaming);
     const started: ToolTrace = {
       ...previous, id: event.toolCallId, name: event.toolName, status: "running", activity,
+      ...(event.sourceEntryId && { sourceEntryId: event.sourceEntryId }),
+      ...(!provisional ? { resultRecorded: false } : {}),
     };
-    // 执行开始到结束之间保留流式阶段的 diff 与进度，卡片不闪空；tool_end 会换成真实结果。
     if (previous) {
       activity.diff ??= previous.activity.diff;
       activity.streaming ??= previous.activity.streaming;
     }
-    last.tools = previous ? last.tools.with(position, started) : [...last.tools, started];
+    const calls = [...message.tools];
+    if (previous) calls.splice(position, 1);
+    // Edit previews can arrive while earlier calls are still being decoded. Keep the
+    // actual starts in execution order, ahead of previews that have yet to start.
+    const firstPreview = calls.findIndex(tool => tool.status === "running" && tool.resultRecorded === undefined && tool.activity.streaming);
+    const index = previous && (provisional || previous.resultRecorded !== undefined) ? position
+      : !provisional && firstPreview >= 0 ? firstPreview : calls.length;
+    calls.splice(index, 0, started);
+    message.tools = calls;
   } else if (event.type === "tool_output") {
-    last.tools = last.tools.map((tool) =>
-      tool.id === event.toolCallId && tool.status === "running"
-        ? { ...tool, activity: mergeActivity(tool.activity, sanitizeActivity(event.activity)) }
-        : tool,
-    );
-  } else if (event.type === "tool_end") {
-    const activity = sanitizeActivity(event.activity);
-    const status = event.isError ? "error" : "done";
-    const exists = last.tools.some((tool) => tool.id === event.toolCallId);
-    last.tools = exists
-      ? last.tools.map((tool) =>
-          tool.id === event.toolCallId
-            ? { ...tool, name: event.toolName || tool.name, status, activity: { ...activity, mcp: activity.mcp ?? tool.activity?.mcp } }
-            : tool,
-        )
-      : [...last.tools, { id: event.toolCallId, name: event.toolName, status, activity }];
+    if (previous?.status !== "running") return messages;
+    message.tools = message.tools.with(position, { ...previous, activity: mergeActivity(previous.activity, activity) });
+  } else {
+    const finished: ToolTrace = {
+      ...previous, id: event.toolCallId, name: event.toolName || previous?.name || "",
+      status: event.isError ? "error" : "done", resultRecorded: true,
+      activity: { ...activity, command: activity.command ?? previous?.activity.command, path: activity.path ?? previous?.activity.path, mcp: activity.mcp ?? previous?.activity.mcp },
+    };
+    message.tools = previous ? message.tools.with(position, finished) : [...message.tools, finished];
   }
-
   return next;
 }
 
@@ -972,83 +1038,50 @@ function applyAgentToMessages(messages: UiMessage[], event: AgentRuntimeStreamEv
   }
   if (event.type === "assistant_start") {
     const last = messages[messages.length - 1];
-    if (last?.role === "assistant" && !last.historical && !last.text && !last.thinking && last.tools.length === 0) {
+    if (last?.role === "assistant" && !last.historical && !last.text && !last.thinking && last.tools.length === 0
+      && !last.runningSummaries?.length && !last.turnStopped && !last.turnFailed) {
       return [...messages.slice(0, -1), { ...last, ...modelMetadata(event), ...agentTimestamp(event) }];
     }
     return [...messages, { id: crypto.randomUUID(), role: "assistant", text: "", thinking: "", tools: [], ...modelMetadata(event), ...agentTimestamp(event) }];
   }
-  if (event.type === "assistant_update") return applyAssistantMetadata(messages, event);
-  if (event.type === "assistant_end") {
+  if (event.type === "assistant_end" || event.type === "assistant_update") {
+    if (event.type === "assistant_update") return applyAssistantMetadata(messages, event);
     const next = ensureAssistant(messages);
     Object.assign(next[next.length - 1]!, modelMetadata(event), agentTimestamp(event), { assistantEnded: true });
     return next;
   }
-  const next = ensureAssistant(messages);
-  const last = next[next.length - 1];
-  if (!last || last.role !== "assistant") return next;
-
-  if (event.type === "text_delta") {
-    last.text += event.delta;
-  } else if (event.type === "thinking_delta") {
-    last.thinking += event.delta;
-  } else if (event.type === "tool_start") {
-    noteToolStart(event.toolCallId);
-    // edit / write 在参数流式生成时就会先报一次，开始执行时同一个调用再报一次：原位替换，不重复建卡片。
-    const started: ToolTrace = {
-      id: event.toolCallId,
-      name: event.toolName,
-      status: "running",
-      activity: sanitizeActivity(event.activity),
-    };
-    // 执行开始到结束之间保留流式阶段的 diff 与进度，卡片不闪空；tool_end 会换成真实结果。
-    last.tools = last.tools.some((tool) => tool.id === event.toolCallId)
-      ? last.tools.map((tool) => tool.id === event.toolCallId
-        ? { ...started, activity: { ...started.activity, diff: started.activity.diff ?? tool.activity?.diff, streaming: started.activity.streaming ?? tool.activity?.streaming } }
-        : tool)
-      : [...last.tools, started];
-  } else if (event.type === "tool_output") {
-    last.tools = last.tools.map((tool) =>
-      tool.id === event.toolCallId && tool.status === "running"
-        ? { ...tool, activity: mergeActivity(tool.activity, sanitizeActivity(event.activity)) }
-        : tool,
-    );
-  } else if (event.type === "tool_end") {
-    const activity = sanitizeActivity(event.activity);
-    const status = event.isError ? "error" : "done";
-    const exists = last.tools.some((tool) => tool.id === event.toolCallId);
-    last.tools = exists
-      ? last.tools.map((tool) =>
-          tool.id === event.toolCallId
-            ? { ...tool, name: event.toolName || tool.name, status, activity: { ...activity, mcp: activity.mcp ?? tool.activity?.mcp } }
-            : tool,
-        )
-      : [...last.tools, { id: event.toolCallId, name: event.toolName, status, activity }];
-  } else if (event.type === "error") {
-    last.text = last.text ? `${last.text}\n\n${event.message}` : event.message;
-  }
-
-  return next;
+  if (event.type === "error") return appendToMessages(messages, event.message);
+  return isProcessEvent(event) ? applyProcessEvent(messages, event) : messages;
 }
 
 function agentTimestamp(value: { sourceTimestamp?: unknown }) {
   return typeof value.sourceTimestamp === "number" && Number.isFinite(value.sourceTimestamp) ? { sourceTimestamp: value.sourceTimestamp } : {};
 }
 
-function modelMetadata(value: { model?: unknown; provider?: unknown }): { model?: string; provider?: string } {
+type AssistantMetadata = { model?: unknown; provider?: unknown; modelName?: unknown; turnStopped?: unknown; turnFailed?: unknown; textPositions?: unknown };
+
+function validTextPosition(value: unknown): value is AssistantTextPosition {
+  if (!value || typeof value !== "object") return false;
+  const { end, afterCallId } = value as Partial<AssistantTextPosition>;
+  return typeof end === "number" && Number.isSafeInteger(end) && end > 0 &&
+    (afterCallId === undefined || typeof afterCallId === "string");
+}
+
+function modelMetadata(value: AssistantMetadata) {
   return {
     ...(typeof value.model === "string" ? { model: value.model } : {}),
     ...(typeof value.provider === "string" ? { provider: value.provider } : {}),
+    ...(typeof value.modelName === "string" ? { modelName: value.modelName } : {}),
+    ...(Array.isArray(value.textPositions) && value.textPositions.every(validTextPosition) ? { textPositions: value.textPositions } : {}),
+    ...(value.turnStopped === true ? { turnStopped: true } : {}),
+    ...(value.turnFailed === true ? { turnFailed: true } : {}),
   };
 }
 
-/** 元数据更新不另起消息，也不让未提供的字段擦掉已有来源。 */
-function applyAssistantMetadata(messages: UiMessage[], value: { model?: unknown; provider?: unknown }): UiMessage[] {
+function applyAssistantMetadata(messages: UiMessage[], value: AssistantMetadata): UiMessage[] {
   const metadata = modelMetadata(value);
-  if (metadata.model === undefined && metadata.provider === undefined) return messages;
   const last = messages.at(-1);
-  if (last?.role === "assistant" &&
-    (metadata.model === undefined || metadata.model === last.model) &&
-    (metadata.provider === undefined || metadata.provider === last.provider)) return messages;
+  if (Object.entries(metadata).every(([key, field]) => last?.[key as keyof AssistantMetadata] === field)) return messages;
   const next = ensureAssistant(messages);
   Object.assign(next[next.length - 1]!, metadata);
   return next;
@@ -1222,11 +1255,18 @@ export function sanitizeAgentEvent(value: unknown): AgentRuntimeStreamEvent | nu
   if (type === "error") {
     return typeof event.message === "string" ? { type, message: event.message } : null;
   }
+  if (type === "running_summary") {
+    return typeof event.id === "string" && event.id && typeof event.toolIndex === "number" &&
+      Number.isSafeInteger(event.toolIndex) && event.toolIndex >= 0
+      ? { type, id: event.id, toolIndex: event.toolIndex, summary: parseRunningSummary(event.summary) }
+      : null;
+  }
   if (type === "tool_start") {
     const toolCallId = typeof event.toolCallId === "string" ? event.toolCallId : "";
     const toolName = typeof event.toolName === "string" ? event.toolName : "";
     if (!toolCallId || !toolName) return null;
-    return { type, toolCallId, toolName, activity: sanitizeActivity(event.activity as ToolActivity) };
+    return { type, toolCallId, toolName, activity: sanitizeActivity(event.activity as ToolActivity),
+      ...(typeof event.sourceEntryId === "string" && { sourceEntryId: event.sourceEntryId }) };
   }
   if (type === "tool_output") {
     const toolCallId = typeof event.toolCallId === "string" ? event.toolCallId : "";
@@ -1277,6 +1317,7 @@ function appendToMessages(messages: UiMessage[], message: string): UiMessage[] {
   const next = ensureAssistant(messages);
   const last = next[next.length - 1];
   if (!last || last.role !== "assistant") return next;
+  last.turnFailed = true;
   if (last.text.includes(message)) return next;
   last.text = last.text ? `${last.text}\n\n${message}` : message;
   return next;
@@ -1287,7 +1328,7 @@ function trimEmptyAssistant(messages: UiMessage[]): UiMessage[] {
   let end = messages.length;
   while (end > 0) {
     const last = messages[end - 1]!;
-    if (last.role !== "assistant" || last.text || last.thinking || last.tools.length || last.planIds?.length) break;
+    if (last.role !== "assistant" || last.text || last.thinking || last.tools.length || last.planIds?.length || last.runningSummaries?.length || last.turnFailed || last.turnStopped) break;
     end -= 1;
   }
   return end === messages.length ? messages : messages.slice(0, end);

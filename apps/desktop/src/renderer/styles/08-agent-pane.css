@@ -357,24 +357,8 @@
   min-height: 0;
   max-height: none;
 }
-/* 分组里命令块用自己的高度上限(与编辑详情分开设置),按比例缩小时用命令自己的比例。 */
-.thinking-group-rail .tool-terminal.is-boxed { --terminal-cap: var(--command-detail-height, 200px); }
-:root[data-tool-detail-scale="true"]:not([data-thinking-group-grow="true"]) .thinking-block:not(.is-codex-modern) .thinking-group-rail .tool-terminal.is-boxed {
-  --terminal-cap: min(
-    var(--command-detail-height, 200px),
-    calc(var(--thinking-group-live-height, var(--thinking-group-height, 280px)) * var(--command-detail-ratio, 0.7143))
-  );
-}
-/* 有结构化展示的命令(后台命令等)仍走外层滚动。 */
-.thinking-group-rail .tool-kind-bash .tool-details-scroll > .thinking-scroll-viewport {
-  max-height: var(--command-detail-height, 200px);
-}
-:root[data-tool-detail-scale="true"]:not([data-thinking-group-grow="true"]) .thinking-block:not(.is-codex-modern) .thinking-group-rail .tool-kind-bash .tool-details-scroll > .thinking-scroll-viewport {
-  max-height: min(
-    var(--command-detail-height, 200px),
-    calc(var(--thinking-group-live-height, var(--thinking-group-height, 280px)) * var(--command-detail-ratio, 0.7143))
-  );
-}
+.thinking-group-rail .tool-terminal.is-boxed { --terminal-cap: 240px; }
+.thinking-group-rail .tool-kind-bash .tool-details-scroll > .thinking-scroll-viewport { max-height: 240px; }
 .tool-terminal-scroll .thinking-text.tool-terminal-out-content {
   padding: 0;
   font-size: inherit;

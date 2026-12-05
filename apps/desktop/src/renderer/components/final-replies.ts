@@ -1,30 +1,43 @@
 import { recommendedActionsToolName, visualToolName } from "@vela/shared";
 import type { UiMessage } from "../hooks/useSession";
+import { supportsThinkingGroups } from "../thinking-model";
+import { buildTurnItems, type ProcessItem } from "./tool-sequence";
 
 const presentationTools = new Set([recommendedActionsToolName, visualToolName]);
+type ReplyPart = Extract<ProcessItem, { kind: "text" | "tool" }>;
 
-function hasVisibleVisual(message: UiMessage): boolean {
-  return message.tools.some((tool) => tool.name === visualToolName);
+export interface FinalReply {
+  id: string;
+  text: string;
+  timestamp?: number;
+  parts: ReplyPart[];
 }
 
-/**
- * 一轮里留在折叠区外的「最终回复」。
- *
- * 只取最后一条有文字的消息会出问题：模型常在带 recommend_actions 或 show_visual 的长答案之后再补一句
- * 「已完成。」，结果只有这一句露在外面，真正的答案或视图反而被折进「用时」里。
- * 所以从最后一条文字或视图往前，把中间没有做过实际工作（只隔着 recommend_actions / show_visual 或纯思考）的
- * 消息一并算进来；一旦遇到别的工具调用就停下，那之前的文字属于过程。
- */
-export function selectFinalReplies(assistants: readonly UiMessage[]): UiMessage[] {
-  let last = assistants.length - 1;
-  while (last >= 0 && assistants[last]!.text.trim().length === 0 && !hasVisibleVisual(assistants[last]!)) last -= 1;
-  if (last < 0) return [];
-
-  const replies = [assistants[last]!];
-  for (let index = last - 1; index >= 0; index -= 1) {
+/** Select the trailing reply using the same text and tool positions as the live log.
+ * The compatibility path retains whole-message replies for unpositioned histories. */
+export function selectFinalReplies(assistants: readonly UiMessage[]): FinalReply[] {
+  const replies: FinalReply[] = [];
+  const positionedTurn = assistants.some(message => supportsThinkingGroups(message)
+    && (message.textPositions?.length || message.runningSummaries?.length));
+  for (let index = assistants.length - 1; index >= 0; index--) {
     const message = assistants[index]!;
-    if (!message.tools.every((tool) => presentationTools.has(tool.name))) break;
-    if (message.text.trim().length > 0 || hasVisibleVisual(message)) replies.unshift(message);
+    const hasWork = message.tools.some(tool => !presentationTools.has(tool.name));
+    const hasReply = message.text.trim() || message.tools.some(tool => tool.name === visualToolName);
+    if (!hasReply) {
+      if (hasWork && (positionedTurn || replies.length)) break;
+      continue;
+    }
+    const positioned = positionedTurn && supportsThinkingGroups(message) && (!message.text || message.textPositions?.length);
+    if (!positioned && hasWork && replies.length) break;
+    const items = buildTurnItems([message]);
+    const lastWork = positioned && hasWork
+      ? items.findLastIndex(item => item.kind === "tool" && !presentationTools.has(item.tool.name)) : -1;
+    const parts = items.slice(lastWork + 1).filter((item): item is ReplyPart =>
+      item.kind === "text" || (item.kind === "tool" && item.tool.name === visualToolName),
+    );
+    if (parts.length) replies.push({ id: message.id, timestamp: message.timestamp, parts,
+      text: parts.flatMap(part => part.kind === "text" ? [part.text] : []).join("") });
+    if (hasWork) break;
   }
-  return replies;
+  return replies.reverse();
 }

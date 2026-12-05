@@ -1,9 +1,10 @@
 /** Real components for the modern Codex grouping interaction checks. */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
-import type { AgentInfo, AppState, ToolTrace, VelaApi } from "@vela/shared";
+import type { AgentInfo, AppState, RunningSummaryMode, ToolTrace, VelaApi } from "@vela/shared";
 import { usePreferences } from "../src/renderer/hooks/usePreferences";
+import { RunningSummaryModeContext, useRuntimeRunningSummaryMode } from "../src/renderer/hooks/useRunningSummaryMode";
 import { AppLocaleProvider, setActiveLocale } from "../src/renderer/locale";
 import { CoherentGroup } from "../src/renderer/components/Thinking";
 import { ToolList } from "../src/renderer/components/ToolCard";
@@ -12,12 +13,31 @@ import { ThinkingGroupModeContext } from "../src/renderer/components/ThinkingGro
 import { ConversationDisplayPage } from "../src/renderer/components/settings/ConversationDisplayPage";
 import { settingsCopy } from "../src/renderer/components/settings-copy";
 import { ChatView } from "../src/renderer/components/ChatView";
+import type { UiMessage } from "../src/renderer/hooks/useSession";
 import type { ProjectApi } from "../src/renderer/hooks/useProject";
 import type { useModels } from "../src/renderer/hooks/useModels";
 import "../src/renderer/styles.css";
 
 window.addEventListener("error", event => console.error(event.error?.stack ?? event.message));
+const recordReads: { conversationId: string; toolId: string; agentId?: string; sourceEntryId?: string }[] = [];
+Object.assign(window, { recordReads });
+let summaryMode: RunningSummaryMode = "off";
+const modeListeners = new Set<(mode: RunningSummaryMode) => void>();
 window.vela = {
+  getRunningSummaryMode: async () => summaryMode,
+  setRunningSummaryMode: async (mode: RunningSummaryMode) => {
+    summaryMode = mode;
+    modeListeners.forEach(listener => listener(mode));
+    return mode;
+  },
+  onRunningSummaryModeChanged: (listener: (mode: RunningSummaryMode) => void) => {
+    modeListeners.add(listener);
+    return () => modeListeners.delete(listener);
+  },
+  getToolCallRecord: async (conversationId: string, toolId: string, agentId?: string, sourceEntryId?: string) => {
+    recordReads.push({ conversationId, toolId, agentId, sourceEntryId });
+    return { arguments: { tags: ["checked"], pageSize: 17 }, result: { content: [{ type: "text", text: "raw-structured-output" }] } };
+  },
   platform: "darwin", setLocale() {}, setRunView: async () => {}, setRecommendedActions: async () => {}, estimateTaskCost: async () => null,
   listOpenTargets: async () => [], listSkills: async () => ({ skills: [] }),
   getIntelligentUi: async () => ({ preference: "auto", microApps: false }),
@@ -30,7 +50,8 @@ const tools: ToolTrace[] = [
     body: Array.from({ length: 40 }, (_, i) => `OpenType/UI/Settings/SettingsView${i}.swift`).join("\n"),
   } },
   { id: "edit", name: "edit", status: "done", activity: { path: "src/SettingsView.tsx", diff: Array.from({ length: 35 }, (_, i) => `+${i + 1} const setting${i} = true;`).join("\n") } },
-  ...Array.from({ length: 20 }, (_, i): ToolTrace => ({ id: `read-${i}`, name: "read", status: "done", activity: { path: `src/SettingsStore${i}.swift`, body: "Content" } })),
+  { id: "legacy-write", name: "write", status: "done", resultRecorded: false, activity: { path: "old.txt" } },
+  ...Array.from({ length: 19 }, (_, i): ToolTrace => ({ id: `read-${i}`, name: "read", status: "done", activity: { path: `src/SettingsStore${i}.swift`, body: "Content" } })),
 ];
 const thought = "**Inspecting settings**\n\nThis summary stays out of the expanded Codex tool list.";
 const agent = {
@@ -50,41 +71,101 @@ const state = {
   session: { id: "codex", title: "Inspect settings", status: "ready", mode: "agent", modelReady: false, tools: [], thinkingLevels: [] },
 } as unknown as AppState;
 
+type StageState = "unmarked" | "started" | "tested" | "done" | "failed" | "stopped" | "missing" | "question";
+
+const question = {
+  id: "choose", toolCallId: "question", conversationId: "codex", createdAt: 1,
+  question: "Use this change?", options: [{ label: "Use change" }], allowFreeText: false,
+};
+
+function markedMessages(stage: Exclude<StageState, "unmarked">): UiMessage[] {
+  const source = { role: "assistant" as const, model: "team-model", provider: "internal", modelName: "Team GPT", text: "", thinking: "" };
+  const inspected = stage !== "started" && stage !== "tested";
+  const finishedTests = stage === "tested" || stage === "done" || stage === "failed" || stage === "question";
+  const testCommand: ToolTrace = {
+    id: "test-command", name: "bash", status: "running", resultRecorded: finishedTests, activity: { command: "pnpm test" },
+  };
+  if (stage === "failed") {
+    testCommand.status = "error";
+    testCommand.activity.body = "Assertion failed in app.test.ts";
+  } else if (finishedTests || stage === "missing") {
+    testCommand.status = "done";
+    if (finishedTests) testCommand.activity.body = "4 passed";
+  }
+  const testTools: ToolTrace[] = [testCommand];
+  if (stage === "missing" || stage === "stopped") {
+    const status = testCommand.status;
+    testTools.push(
+      { id: "write-output", name: "write", status, resultRecorded: false, activity: { path: "tmp/test.log" } },
+      { id: "clean-output", name: "bash", status, resultRecorded: false, activity: { command: "rm tmp/test.log" } },
+      { id: "upload-output", name: "mcp__work__upload", status, resultRecorded: false, activity: { mcp: { server: "work", tool: "upload" } } },
+    );
+  }
+  const messages: UiMessage[] = [
+    {
+      ...source, id: "inspect", runningSummaries: [{ id: "heading-1", toolIndex: 0, summary: { inProgress: "Checking changes", completed: "Checked changes" } }],
+      tools: [
+        { id: "inspect-command", name: "bash", status: inspected ? "done" : "running", resultRecorded: inspected,
+          activity: { command: "git status --short", body: inspected ? " M src/app.ts" : undefined } },
+        { id: "query", sourceEntryId: "entry-query", name: "mcp__work__search", status: "done", resultRecorded: true,
+          activity: { mcp: { server: "work", tool: "search" }, body: "Search completed" } },
+      ],
+    },
+    {
+      ...source, id: "tests", turnStopped: stage === "stopped",
+      runningSummaries: [{ id: "heading-2", toolIndex: 0, summary: { inProgress: "Running tests", completed: "Ran the tests" } }],
+      tools: testTools,
+    },
+  ];
+  if (stage === "question") {
+    messages.push({ ...source, id: "ask", tools: [{ id: "question", name: "ask_user_question", status: "running", activity: { body: question.question } }] });
+  }
+  return messages;
+}
+
 function Fixture() {
   const preferences = usePreferences();
   const [live, setLive] = useState(false);
-  const [count, setCount] = useState(tools.length);
   const [model, setModel] = useState("gpt-6.1");
   const [settings, setSettings] = useState(false);
   const [chat, setChat] = useState(false);
+  const [stage, setStage] = useState<StageState>("unmarked");
   Object.assign(window, {
     fixturePreferences: preferences,
     flushFixture: flushSync,
-    updateFixture: (patch: { live?: boolean; count?: number; model?: string; settings?: boolean; chat?: boolean }) => flushSync(() => {
+    updateFixture: (patch: { live?: boolean; model?: string; settings?: boolean; chat?: boolean; stage?: StageState }) => flushSync(() => {
       if (patch.live !== undefined) setLive(patch.live);
-      if (patch.count !== undefined) setCount(patch.count);
       if (patch.model !== undefined) setModel(patch.model);
       if (patch.settings !== undefined) setSettings(patch.settings);
       if (patch.chat !== undefined) setChat(patch.chat);
+      if (patch.stage !== undefined) setStage(patch.stage);
     }),
   });
   setActiveLocale(preferences.locale);
-  const list = tools.slice(0, count);
   const entries = [
     { type: "thinking" as const, id: "thought", messageId: "message", text: thought },
-    ...list.map(tool => ({ type: "tool" as const, id: tool.id, messageId: "message", tool })),
+    ...tools.map(tool => ({ type: "tool" as const, id: tool.id, messageId: "message", tool })),
   ];
   const modern = preferences.thinkingGroupMode === "codex-modern";
+  const streaming = stage === "started" || stage === "tested" || stage === "question";
+  const process: UiMessage[] = stage !== "unmarked" ? markedMessages(stage) : [
+    { id: "process", role: "assistant", model, text: "", thinking: thought, tools },
+  ];
+  const messages: UiMessage[] = [
+    { id: "user", role: "user", text: "Inspect settings", thinking: "", tools: [] },
+    ...process,
+  ];
+  if (!streaming) {
+    const { model, provider, modelName } = process[0]!;
+    messages.push({ id: "reply", role: "assistant", model, provider, modelName, text: "Finished.", thinking: "", tools: [] });
+  }
+  const child: AgentInfo = { ...agent, status: streaming ? "running" : stage === "stopped" ? "aborted" : "completed" };
   if (chat) return <AppLocaleProvider locale={preferences.locale}>
     <ThinkingGroupModeContext.Provider value={preferences.thinkingGroupMode}>
       <div id="main-chat" style={{ display: "flex", height: "100vh" }}>
-        <ChatView embedded messages={[
-          { id: "user", role: "user", text: "Inspect settings", thinking: "", tools: [] },
-          { id: "process", role: "assistant", model, text: "", thinking: thought, tools: list },
-          { id: "reply", role: "assistant", model, text: "Settings inspected.", thinking: "", tools: [] },
-        ]} state={state} project={project} models={models} toolDisplay={preferences.toolDisplay} sendError={null} platform="darwin"
+        <ChatView embedded messages={messages} state={{ ...state, session: { ...state.session, status: streaming ? "streaming" : "ready" } }} project={project} models={models} toolDisplay={preferences.toolDisplay} sendError={null} platform="darwin"
           rightCollapsed onToggleRight={noop} onSend={ready} onAbort={ready} onMode={noop}
-          getQuestion={() => null} onReplyQuestion={noop} onBranch={noop} onRemoveInstruction={ready}
+          getQuestion={id => id === question.toolCallId ? question : null} onReplyQuestion={noop} onBranch={noop} onRemoveInstruction={ready}
           showNewTab={false} onNewTab={noop} onOpenChanges={noop} />
       </div>
     </ThinkingGroupModeContext.Provider>
@@ -94,16 +175,13 @@ function Fixture() {
     <main className="main-chat-view" data-tool-display={preferences.toolDisplay} style={{ width: "100%", maxWidth: 800, padding: 24, position: "relative", height: "auto" }}>
       <div style={{ position: "relative", zIndex: 2 }}>
       <article className="assistant-block" id="direct">
-        <CoherentGroup entries={entries} live={live} showActivityIndicator codex codexModern={modern}>
-          <ToolList tools={list} display={preferences.toolDisplay} fold="none" />
+        <CoherentGroup entries={entries} live={live} showActivityIndicator codexModern={modern}>
+          <ToolList tools={tools} display={preferences.toolDisplay} fold="none" />
         </CoherentGroup>
       </article>
       <ThinkingGroupModeContext.Provider value={preferences.thinkingGroupMode}>
         <div id="agent" className="workbench-panel" style={{ height: 400, display: "flex", position: "relative", inset: "auto", width: "100%" }}>
-          <AgentPane agent={agent} agents={[agent]} messages={[
-            { id: "agent-message", role: "assistant", model, text: "", thinking: thought, tools: list },
-            { id: "agent-reply", role: "assistant", model, text: "Settings inspected.", thinking: "", tools: [] },
-          ]} onSwitch={noop} ensureMessages={noop} onControl={noop} toolDisplay={preferences.toolDisplay} />
+          <AgentPane conversationId="codex" agent={child} agents={[child]} messages={messages} onSwitch={noop} ensureMessages={noop} onControl={noop} toolDisplay={preferences.toolDisplay} />
         </div>
       </ThinkingGroupModeContext.Provider>
       </div>
@@ -111,4 +189,8 @@ function Fixture() {
   </AppLocaleProvider>;
 }
 
-createRoot(document.getElementById("root")!).render(<Fixture />);
+function RuntimeMode({ children }: { children: ReactNode }) {
+  return <RunningSummaryModeContext.Provider value={useRuntimeRunningSummaryMode()}>{children}</RunningSummaryModeContext.Provider>;
+}
+
+createRoot(document.getElementById("root")!).render(<RuntimeMode><Fixture /></RuntimeMode>);

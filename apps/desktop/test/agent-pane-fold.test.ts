@@ -9,6 +9,7 @@ import type { AgentInfo, ToolTrace } from "@vela/shared";
 let server: ViteDevServer;
 let pane: typeof import("../src/renderer/components/AgentPane.tsx");
 let locale: typeof import("../src/renderer/locale.ts");
+let modes: typeof import("../src/renderer/hooks/useRunningSummaryMode.ts");
 
 before(async () => {
   server = await createServer({
@@ -20,6 +21,7 @@ before(async () => {
   });
   pane = await server.ssrLoadModule("/src/renderer/components/AgentPane.tsx");
   locale = await server.ssrLoadModule("/src/renderer/locale.ts");
+  modes = await server.ssrLoadModule("/src/renderer/hooks/useRunningSummaryMode.ts");
 });
 
 after(async () => {
@@ -120,5 +122,25 @@ describe("子代理面板的工具折叠", () => {
     assert.ok(html.includes('class="agent-reply-prose"'));
     assert.equal(count(html, "agent-stream-text"), 0);
     assert.ok(html.includes('<div class="tool-card-list is-compact" data-arrival-key="a2:tools">'));
+  });
+
+  it("renders a stopped marker before the first call and an independent successful retry", () => {
+    locale.setActiveLocale("zh-CN");
+    const first = { ...messages[1]!, id: "stopped", model: "gpt", turnStopped: true, tools: [],
+      runningSummaries: [{ id: "mark-old", toolIndex: 0, summary: { inProgress: "准备检查", completed: "已检查改动" } }] };
+    const retry = { ...messages[1]!, id: "retry", model: "gpt", tools: [{ ...bash("check", "git diff"), resultRecorded: true }],
+      runningSummaries: [{ id: "mark-new", toolIndex: 0, summary: { inProgress: "重新检查", completed: "已核对改动" } }] };
+    const view = createElement(pane.AgentPane, {
+      agent, agents: [agent], messages: [first, retry], conversationId: "c1",
+      toolDisplay: "compact", toolFold: "message", onSwitch: () => undefined, ensureMessages: () => undefined, onControl: () => undefined,
+    });
+    const fallback = renderToStaticMarkup(view);
+    assert.ok(!fallback.includes("阶段已中止") && !fallback.includes("已核对改动"));
+    for (const value of ["smart", "forced"] as const) {
+      const html = renderToStaticMarkup(createElement(modes.RunningSummaryModeContext.Provider, { value }, view));
+      assert.ok(html.includes("阶段已中止"));
+      assert.ok(html.includes("已核对改动"));
+      assert.ok(!html.includes("已检查改动"));
+    }
   });
 });

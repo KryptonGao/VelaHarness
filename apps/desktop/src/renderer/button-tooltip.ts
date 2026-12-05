@@ -27,7 +27,6 @@ export const TOOLTIP_EXCLUDED = [
   ".explorer-result",
   ".thinking-header",
   ".time-spent-trigger",
-  ".coherent-thought-trigger",
   ".thinking-prose-toggle",
   ".tool-card-head",
   ".tool-compact-line",

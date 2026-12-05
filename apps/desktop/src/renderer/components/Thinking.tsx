@@ -1,4 +1,4 @@
-import { memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode, type TouchEvent, type WheelEvent } from "react";
+import { useContext, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent, type WheelEvent } from "react";
 import { ActivityIndicator } from "./ActivityIndicator";
 import { Markdown } from "./Markdown";
 import { usePacedText } from "../hooks/usePacedText";
@@ -6,19 +6,13 @@ import { useDelayedThinkingActivity } from "../hooks/useDelayedThinkingActivity"
 import { nextStreamFollow, releasesStreamFollow } from "./chat-scroll";
 import { localizeError, tr, trf, useAppLocale } from "../locale";
 import { thinkingSummaryLayout } from "../thinking-summary";
-import { supportsThinkingGroups } from "../thinking-model";
-import { splitThinkingSummaries, splitThinkingTitle, type ThinkingTitle } from "../thinking-title";
+import { splitThinkingSummaries, splitThinkingTitle } from "../thinking-title";
 import { ToolHeadlineIcon } from "./ToolHeadline";
-import { coherentActions, countFailedTools, type CoherentAction, type CoherentEntry } from "./tool-sequence";
-import type { ToolTrace } from "@vela/shared";
+import { coherentActions, runningStageHeading, type CoherentNode, type CoherentAction, type CoherentEntry } from "./tool-sequence";
 import { ThinkingSummaryContext } from "./ThinkingSummaryContext";
 import { thinkingActivity, type ThinkingActivity } from "./thinking-activity";
 import { ScrollFadeShell } from "./ScrollFadeShell";
-import { defaultCommandDetailHeight, defaultThinkingGroupHeight, defaultToolDetailHeight, expandedThinkingGroupHeight } from "../thinking-group-height";
 import { Icon } from "./icons";
-
-/** 分组展开详情时高度封顶的下限。 */
-const GROUP_LOCK_MIN_HEIGHT = 220;
 
 /** 思考总结一次性整段到达,这里按回复正文同款的节奏逐步展示;打开历史记录时的总结直接显示。 */
 function PacedSummary({ text, animate, id, trailing }: { text: string; animate: boolean; id?: string; trailing: ReactNode }) {
@@ -32,12 +26,8 @@ export function Thinking({
   messageId,
   active,
   showActivityIndicator,
-  titled,
+  heading,
   live = false,
-  failedCount = 0,
-  forceOpen = false,
-  coherent = false,
-  codex = false,
   codexModern = false,
   leadingIcon,
   toolActivity: pendingToolActivity = null,
@@ -47,18 +37,8 @@ export function Thinking({
   messageId?: string;
   active: boolean;
   showActivityIndicator: boolean;
-  /** CoT 总结模式:首行作标题,折叠时只剩标题,展开后是去掉首行的思考内容和挂在下面的 children(工具调用)。 */
-  titled?: ThinkingTitle | null;
-  /** 分组还在进行(最新一段思考,工具仍在追加);结束时自动折叠。 */
+  heading?: string;
   live?: boolean;
-  /** 组内失败的工具数,折叠时在标题后用红点提示。 */
-  failedCount?: number;
-  /** 组内有等待用户回答的卡片时,保持展开。 */
-  forceOpen?: boolean;
-  /** 连贯模式:标题是整组的汇总而不是某段思考的标题,前面不放思考图标,内容全部由 children 提供。 */
-  coherent?: boolean;
-  /** Codex 风格:展开后只有工具调用,不画左侧引导线。 */
-  codex?: boolean;
   /** Modern Codex: nested guide lines and a naturally growing group, without a group height cap. */
   codexModern?: boolean;
   /** 连贯模式标题左边的灰色图标,随汇总的首个动作变化。 */
@@ -71,8 +51,8 @@ export function Thinking({
   const locale = useAppLocale();
   const toolActivity = useDelayedThinkingActivity(pendingToolActivity);
   // 分组模式下标题已经是总结,不再另行请求总结;展开状态跟随整个分组而不只是思考文字的流式输出。
-  const expandSignal = titled ? live : active;
-  const summaryAvailable = !titled && !active && summaries?.enabled && messageId !== undefined;
+  const expandSignal = heading ? live : active;
+  const summaryAvailable = !heading && !active && summaries?.enabled && messageId !== undefined;
   const summary = summaryAvailable ? summaries.get(messageId, text) : undefined;
   // 总结是在这个组件存在期间才出来的(而不是挂载时就有),才逐步展示。
   const summaryArrived = useRef(false);
@@ -129,18 +109,6 @@ export function Thinking({
     if (element && releasesStreamFollow(element.scrollTop, towardEarlier)) follow.current.pinned = false;
   };
 
-  // 分组里展开某个工具的详情(命令输出、diff)时,整块高度不跟着增长:按展开前的高度封顶,详情在里面滚动。
-  // 太矮的分组至少给 GROUP_LOCK_MIN_HEIGHT,否则详情只剩一条缝。
-  const lockGroupHeight = (event: MouseEvent<HTMLDivElement>) => {
-    if (!titled || codexModern || document.documentElement.dataset.thinkingGroupGrow === "true") return;
-    const toggle = (event.target as Element).closest("[aria-expanded]");
-    if (!toggle || !event.currentTarget.contains(toggle)) return;
-    const element = event.currentTarget;
-    const cap = Number.parseFloat(getComputedStyle(element).maxHeight);
-    const height = Math.max(element.offsetHeight, GROUP_LOCK_MIN_HEIGHT);
-    element.style.maxHeight = `${Number.isFinite(cap) ? Math.min(height, cap) : height}px`;
-  };
-
   const handleWheel = (event: WheelEvent<HTMLDivElement>) => {
     releaseFollow(event.deltaY < 0);
   };
@@ -160,17 +128,6 @@ export function Thinking({
     if (prevActive.current && !expandSignal) setOpen(false);
     prevActive.current = expandSignal;
   }, [expandSignal]);
-
-  // 放开高度封顶要等到下次展开:收起动画期间若先放开,视口会瞬间长高、scrollTop 被夹回 0,顶部渐隐随之消失。
-  useLayoutEffect(() => {
-    if (open && scrollRef.current) scrollRef.current.style.maxHeight = "";
-  }, [open, codexModern]);
-
-  useEffect(() => {
-    if (!forceOpen) return;
-    setRevealed(true);
-    setOpen(true);
-  }, [forceOpen]);
 
   // 新增思考内容后,如果用户仍在底部就继续贴底。
   useLayoutEffect(() => {
@@ -198,80 +155,6 @@ export function Thinking({
     return () => observer.disconnect();
   }, [open, revealed]);
 
-  const isGroup = Boolean(titled);
-  useLayoutEffect(() => {
-    const viewport = scrollRef.current;
-    if (!isGroup || codexModern || !open || !revealed || !viewport) return;
-    const root = document.documentElement;
-    let baseHeight = viewport.clientHeight;
-    let growing = false;
-    let previousMaxHeight = viewport.style.maxHeight;
-    const observed = new Set<Element>();
-    // 只联动命令、编辑和写入详情,不受文件预览、普通读取等开合影响。
-    const selector = ["bash", "edit", "write"].map((kind) =>
-      `.tool-kind-${kind} .tool-details-scroll > .thinking-scroll-viewport, .tool-kind-${kind} .compact-diff-scroll-shell > .thinking-scroll-viewport, .tool-kind-${kind} .tool-terminal-scroll > .thinking-scroll-viewport`,
-    ).join(", ");
-    const resize = new ResizeObserver(() => sync());
-    const sync = () => {
-      if (root.dataset.thinkingGroupGrow !== "true") {
-        viewport.style.removeProperty("--thinking-group-expanded-height");
-        if (growing) viewport.style.maxHeight = previousMaxHeight;
-        growing = false;
-        baseHeight = viewport.clientHeight;
-        return;
-      }
-      if (!growing) {
-        // 切换开关前可能已经展开了详情,不能沿用挂载时较矮的基线。
-        baseHeight = Math.max(baseHeight, viewport.clientHeight);
-        previousMaxHeight = viewport.style.maxHeight;
-        growing = true;
-      }
-      // 清除旧模式在点击时写入的封顶值;关闭开关时恢复它。
-      viewport.style.maxHeight = "";
-      const details = Array.from(viewport.querySelectorAll<HTMLElement>(selector));
-      // 命令行展开收起会改变整块命令的高度,一并观察。
-      const contents = new Set(details.flatMap((detail) => [
-        ...(detail.firstElementChild ? [detail.firstElementChild] : []),
-        ...[detail.closest(".tool-terminal")?.querySelector(".tool-terminal-cmd")].filter((node): node is Element => Boolean(node)),
-      ]));
-      for (const node of observed) if (!contents.has(node)) { resize.unobserve(node); observed.delete(node); }
-      for (const node of contents) if (!observed.has(node)) { resize.observe(node); observed.add(node); }
-      const visible = details.filter((detail) => !detail.closest("[inert]"));
-      // 命令块的上限含命令行,高度要把滚动区之外的命令行和边框算上。
-      const heights = visible.map((detail) => {
-        const terminal = detail.closest<HTMLElement>(".tool-terminal");
-        const shell = detail.parentElement;
-        return terminal && shell ? detail.scrollHeight + terminal.offsetHeight - shell.offsetHeight : detail.scrollHeight;
-      });
-      if (!heights.length) {
-        viewport.style.removeProperty("--thinking-group-expanded-height");
-        baseHeight = viewport.clientHeight;
-        return;
-      }
-      const styles = getComputedStyle(root);
-      const groupLimit = Number.parseFloat(styles.getPropertyValue("--thinking-group-height")) || defaultThinkingGroupHeight;
-      const editLimit = Number.parseFloat(styles.getPropertyValue("--tool-detail-height")) || defaultToolDetailHeight;
-      const commandLimit = Number.parseFloat(styles.getPropertyValue("--command-detail-height")) || defaultCommandDetailHeight;
-      // 命令和编辑各有自己的上限;每个详情按自己的上限算,取最高的分组高度。
-      const height = Math.max(...visible.map((detail, index) =>
-        expandedThinkingGroupHeight(baseHeight, [heights[index]!], groupLimit, detail.closest(".tool-kind-bash") ? commandLimit : editLimit),
-      ));
-      viewport.style.setProperty("--thinking-group-expanded-height", `${height}px`);
-    };
-    const mutations = new MutationObserver(sync);
-    mutations.observe(viewport, { childList: true, subtree: true, attributes: true, attributeFilter: ["inert"] });
-    const preferences = new MutationObserver(sync);
-    preferences.observe(root, { attributes: true, attributeFilter: ["data-thinking-group-grow", "style"] });
-    resize.observe(viewport);
-    sync();
-    return () => {
-      resize.disconnect();
-      mutations.disconnect();
-      preferences.disconnect();
-      viewport.style.removeProperty("--thinking-group-expanded-height");
-    };
-  }, [isGroup, codexModern, open, revealed]);
-
   const toggle = () => {
     // 展开过就保留 Markdown 挂载,收起时才有平滑的高度过渡。
     setRevealed(true);
@@ -292,15 +175,12 @@ export function Thinking({
       {arrow}
     </>
   );
-  const groupTitle = toolActivity?.title ?? titled?.title;
-  const groupHeader = titled ? (
+  const groupTitle = toolActivity?.title ?? heading;
+  const groupHeader = heading ? (
     <div className="thinking-header">
-      <button className={`time-spent-trigger thinking-headline-trigger${coherent ? "" : " thinking-cot-title"}${toolActivity ? ` has-tool-activity tool-kind-${toolActivity.kind === "tools" ? "other" : toolActivity.kind}` : ""}${expandSignal ? " is-running" : ""}`} type="button" aria-expanded={open} aria-controls={bodyId} onClick={toggle} title={groupTitle}>
-        {toolActivity ? <span className="tool-compact-icon" aria-hidden="true"><ToolHeadlineIcon tool={toolActivity.tool} /></span> : coherent ? leadingIcon : icon}
+      <button className={`time-spent-trigger thinking-headline-trigger${toolActivity ? ` has-tool-activity tool-kind-${toolActivity.kind === "tools" ? "other" : toolActivity.kind}` : ""}${expandSignal ? " is-running" : ""}`} type="button" aria-expanded={open} aria-controls={bodyId} onClick={toggle} title={groupTitle}>
+        {toolActivity ? <span className="tool-compact-icon" aria-hidden="true"><ToolHeadlineIcon tool={toolActivity.tool} /></span> : leadingIcon}
         <span className="overflow-fade-text"><span className={`thinking-summary-excerpt${toolActivity ? " thinking-tool-activity" : ""}`}>{groupTitle}</span></span>
-        {failedCount > 0 && !open ? (
-          <span className="thinking-group-failed" role="img" aria-label={trf("{0} 个工具失败", "{0} tools failed", failedCount)} title={trf("{0} 个工具失败", "{0} tools failed", failedCount)} />
-        ) : null}
         {arrow}
         {showActivity ? <ActivityIndicator activity={toolActivity ? "command" : "thinking"} label={toolActivity?.title} /> : null}
       </button>
@@ -345,7 +225,7 @@ export function Thinking({
     </div>
   ) : null;
   return (
-    <div className={`time-spent-collapsible thinking-block${open ? " expanded" : ""}${coherent ? " is-coherent" : ""}${codex ? " is-codex" : ""}${codexModern ? " is-codex-modern" : ""}`}>
+    <div className={`time-spent-collapsible thinking-block${open ? " expanded" : ""}${heading ? " is-coherent is-codex" : ""}${codexModern ? " is-codex-modern" : ""}`}>
       {groupHeader ?? headline ?? prose ?? (
         <div className="thinking-header">
           <button className={`time-spent-trigger${showActivity ? " is-running" : ""}`} type="button" aria-expanded={open} aria-controls={bodyId} onClick={toggle}>
@@ -385,12 +265,11 @@ export function Thinking({
               ) : <p className="thinking-summary-failed">{localizeError(summary.error)}</p>}
             </aside>
           ) : null}
-          <ScrollFadeShell height={viewportHeight} overflowing={overflowing} enabled={!codexModern} className={titled ? "thinking-group-shell" : undefined}>
+          <ScrollFadeShell height={viewportHeight} overflowing={overflowing} enabled={!codexModern} className={heading ? "thinking-group-shell" : undefined}>
             <div
               className="thinking-scroll-viewport"
               ref={scrollRef}
               onScroll={handleScroll}
-              onClickCapture={lockGroupHeight}
               onWheel={handleWheel}
               onTouchStart={handleTouchStart}
               onTouchMove={handleTouchMove}
@@ -398,14 +277,8 @@ export function Thinking({
               aria-label={codexModern ? tr("思考内容", "Thinking content") : tr("思考内容，可在区域内滚动", "Thinking content, scrollable")}
               tabIndex={codexModern ? undefined : 0}
             >
-              {titled ? (
-                // 引导线在滚动内容里面,随内容一起被上下漸进模糊。
-                <div className="thinking-group-rail" ref={contentRef} style={{ "--thinking-group-live-height": `${viewportHeight}px` } as CSSProperties}>
-                  {titled.body ? (
-                    <div className="stream-prose-block thinking-text">
-                      {revealed ? <Markdown text={titled.body} streaming={active} fade="thinking" /> : null}
-                    </div>
-                  ) : null}
+              {heading ? (
+                <div className="thinking-group-rail" ref={contentRef}>
                   {revealed ? children : null}
                 </div>
               ) : (
@@ -418,56 +291,6 @@ export function Thinking({
         </div>
       </div>
     </div>
-  );
-}
-
-/**
- * 思考加上它带出的工具调用。首行是加粗标题(OpenAI CoT 总结)时,工具挂在这段思考下面一起折叠;
- * 否则保持原样:“思考”之后紧跟工具。两种形态的节点位置一致,标题行流式到齐时不会重挂载。
- */
-export function ThinkingGroup({
-  text,
-  messageId,
-  model,
-  modelName,
-  active,
-  live,
-  showActivityIndicator,
-  tools,
-  forceOpen,
-  children,
-}: {
-  text: string;
-  messageId?: string;
-  model?: string;
-  modelName?: string;
-  active: boolean;
-  live: boolean;
-  showActivityIndicator: boolean;
-  /** 分组里的全部工具,用来汇总失败数和代码增删行数。 */
-  tools?: readonly ToolTrace[];
-  forceOpen?: boolean;
-  children?: ReactNode;
-}) {
-  const titled = supportsThinkingGroups({ model, modelName }) ? splitThinkingTitle(text, active) : null;
-  const failedCount = tools ? countFailedTools(tools) : 0;
-  return (
-    <>
-      <Thinking
-        messageId={messageId}
-        text={text}
-        active={active}
-        showActivityIndicator={showActivityIndicator}
-        titled={titled}
-        live={live}
-        failedCount={failedCount}
-        forceOpen={forceOpen}
-        toolActivity={tools ? thinkingActivity(tools, live) : null}
-      >
-        {titled ? children : null}
-      </Thinking>
-      {titled ? null : children}
-    </>
   );
 }
 
@@ -514,105 +337,49 @@ function coherentTitle(entries: readonly CoherentEntry[], live: boolean, locale:
   return locale === "en" ? sentence.charAt(0).toUpperCase() + sentence.slice(1) : sentence;
 }
 
-/**
- * 连贯模式分组:两段回复之间的全部思考和工具合成一组,折叠时标题汇总这一组做了什么。
- * 组内内容(CoherentThought 与工具列表)由 children 按到达顺序提供。
- */
+function stageTitle(heading: ReturnType<typeof runningStageHeading>): string {
+  switch (heading.kind) {
+    case "title": return heading.text;
+    case "failed": return tr("阶段执行失败", "Stage failed");
+    case "stopped": return tr("阶段已中止", "Stage stopped");
+    case "incomplete": return tr("阶段结果不完整", "Stage results incomplete");
+    case "commands": return heading.count === 1 ? tr("运行了 1 条命令", "Ran 1 command") : trf("运行了 {0} 条命令", "Ran {0} commands", heading.count);
+    case "tools": return heading.count === 1 ? tr("调用了 1 次工具", "Made 1 tool call") : trf("调用了 {0} 次工具", "Made {0} tool calls", heading.count);
+  }
+}
+
 export function CoherentGroup({
-  entries,
-  live,
-  showActivityIndicator,
-  forceOpen,
-  codex = false,
-  codexModern = false,
-  children,
+  entries, stage, live, stopped = false, failed = false, showActivityIndicator, codexModern = false, children,
 }: {
   entries: readonly CoherentEntry[];
+  stage?: Extract<CoherentNode, { type: "group" }>["stage"];
   live: boolean;
+  stopped?: boolean;
+  failed?: boolean;
   showActivityIndicator: boolean;
-  forceOpen?: boolean;
-  /** Codex 风格:思考总结只出现在进行中的标题上,展开后没有引导线。 */
-  codex?: boolean;
   codexModern?: boolean;
   children?: ReactNode;
 }) {
   const locale = useAppLocale();
-  // Running tools take precedence over the latest thought; completed groups keep their action summary.
-  const toolActivity = thinkingActivity(entries.flatMap((entry) => entry.type === "tool" ? [entry.tool] : []), live);
+  const tools = entries.flatMap(entry => entry.type === "tool" ? [entry.tool] : []);
   const firstAction = live ? undefined : coherentActions(entries)[0];
+  const heading = stage ? stageTitle(runningStageHeading(stage, entries, { live, stopped, failed })) : coherentTitle(entries, live, locale);
   return (
     <Thinking
       text=""
       active={false}
+      heading={heading}
       showActivityIndicator={showActivityIndicator}
-      titled={{ title: coherentTitle(entries, live, locale), body: "" }}
       leadingIcon={
         <span className="coherent-group-icon" aria-hidden="true">
           {firstAction ? actionIcons[firstAction] : <Icon name="thinking" size={14} />}
         </span>
       }
       live={live}
-      forceOpen={forceOpen}
-      coherent
-      codex={codex}
-      codexModern={codexModern}
-      toolActivity={toolActivity}
+      codexModern={!stage && codexModern}
+      toolActivity={stage ? null : thinkingActivity(tools, live)}
     >
       {children}
     </Thinking>
   );
 }
-
-/**
- * 连贯模式组内的一次思考总结:加粗首行作标题,正文缩进在下面,可单独开合。
- * expanded 是默认状态:分组进行中只有最新一段展开,更早的和分组结束后的都折叠;手动开合过就不再跟随。
- */
-export const CoherentThought = memo(function CoherentThought({ text, messageId, active, expanded }: { text: string; messageId?: string; active: boolean; expanded: boolean }) {
-  useAppLocale();
-  const [manual, setManual] = useState<boolean | null>(null);
-  const open = manual ?? expanded;
-  const bodyId = useId();
-  const titled = splitThinkingTitle(text, active);
-  const summaries = splitThinkingSummaries(text, active);
-  // 流式中标题行还没收齐时只显示「思考」,避免半截标题闪一下。
-  const pending = !titled && active && /^\s*(\*\*|#)/.test(text) && !text.trimStart().includes("\n");
-  // 即使 GPT 偶尔返回原始思考，也必须保留普通思考的滚动上限和总结入口。
-  if (!titled && !summaries && !pending) {
-    return <Thinking text={text} messageId={messageId} active={active} showActivityIndicator />;
-  }
-  const title = titled?.title ?? tr("思考", "Thinking");
-  // 整段都是标题行(一次思考里的多条简短总结)时没有正文可展开。
-  const body = summaries ? "" : titled ? titled.body : pending ? "" : text.trim();
-  if (summaries && summaries.length > 1) {
-    return (
-      <div className="coherent-thought is-multi">
-        <div className="coherent-thought-trigger is-cot-title">
-          <span className="thinking-icon" aria-hidden="true"><Icon name="thinking" size={14} /></span>
-          <span className="coherent-thought-lines">
-            {summaries.map((line, index) => <span key={index} className="coherent-thought-line">{line}</span>)}
-          </span>
-        </div>
-      </div>
-    );
-  }
-  return (
-    <div className={`coherent-thought${open ? " open" : ""}`}>
-      <button className={`coherent-thought-trigger${titled || summaries ? " is-cot-title" : ""}`} type="button" aria-expanded={open} aria-controls={bodyId} disabled={!body} onClick={() => setManual(!open)} title={title}>
-        <span className="thinking-icon" aria-hidden="true"><Icon name="thinking" size={14} /></span>
-        <span className="coherent-thought-title">{title}</span>
-        {body ? (
-          <Icon name="chevron-right" size={12} className="coherent-thought-arrow" />
-        ) : null}
-      </button>
-      {body ? (
-        <div id={bodyId} className="coherent-thought-body" aria-hidden={!open} inert={!open ? true : undefined}>
-          <div className="coherent-thought-body-inner">
-            <div className="stream-prose-block thinking-text">
-              <Markdown text={body} streaming={active} fade="thinking" />
-            </div>
-          </div>
-        </div>
-      ) : null}
-    </div>
-  );
-});

@@ -1,15 +1,5 @@
-import {
-  clampHeight,
-  defaultThinkingGroupHeight,
-  commandDetailHeightStops,
-  defaultCommandDetailHeight,
-  defaultToolDetailHeight,
-  thinkingGroupHeightStops,
-  toolDetailHeightStops,
-} from "../thinking-group-height";
 import { codeThemes, isCodeThemeFamily } from "../code-themes";
 import { uiStorage } from "../ui-storage";
-import { clampThinkingActivityDelayMs, defaultThinkingActivityDelayMs } from "../thinking-activity-delay";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   customThemeVars,
@@ -52,10 +42,8 @@ export type ToolFold = "message" | "position" | "none";
 export type ToolIconColor = "color" | "theme" | "gray";
 /** 思考总结的展示方式:跟在“思考”后面、替换“思考”作为标题、或跟随回复正文样式。 */
 export type ThinkingSummaryStyle = "inline" | "headline" | "prose";
-/** 思考分组方式:single 按总结分组,其余以回复为界;Codex 隐藏总结正文,新版带分层引导线且不限制整组高度。 */
-export type ThinkingGroupMode = "single" | "coherent" | "codex" | "codex-modern";
-/** 思考总结标题的字重与颜色:黑色跟随主题正文色,灰色是默认的弱化色。 */
-export type ThinkingTitleStyle = "bold-dark" | "bold-muted" | "normal-dark" | "normal-muted";
+/** Presentation for GPT runs without an accepted stage marker. */
+export type ThinkingGroupMode = "codex" | "codex-modern";
 /** 半透明玻璃上叠的颜色:当前主题色、按明暗固定的白/黑、或不叠色。 */
 export type GlassTint = "theme" | "neutral" | "none";
 export type FileIconTheme = "devicon" | "material" | "catppuccin" | "pierre";
@@ -84,16 +72,8 @@ const minimalModeKey = "vela.minimalMode";
 const recommendedActionsKey = "vela.recommendedActions";
 const toolIconColorKey = "vela.toolIconColor";
 const thinkingGroupModeKey = "vela.thinkingGroupMode";
-const thinkingActivityDelayEnabledKey = "vela.thinkingActivityDelayEnabled";
-const thinkingActivityDelayMsKey = "vela.thinkingActivityDelayMs";
-const thinkingGroupHeightKey = "vela.thinkingGroupHeight";
-const toolDetailHeightKey = "vela.toolDetailHeight";
-const commandDetailHeightKey = "vela.commandDetailHeight";
-const toolDetailHeightScaleKey = "vela.toolDetailHeightScale";
-const thinkingGroupHeightGrowKey = "vela.thinkingGroupHeightGrow";
 const replyFadeKey = "vela.replyFade";
 const replyPopKey = "vela.replyPop";
-const thinkingTitleStyleKey = "vela.thinkingTitleStyle";
 const thinkingFadeKey = "vela.thinkingFade";
 const thinkingPopKey = "vela.thinkingPop";
 const thinkingSummaryKey = "vela.thinkingSummary";
@@ -136,12 +116,6 @@ function readStored<T>(key: string, accept: (value: unknown) => value is T, fall
     // 隐私模式无法读取本地存储时使用默认值。
   }
   return fallback;
-}
-
-/** 读取高度设置:不是整数或超出档位范围时用默认值。 */
-function readStoredHeight(key: string, stops: readonly number[], fallback: number): number {
-  const value = Number(readStored(key, (raw): raw is string => typeof raw === "string" && /^\d+$/.test(raw), String(fallback)));
-  return clampHeight(stops, value);
 }
 
 function readStoredFlag(key: string, fallback: boolean): boolean {
@@ -199,11 +173,7 @@ function isToolFold(value: unknown): value is ToolFold {
 }
 
 function isThinkingGroupMode(value: unknown): value is ThinkingGroupMode {
-  return value === "single" || value === "coherent" || value === "codex" || value === "codex-modern";
-}
-
-function isThinkingTitleStyle(value: unknown): value is ThinkingTitleStyle {
-  return value === "bold-dark" || value === "bold-muted" || value === "normal-dark" || value === "normal-muted";
+  return value === "codex" || value === "codex-modern";
 }
 
 function isThinkingSummaryStyle(value: unknown): value is ThinkingSummaryStyle {
@@ -338,39 +308,8 @@ export function usePreferences() {
     readStoredJson(hiddenModelsKey, isHiddenModelList, []),
   );
   const [toolIconColor, setToolIconColor] = useState<ToolIconColor>(readToolIconColor);
-  /** 思考分组展开区、以及其中命令/编辑详情的最大高度(px),通过根节点 CSS 变量作用到界面。 */
   const [thinkingGroupMode, setThinkingGroupMode] = useState<ThinkingGroupMode>(() =>
     readStored(thinkingGroupModeKey, isThinkingGroupMode, "codex"),
-  );
-  const [thinkingActivityDelayEnabled, setThinkingActivityDelayEnabled] = useState(() => readStoredFlag(thinkingActivityDelayEnabledKey, true));
-  const [thinkingActivityDelayMs, setThinkingActivityDelayMsState] = useState(() => clampThinkingActivityDelayMs(Number(
-    readStored(thinkingActivityDelayMsKey, (raw): raw is string => typeof raw === "string" && /^\d+$/.test(raw), String(defaultThinkingActivityDelayMs)),
-  )));
-  const setThinkingActivityDelayMs = useCallback((value: number) => setThinkingActivityDelayMsState(clampThinkingActivityDelayMs(value)), []);
-  const [thinkingGroupHeight, setThinkingGroupHeightState] = useState(() =>
-    readStoredHeight(thinkingGroupHeightKey, thinkingGroupHeightStops, defaultThinkingGroupHeight),
-  );
-  const [toolDetailHeight, setToolDetailHeightState] = useState(() =>
-    readStoredHeight(toolDetailHeightKey, toolDetailHeightStops, defaultToolDetailHeight),
-  );
-  // 命令详情单独设置;未设置过时沿用此前共用的「命令与编辑详情」高度,升级后外观不变。
-  const [commandDetailHeight, setCommandDetailHeightState] = useState(() =>
-    readStoredHeight(
-      commandDetailHeightKey,
-      commandDetailHeightStops,
-      readStoredHeight(toolDetailHeightKey, toolDetailHeightStops, defaultCommandDetailHeight),
-    ),
-  );
-  const setCommandDetailHeight = useCallback((value: number) => setCommandDetailHeightState(clampHeight(commandDetailHeightStops, value)), []);
-  const setThinkingGroupHeight = useCallback((value: number) => setThinkingGroupHeightState(clampHeight(thinkingGroupHeightStops, value)), []);
-  const setToolDetailHeight = useCallback((value: number) => setToolDetailHeightState(clampHeight(toolDetailHeightStops, value)), []);
-  /** 分组实际高度不足设定值时,详情高度按「详情上限 ÷ 分组上限」同比缩小。默认开启。 */
-  const [toolDetailHeightScale, setToolDetailHeightScale] = useState(() => readStoredFlag(toolDetailHeightScaleKey, true));
-  /** 展开命令或编辑详情时增高分组,优先于按比例缩小。 */
-  const [thinkingGroupHeightGrow, setThinkingGroupHeightGrow] = useState(() => readStoredFlag(thinkingGroupHeightGrowKey, true));
-  /** 思考标题（OpenAI 思考总结的首行标题）的字重与颜色，通过根节点属性由 CSS 切换。默认正常字重、灰色。 */
-  const [thinkingTitleStyle, setThinkingTitleStyle] = useState<ThinkingTitleStyle>(() =>
-    readStored(thinkingTitleStyleKey, isThinkingTitleStyle, "normal-muted"),
   );
   const [replyFade, setReplyFade] = useState(() => readStoredFlag(replyFadeKey, true));
   const [replyPop, setReplyPop] = useState(() => readStoredFlag(replyPopKey, false));
@@ -493,8 +432,6 @@ export function usePreferences() {
   useEffect(() => writeStored(toolDisplayKey, toolDisplay), [toolDisplay]);
   useEffect(() => writeStored(toolFoldKey, toolFold), [toolFold]);
   useEffect(() => writeStored(thinkingGroupModeKey, thinkingGroupMode), [thinkingGroupMode]);
-  useEffect(() => writeStored(thinkingActivityDelayEnabledKey, String(thinkingActivityDelayEnabled)), [thinkingActivityDelayEnabled]);
-  useEffect(() => writeStored(thinkingActivityDelayMsKey, String(thinkingActivityDelayMs)), [thinkingActivityDelayMs]);
   useEffect(() => writeStored(toolProcessDetailsKey, String(toolProcessDetails)), [toolProcessDetails]);
   useEffect(() => {
     // 极简模式生效时路径恒为隐藏,但不改写用户保存的开关,关闭极简后仍按原设置显示。
@@ -540,36 +477,6 @@ export function usePreferences() {
     document.documentElement.dataset.toolIconTheme = String(toolIconColor === "theme");
     writeStored(toolIconColorKey, toolIconColor);
   }, [toolIconColor]);
-  useEffect(() => {
-    document.documentElement.style.setProperty("--thinking-group-height", `${thinkingGroupHeight}px`);
-    writeStored(thinkingGroupHeightKey, String(thinkingGroupHeight));
-  }, [thinkingGroupHeight]);
-  useEffect(() => {
-    document.documentElement.style.setProperty("--tool-detail-height", `${toolDetailHeight}px`);
-    writeStored(toolDetailHeightKey, String(toolDetailHeight));
-  }, [toolDetailHeight]);
-  useEffect(() => {
-    document.documentElement.style.setProperty("--command-detail-height", `${commandDetailHeight}px`);
-    writeStored(commandDetailHeightKey, String(commandDetailHeight));
-  }, [commandDetailHeight]);
-  useEffect(() => {
-    document.documentElement.style.setProperty("--tool-detail-ratio", (toolDetailHeight / thinkingGroupHeight).toFixed(4));
-    document.documentElement.style.setProperty("--command-detail-ratio", (commandDetailHeight / thinkingGroupHeight).toFixed(4));
-  }, [thinkingGroupHeight, toolDetailHeight, commandDetailHeight]);
-  useEffect(() => {
-    document.documentElement.dataset.toolDetailScale = String(toolDetailHeightScale);
-    writeStored(toolDetailHeightScaleKey, String(toolDetailHeightScale));
-  }, [toolDetailHeightScale]);
-  useEffect(() => {
-    document.documentElement.dataset.thinkingGroupGrow = String(thinkingGroupHeightGrow);
-    writeStored(thinkingGroupHeightGrowKey, String(thinkingGroupHeightGrow));
-  }, [thinkingGroupHeightGrow]);
-  useEffect(() => {
-    const [weight, color] = thinkingTitleStyle.split("-") as [string, string];
-    document.documentElement.dataset.thinkingTitleWeight = weight;
-    document.documentElement.dataset.thinkingTitleColor = color;
-    writeStored(thinkingTitleStyleKey, thinkingTitleStyle);
-  }, [thinkingTitleStyle]);
   // 流式文字的淡入、弹跳动画由 CSS 按根节点属性切换,不必把开关传到每个 Markdown。
   useEffect(() => {
     document.documentElement.dataset.replyFade = String(replyFade);
@@ -675,14 +582,6 @@ export function usePreferences() {
     recommendedActions,
     toolIconColor,
     thinkingGroupMode,
-    thinkingActivityDelayEnabled,
-    thinkingActivityDelayMs,
-    thinkingGroupHeight,
-    toolDetailHeight,
-    commandDetailHeight,
-    toolDetailHeightScale,
-    thinkingGroupHeightGrow,
-    thinkingTitleStyle,
     replyFade,
     replyPop,
     thinkingFade,
@@ -749,16 +648,8 @@ export function usePreferences() {
     setRecommendedActions,
     setToolIconColor,
     setThinkingGroupMode,
-    setThinkingActivityDelayEnabled,
-    setThinkingActivityDelayMs,
-    setThinkingGroupHeight,
-    setToolDetailHeight,
-    setCommandDetailHeight,
-    setToolDetailHeightScale,
-    setThinkingGroupHeightGrow,
     setReplyFade,
     setReplyPop,
-    setThinkingTitleStyle,
     setThinkingFade,
     setThinkingPop,
     setThinkingSummary,

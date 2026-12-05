@@ -20,7 +20,7 @@ import { PanelLayoutActions } from "./components/PanelLayoutActions";
 import { useMessagesEmpty } from "./hooks/useMessages";
 import { FileIconThemeProvider } from "./components/FileTypeIcon";
 import { ThinkingGroupModeContext, ThinkingModelCatalogContext } from "./components/ThinkingGroupModeContext";
-import { ThinkingActivityDelayContext } from "./hooks/useDelayedThinkingActivity";
+import { RunningSummaryModeContext, useRuntimeRunningSummaryMode } from "./hooks/useRunningSummaryMode";
 import { OnboardingView } from "./components/OnboardingView";
 import { PlanDocumentProvider } from "./components/PlanPanel";
 import { ScreenPresence } from "./components/MotionPresence";
@@ -155,6 +155,7 @@ const navEntryKey = (entry: NavEntry) => `${entry.page}:${entry.conversationId ?
 
 export function App() {
   const preferences = usePreferences();
+  const runningSummaryMode = useRuntimeRunningSummaryMode();
   const sounds = useNotificationSounds(preferences.soundEffects);
   const session = useSession(sounds.notify);
   const [renamingConversation, setRenamingConversation] = useState<{ id: string; title: string } | null>(null);
@@ -1130,8 +1131,8 @@ export function App() {
 
   return (
     <LiquidGlassContext.Provider value={preferences.liquidGlassEnabled ? preferences.scheme : null}>
+    <RunningSummaryModeContext.Provider value={runningSummaryMode}>
     <ThinkingGroupModeContext.Provider value={preferences.thinkingGroupMode}>
-    <ThinkingActivityDelayContext.Provider value={preferences.thinkingActivityDelayEnabled ? preferences.thinkingActivityDelayMs : 0}>
     <ThinkingModelCatalogContext.Provider value={models.catalog?.models ?? []}>
     <CodeThemeContext.Provider value={preferences.codeTheme}>
     <FileIconThemeProvider value={preferences.fileIconTheme} scheme={preferences.scheme}>
@@ -1554,8 +1555,8 @@ export function App() {
     </FileIconThemeProvider>
     </CodeThemeContext.Provider>
     </ThinkingModelCatalogContext.Provider>
-    </ThinkingActivityDelayContext.Provider>
     </ThinkingGroupModeContext.Provider>
+    </RunningSummaryModeContext.Provider>
     </LiquidGlassContext.Provider>
   );
 }

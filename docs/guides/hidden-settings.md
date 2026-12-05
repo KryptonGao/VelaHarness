@@ -98,20 +98,12 @@ This example selects a plain circle and a 20% threshold. If you already have `en
 | Key | Values | Default | Effect |
 | --- | --- | --- | --- |
 | `vela.thinkingSummaryStyle` | `"inline"`, `"headline"`, `"prose"` | `"prose"` | Place an available summary after the Thinking label, use it as the heading, or style it like reply text. This does not enable summary generation. |
-| `vela.thinkingGroupMode` | `"single"`, `"coherent"`, `"codex"`, `"codex-modern"` | `"codex"` | Choose how supported reasoning summaries and tool calls are grouped. See the mode descriptions below. |
-| `vela.thinkingActivityDelayEnabled` | `"true"`, `"false"` | `"true"` | Delay the tool-action headline so brief operations do not replace the thinking summary. Off shows the action immediately and preserves the saved delay. |
-| `vela.thinkingActivityDelayMs` | Integer string `"100"`–`"5000"` | `"500"` | Minimum operation duration in milliseconds before the tool-action headline appears, when the delay is enabled. |
-| `vela.thinkingTitleStyle` | `"bold-dark"`, `"bold-muted"`, `"normal-dark"`, `"normal-muted"` | `"normal-muted"` | Choose the weight and color of supported thinking headings. `dark` uses the theme's primary text color, not a hardcoded black. |
-| `vela.thinkingGroupHeight` | Integer string `"160"`–`"640"` | `"280"` | Maximum expanded group height in pixels. |
-| `vela.commandDetailHeight` | Integer string `"120"`–`"400"` | Uses the saved `vela.toolDetailHeight` if present; otherwise `"240"` | Maximum command-output detail height in pixels. |
-| `vela.toolDetailHeight` | Integer string `"120"`–`"400"` | `"240"` | Maximum edit detail height in pixels. |
-| `vela.toolDetailHeightScale` | `"true"`, `"false"` | `"true"` | Scale detail heights down when the actual group height is below its limit. |
-| `vela.thinkingGroupHeightGrow` | `"true"`, `"false"` | `"true"` | Let a group grow up to its height limit when details expand. Takes precedence over proportional scaling. |
 | `vela.replyFade`, `vela.thinkingFade` | `"true"`, `"false"` | `"true"` for each | Fade in streaming reply text or thinking text, respectively. |
 | `vela.replyPop`, `vela.thinkingPop` | `"true"`, `"false"` | `"false"` for each | Add a pop animation to streaming reply text or thinking text, respectively. |
 
-- `single` uses one group per supported reasoning summary. `coherent` groups thinking and tools between visible reply segments while retaining the individual summaries.
-- `codex` groups like `coherent`, but hides the individual summaries in the expanded group. `codex-modern` adds nested guide lines and lets the group grow with its contents: group height, proportional scaling, and grow-with-details settings have no effect in that mode. Command and edit detail limits still apply.
+In **Settings → Conversation display → GPT run log fallback style**, choose **Codex** (default) or **Codex Modern**. This style applies when real-time grouping is off or the tool calls have no valid stage marker, including calls in older conversations. Codex expands to a list of tool calls. Codex Modern adds nested guide lines and grows to fit the list. Both retain separate 240 px limits for command output and edit details.
+
+Upgrading keeps either supported value of `vela.thinkingGroupMode`. The former `single` and `coherent` values, missing values and invalid values resolve to `codex`. Resetting hidden settings preserves the selected fallback style.
 
 ### Intelligent UI diagnostics
 
@@ -120,6 +112,8 @@ Set `"vela.ui.inspector": "1"` to show the developer inspector below a rendered 
 The aggregate metrics panel and its reset button were removed from Settings. Local aggregate counters are still stored under `vela.ui.metrics`. To clear those counters, set the entry to `null` while Vela is fully quit. This does not reset saved inputs on individual interactive cards.
 
 ## Experimental behavior
+
+**Settings → Interface → Experimental features → Real-time grouping and titles (GPT)** has three modes. **Off** (default) uses the selected run log fallback style for all GPT tool calls. **Smart** groups calls when GPT supplies a valid stage title. **Forced** requires a title before GPT starts a new multi-step stage, with one correction when needed. If a valid title is still unavailable, the task continues with the fallback style. Text replies and single simple calls can proceed directly. Changing the mode preserves recorded titles and tool results for later playback.
 
 | Key | Values | Default | Effect |
 | --- | --- | --- | --- |

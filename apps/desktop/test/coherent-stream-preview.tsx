@@ -1,5 +1,5 @@
 /** A live group with many steps inside a real AgentPane; window.__tick() streams one more thinking delta.
- *  ?steps=300&display=card|compact&mode=coherent|single&tools=1 (tools per message; with mode=single each message folds its tools into one run group) */
+ *  ?steps=300&display=card|compact&mode=codex|codex-modern&tools=1 (tools per message) */
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { AgentInfo, ToolTrace } from "@vela/shared";
@@ -11,7 +11,7 @@ import "../src/renderer/styles.css";
 
 const params = new URLSearchParams(location.search);
 const steps = Number(params.get("steps") ?? 300);
-const mode = params.get("mode") === "single" ? "single" : "coherent";
+const mode = params.get("mode") === "codex-modern" ? "codex-modern" : "codex";
 const plain = params.has("plain");
 const perMessage = Number(params.get("tools") ?? 1);
 const display: ToolDisplay = params.get("display") === "card" ? "card" : "compact";

@@ -523,13 +523,7 @@
 }
 .thinking-scroll-viewport .md-content > p { margin: 0 0 0.85em; }
 .thinking-scroll-viewport .md-content > p:last-child { margin-bottom: 0; }
-/* 思考分组(OpenAI CoT 总结):标题折叠,展开后思考正文和工具调用挂在同一条引导线下。
-   视口比单纯的思考区高得多,引导线在滚动内容里面,上下漸进模糊时跟着一起淡出。 */
-.thinking-group-shell > .thinking-scroll-viewport { max-height: var(--thinking-group-height, 280px); }
-/* 详情联动增高时只抬高视口上限,内容不足时按内容自然收缩,不再用 min-height 撑出空白。 */
-:root[data-thinking-group-grow="true"] .thinking-group-shell > .thinking-scroll-viewport {
-  max-height: min(var(--thinking-group-height, 280px), var(--thinking-group-expanded-height, var(--thinking-group-height, 280px)));
-}
+.thinking-group-shell > .thinking-scroll-viewport { max-height: 280px; }
 .thinking-group-rail {
   margin: 4px 0 2px 7px;
   padding: 2px 14px 2px 15px;
@@ -539,15 +533,7 @@
 /* 仅分组视图:工具详情(命令输出、diff)的高度上限比普通工具卡片更低,分组里同时展开几个也不会撑得太高。 */
 .thinking-group-rail .tool-details-scroll > .thinking-scroll-viewport,
 .thinking-group-rail .compact-diff-scroll-shell > .thinking-scroll-viewport {
-  max-height: var(--tool-detail-height, 200px);
-}
-/* 开启「按比例缩放」后:分组实际高度不足设定值时,详情按「详情上限 ÷ 分组上限」同比缩小。 */
-:root[data-tool-detail-scale="true"]:not([data-thinking-group-grow="true"]) .thinking-block:not(.is-codex-modern) .thinking-group-rail .tool-details-scroll > .thinking-scroll-viewport,
-:root[data-tool-detail-scale="true"]:not([data-thinking-group-grow="true"]) .thinking-block:not(.is-codex-modern) .thinking-group-rail .compact-diff-scroll-shell > .thinking-scroll-viewport {
-  max-height: min(
-    var(--tool-detail-height, 200px),
-    calc(var(--thinking-group-live-height, var(--thinking-group-height, 280px)) * var(--tool-detail-ratio, 0.7143))
-  );
+  max-height: 240px;
 }
 .thinking-group-rail > .tool-card-list { margin: 0; }
 /* Codex 风格:展开后只有工具行,不画左侧引导线,也不再缩进;左右边缘都与标题行对齐,宽度向两侧撑满。 */
@@ -584,16 +570,6 @@
   font-size: calc(12px * var(--ui-scale));
   line-height: 1;
 }
-.thinking-group-failed {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  margin-left: 1px;
-  border-radius: 50%;
-  background: var(--danger);
-}
-/* 连贯模式:两段回复之间的思考与工具合成一组。标题是汇总句,前面没有图标;
-   组内每次思考总结是一行标题加缩进的正文,按到达顺序与工具行交替排列。 */
 /* 分组标题与回复正文字体、字号、字重、行高一致,只有颜色保持灰色。 */
 .thinking-block.is-coherent .thinking-headline-trigger {
   font-family: var(--font-reply);
@@ -612,91 +588,17 @@
   margin-right: 1px;
   color: var(--text-muted);
 }
-.coherent-flat { min-width: 0; margin: 2px 0 6px; }
 /* 组内展开的步骤行(已读取、已编辑、待办等动词与标签)与标题一致,跟随回复字体;
    文件名、目录、示例文本和 diff 统计是标识符,保留界面字体,命令仍用等宽。 */
-:is(.thinking-block.is-coherent, .coherent-flat) :is(.tool-compact-summary, .tool-compact-line, .plan-checklist) {
+.thinking-block.is-coherent :is(.tool-compact-summary, .tool-compact-line, .plan-checklist) {
   font-family: var(--font-reply);
   font-weight: var(--font-reply-weight);
   -webkit-text-stroke: var(--font-reply-stroke) currentColor;
 }
-:is(.thinking-block.is-coherent, .coherent-flat) :is(.tool-compact-name, .tool-compact-dir, .tool-compact-sample:not(.is-code), .tool-compact-stat) {
+.thinking-block.is-coherent :is(.tool-compact-name, .tool-compact-dir, .tool-compact-sample:not(.is-code), .tool-compact-stat) {
   font-family: var(--font-sans);
   -webkit-text-stroke: 0;
 }
-/* 组内思考标题和展开正文也跟随回复字体,代码仍使用各自的等宽字体。 */
-.coherent-thought {
-  min-width: 0;
-  margin: 8px 0 2px;
-  font-family: var(--font-reply);
-}
-.coherent-thought:first-child { margin-top: 0; }
-.coherent-thought-trigger {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-width: 0;
-  padding: 2px 0;
-  border: 0;
-  background: none;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: calc(14px * var(--ui-scale));
-  font-weight: 550;
-  line-height: 1.55;
-  text-align: left;
-  cursor: pointer;
-}
-.coherent-thought-trigger:disabled { cursor: default; }
-/* 灯泡相对文字行框上移 1px 做视觉对齐，不改变行高和多条总结的首行定位。 */
-.coherent-thought-trigger .thinking-icon { transform: translateY(-1px); }
-/* 一次思考里的多条简短总结:不可折叠,每行与首行同一字号,排在图标右侧。 */
-.coherent-thought.is-multi .coherent-thought-trigger { align-items: flex-start; cursor: default; }
-.coherent-thought.is-multi .thinking-icon { margin-top: 3px; }
-.coherent-thought-lines { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.coherent-thought-line { min-width: 0; overflow-wrap: anywhere; }
-.coherent-thought:not(.is-multi) > .coherent-thought-trigger:not(:disabled):hover { color: var(--text-secondary); }
-.coherent-thought-trigger:focus-visible {
-  outline: 2px solid var(--accent-blue);
-  outline-offset: 2px;
-  border-radius: 4px;
-}
-.coherent-thought-title {
-  min-width: 0;
-  overflow: hidden;
-  animation: vela-overflow-fade auto linear both;
-  animation-timeline: scroll(self inline);
-  white-space: nowrap;
-}
-.coherent-thought-arrow {
-  flex: none;
-  opacity: 0;
-  transition: transform var(--transition-smooth), opacity 0.15s;
-}
-.coherent-thought.open > .coherent-thought-trigger .coherent-thought-arrow,
-.coherent-thought-trigger:hover .coherent-thought-arrow,
-.coherent-thought-trigger:focus-visible .coherent-thought-arrow { opacity: 0.8; }
-.coherent-thought.open .coherent-thought-arrow { transform: rotate(90deg); }
-.coherent-thought-body {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows var(--transition-smooth);
-}
-.coherent-thought.open > .coherent-thought-body { grid-template-rows: 1fr; }
-.coherent-thought-body-inner { min-height: 0; overflow: hidden; }
-.coherent-thought-body .thinking-text,
-.thinking-scroll-viewport .coherent-thought-body .thinking-text {
-  padding: 2px 0 6px;
-  font-size: calc(13px * var(--ui-scale));
-  line-height: 1.62;
-}
-/* 紧凑模式下标题前有图标,正文与标题文字对齐。 */
-.main-chat-view[data-tool-display="compact"] .coherent-thought-body .thinking-text,
-.main-chat-view[data-tool-display="compact"] .thinking-scroll-viewport .coherent-thought-body .thinking-text {
-  padding-left: 22px;
-}
-.thinking-group-rail > .tool-card-list + .coherent-thought { margin-top: 8px; }
 .thinking-scroll-viewport::-webkit-scrollbar { width: 5px; }
 .thinking-scroll-viewport::-webkit-scrollbar-thumb {
   border-radius: var(--radius-pill);
@@ -1448,21 +1350,6 @@ button.compact-diff-card-name:focus-visible {
 }
 .tool-compact-out { margin: 6px 8px 4px; }
 
-
-/* 设置里的「思考标题样式」只作用于模型 CoT 总结的每行标题（单段分组的标题、连贯模式组内每段思考的标题）；
-   没有标题的整段思考文字、流式中的「思考」占位、连贯模式的汇总标题和 Vela 自己生成的总结不受影响。灰色是默认色，不覆盖。 */
-:root[data-thinking-title-weight="normal"] .thinking-cot-title,
-:root[data-thinking-title-weight="normal"] .coherent-thought-trigger.is-cot-title {
-  font-weight: 400;
-}
-:root[data-thinking-title-color="dark"] .thinking-cot-title,
-:root[data-thinking-title-color="dark"] .coherent-thought-trigger.is-cot-title,
-:root[data-thinking-title-color="dark"] .coherent-thought:not(.is-multi) > .coherent-thought-trigger.is-cot-title:not(:disabled):hover {
-  color: var(--text-primary);
-}
-:root[data-thinking-title-color="dark"] .thinking-cot-title.is-running .thinking-summary-excerpt {
-  --shimmer-base: var(--text-primary);
-}
 
 /* ---------- 左侧轮次圆点导航 ---------- */
 

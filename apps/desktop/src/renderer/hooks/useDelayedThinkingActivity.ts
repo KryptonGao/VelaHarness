@@ -1,23 +1,17 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ThinkingActivity } from "../components/thinking-activity";
-import { defaultThinkingActivityDelayMs } from "../thinking-activity-delay";
 
-/** Zero disables the delay, not the live activity headline. */
-export const ThinkingActivityDelayContext = createContext(defaultThinkingActivityDelayMs);
-
-/** Keep the thought headline for quick calls; streaming updates must not restart the delay. */
+/** Keep the thought headline for quick calls. Streaming updates to one call keep the same timer. */
 export function useDelayedThinkingActivity(activity: ThinkingActivity | null): ThinkingActivity | null {
-  const delayMs = useContext(ThinkingActivityDelayContext);
   const id = activity?.tool.id ?? null;
-  const [visible, setVisible] = useState<{ id: string; delayMs: number } | null>(null);
+  const [visibleId, setVisibleId] = useState<string | null>(null);
 
   useEffect(() => {
-    setVisible(null);
-    if (id === null || delayMs === 0) return;
-    const timer = window.setTimeout(() => setVisible({ id, delayMs }), delayMs);
+    setVisibleId(null);
+    if (id === null) return;
+    const timer = window.setTimeout(() => setVisibleId(id), 500);
     return () => window.clearTimeout(timer);
-  }, [id, delayMs]);
+  }, [id]);
 
-  // Never retain a completed call or show stale activity after the setting changes.
-  return delayMs === 0 || (id !== null && visible?.id === id && visible.delayMs === delayMs) ? activity : null;
+  return visibleId === id ? activity : null;
 }

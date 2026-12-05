@@ -72,6 +72,11 @@ export const settingsEntries: readonly SettingsEntry[] = [
   { id: "usage-ring-plus-window", page: "interface", title: (c) => c.appearance.usageRingPlusWindow, keywords: { zh: ["Codex", "5 小时", "每周", "剩余", "圆环"], en: ["Codex", "Plus", "quota", "5h", "1w", "weekly", "lowest"] } },
   { id: "start-page-style", page: "interface", title: (c) => c.appearance.startPageStyle, hint: (c) => c.appearance.startPageStyleHint, keywords: { zh: ["起始页", "首页", "新对话", "静纸", "稿台", "星航", "指挥舱", "经典", "极简", "问候", "预设"], en: ["start page", "home", "new chat", "atelier", "command deck", "deck", "classic", "minimal", "greeting", "prompts"] } },
   {
+    id: "running-summary-mode", page: "interface", title: c => c.appearance.runningSummaryMode,
+    hint: c => `${c.sections.experimental} · ${c.appearance.runningSummaryModeHint}`,
+    keywords: { zh: ["阶段标记", "智能分组", "强制分组", "运行日志", "对话显示", "對話顯示"], en: ["stage markers", "smart grouping", "forced grouping", "running summary", "GPT", "conversation display"] },
+  },
+  {
     id: "race", page: "interface", title: (c) => c.appearance.race,
     hint: (c) => `${c.sections.experimental} · ${c.appearance.raceHint}`,
     keywords: { zh: ["赛马", "竞速", "多模型", "实验性功能"], en: ["race", "/race", "parallel", "experimental features"] },
@@ -115,6 +120,7 @@ export const settingsEntries: readonly SettingsEntry[] = [
   { id: "subagent-naming-style", page: "subagents", title: c => c.subagentNamingStyle.title, hint: c => c.subagentNamingStyle.hint, keywords: { zh: ["子代理命名", "命名风格", "名称风格", "实干类", "艺术类", "真实人物", "人物命名"], en: ["subagent naming", "naming style", "name style", "practical", "artistic", "real person", "namesake", "new subagents"] } },
   { id: "subagent-models", page: "subagents", title: (c) => c.subagentModels.title, hint: (c) => c.subagentModels.hint, keywords: { zh: ["子代理", "子agent", "模型池", "模型", "SubAgent", "派生", "允许的模型"], en: ["subagent", "sub-agent", "model pool", "models", "spawn", "allowed models", "delegate"] } },
 
+  { id: "thinking-group-mode", page: "display", title: (c) => c.appearance.thinkingGroupMode, hint: (c) => c.appearance.thinkingGroupModeHint, keywords: { zh: ["阶段", "运行日志", "回退样式"], en: ["Codex", "Codex Modern", "GPT", "run log", "fallback"] } },
   { id: "run-view", page: "display", title: (c) => c.appearance.runView, hint: (c) => c.appearance.runViewHint, keywords: { zh: ["运行视图", "待办", "待办清单", "Todo", "状态条", "步骤"], en: ["run view", "todo", "todo list", "status", "progress", "steps"] } },
   { id: "recommended-actions", page: "display", title: (c) => c.appearance.recommendedActions, hint: (c) => c.appearance.recommendedActionsHint, keywords: { zh: ["推荐操作", "建议操作", "下一步", "后续操作", "卡片"], en: ["recommended actions", "suggested actions", "next step", "follow-up", "card"] } },
   { id: "thinking-summary", page: "display", title: (c) => c.appearance.thinkingSummary, hint: (c) => c.appearance.thinkingSummaryHint, keywords: { zh: ["思考摘要", "思考总结", "总结"], en: ["thinking summary", "summary", "summarize"] } },

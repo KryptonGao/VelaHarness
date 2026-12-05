@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { ToolTrace } from "@vela/shared";
+import type { RunningSummaryMarker, ToolTrace } from "@vela/shared";
+import { webChatMessages } from "../src/renderer/components/web-chat-messages.ts";
 import type { UiMessage } from "../src/renderer/hooks/useSession.ts";
 import {
-  attachFollowerTools,
   buildTurnItems,
   coherentActions,
   countFailedTools,
   groupAgentStream,
   groupCoherentItems,
   groupProcessItems,
-  hasCoherentTools,
-  isFlatCoherentGroup,
-  latestThoughtId,
+  withoutRunningSummaries,
+  runningStageHeading,
+  type RunningStage,
   shouldFoldRun,
   type ProcessNode,
 } from "../src/renderer/components/tool-sequence.ts";
@@ -54,9 +54,7 @@ describe("buildTurnItems", () => {
       ["thinking", "tool", "text"],
     );
     assert.deepEqual(
-      buildTurnItems([message("m2", { tools: [tool("read", "r1"), tool("edit", "e1")] })]).map((item) =>
-        item.kind === "tool" ? item.tool.id : item.id,
-      ),
+      buildTurnItems([message("m2", { tools: [tool("read", "r1"), tool("edit", "e1")] })]).map((item) => item.kind === "tool" ? item.tool.id : item.kind),
       ["r1", "e1"],
     );
   });
@@ -69,7 +67,7 @@ describe("buildTurnItems", () => {
     const items = buildTurnItems(messages, { includeText: (item) => item.id !== "m2" });
     assert.deepEqual(
       items.map((item) => item.kind),
-      ["tool", "text"],
+      ["tool", "text", "boundary"],
     );
   });
 });
@@ -163,35 +161,6 @@ describe("groupProcessItems", () => {
     assert.deepEqual(nodes.map((node) => node.type), ["run", "text", "run"]);
   });
 
-  it("标题思考跨过回复收纳工具,正文留在组外且顺序不变", () => {
-    for (const display of ["compact", "card"] as const) {
-      const nodes = groupProcessItems(buildTurnItems([
-        message("a", { thinking: "**Implementing changes**\n\nReview the files.", text: "Starting.", tools: [tool("read", "r")] }),
-        message("b", { text: "Continuing." }),
-        message("c", { tools: [tool("edit", "e"), tool("bash", "b")] }),
-        message("d", { text: "Done." }),
-        message("next", { thinking: "**Checking results**\n\nRun tests.", tools: [tool("bash", "test")] }),
-      ]), display);
-      assert.deepEqual(nodes.map((node) => node.type), ["thinking", "run", "text", "text", "text", "thinking", "tool"]);
-      assert.deepEqual(runToolIds(nodes[1]!), ["r", "e", "b"]);
-      assert.deepEqual(nodes.filter((node) => node.type === "text").map((node) => node.text), ["Starting.", "Continuing.", "Done."]);
-      assert.equal(nodes[6]!.type === "tool" && nodes[6]!.tool.id, "test");
-    }
-  });
-
-  it("跨回复归入的单个工具保留来源,交互卡片仍单独渲染", () => {
-    const nodes = groupProcessItems(buildTurnItems([
-      message("a", { thinking: "**Implementing changes**\n\nReview the files.", text: "Starting." }),
-      message("b", { tools: [tool("ask_user_question", "q")] }),
-      message("c", { text: "Continuing.", tools: [tool("edit", "e")] }),
-      message("d", { thinking: "plain reasoning", tools: [tool("read", "r")] }),
-    ]), "compact");
-    assert.deepEqual(nodes.map((node) => node.type), ["thinking", "tool", "tool", "text", "text", "thinking", "tool"]);
-    assert.equal(nodes[1]!.messageId, "b");
-    assert.equal(nodes[2]!.messageId, "c");
-    assert.equal(nodes[6]!.messageId, "d");
-  });
-
   it("交互卡片等不可折叠工具打断分组", () => {
     const items = buildTurnItems([
       message("m1", { tools: [tool("bash", "b1"), tool("read", "r1")] }),
@@ -210,97 +179,6 @@ describe("countFailedTools", () => {
     const running: ToolTrace = { ...tool("bash", "c"), status: "running" };
     assert.equal(countFailedTools([tool("read", "a"), failed, running, failed]), 2);
     assert.equal(countFailedTools([]), 0);
-  });
-});
-
-describe("attachFollowerTools", () => {
-  const titled = "**Considering DOM manipulations**\n\nLooking at the toggle state.";
-
-  it("moves tools from later thinking-less messages under the titled thinking", () => {
-    const lead = message("a", { thinking: titled, tools: [tool("update_plan", "plan")] });
-    const next = message("b", { tools: [tool("edit", "e1"), tool("edit", "e2")] });
-    const last = message("c", {});
-    const units = attachFollowerTools([lead, next, last]);
-    assert.equal(units.length, 1);
-    assert.deepEqual(units[0]!.message.tools.map((item) => item.id), ["plan", "e1", "e2"]);
-    assert.deepEqual(units[0]!.memberIds, ["a", "b", "c"]);
-    assert.equal(units[0]!.message.id, "a");
-  });
-
-  it("keeps tools after a reply in the preceding group and preserves the reply", () => {
-    const lead = message("a", { thinking: titled });
-    const reply = message("b", { text: "Done.", tools: [tool("bash", "t")] });
-    const later = message("c", { tools: [tool("read", "r")] });
-    const units = attachFollowerTools([lead, reply, later]);
-    assert.deepEqual(units.map((unit) => unit.message.id), ["a", "b"]);
-    assert.deepEqual(units[0]!.message.tools.map((item) => item.id), ["t", "r"]);
-    assert.deepEqual(units[0]!.memberIds, ["a", "c"]);
-    assert.deepEqual(units[1]!.message.tools, []);
-    assert.equal(units[1]!.message.text, "Done.");
-  });
-
-  it("attaches across multiple replies even when the titled message has text", () => {
-    const lead = message("a", { thinking: titled, text: "Starting.", tools: [tool("read", "r")] });
-    const reply = message("b", { text: "Continuing." });
-    const later = message("c", { tools: [tool("edit", "e")] });
-    const done = message("d", { text: "Done." });
-    const units = attachFollowerTools([lead, reply, later, done]);
-    assert.deepEqual(units.map((unit) => unit.message.text), ["Starting.", "Continuing.", "Done."]);
-    assert.deepEqual(units[0]!.message.tools.map((item) => item.id), ["r", "e"]);
-    assert.deepEqual(units[0]!.memberIds, ["a", "c"]);
-    assert.equal(lead.tools.length, 1);
-    assert.equal(later.tools.length, 1);
-  });
-
-  it("starts a new group at the next titled thinking and at user messages", () => {
-    const units = attachFollowerTools([
-      message("a", { thinking: titled }),
-      message("b", { text: "Continuing." }),
-      message("c", { thinking: "**Next step**\n\nCheck the result.", text: "Checking." }),
-      message("d", { tools: [tool("read", "r")] }),
-      message("u", { role: "user", text: "New task." }),
-      message("e", { tools: [tool("edit", "e")] }),
-    ]);
-    assert.deepEqual(units.map((unit) => unit.message.id), ["a", "b", "c", "u", "e"]);
-    assert.deepEqual(units.map((unit) => unit.message.tools.map((item) => item.id)), [[], [], ["r"], [], ["e"]]);
-  });
-
-  it("refreshes merged tool status and removes tools when a follower gains thinking", () => {
-    const lead = message("a", { thinking: titled, text: "Starting." });
-    const running = message("b", { tools: [{ ...tool("edit", "e"), status: "running" }] });
-    const first = attachFollowerTools([lead, running]);
-    const completed = { ...running, tools: [tool("edit", "e")] };
-    const second = attachFollowerTools([lead, completed]);
-    assert.equal(first[0]!.message.tools[0]!.status, "running");
-    assert.equal(second[0]!.message.tools[0]!.status, "done");
-    assert.notEqual(first[0]!.message, second[0]!.message);
-    const next = { ...completed, thinking: "**Next step**\n\nReview." };
-    assert.deepEqual(attachFollowerTools([lead, next]).map((unit) => unit.message.tools.length), [0, 1]);
-  });
-
-  it("keeps the group live when a reply also contains a running tool", () => {
-    const lead = message("a", { thinking: titled });
-    const reply = message("b", { text: "Continuing.", tools: [{ ...tool("edit", "e"), status: "running" }] });
-    const units = attachFollowerTools([lead, reply]);
-    assert.deepEqual(units[0]!.memberIds, ["a", "b"]);
-    assert.deepEqual(units[1]!.message.tools, []);
-    const completed = { ...reply, tools: [tool("edit", "e")] };
-    assert.deepEqual(attachFollowerTools([lead, completed])[0]!.memberIds, ["a"]);
-  });
-
-  it("stops at the next thinking and leaves untitled thinking alone", () => {
-    const first = message("a", { thinking: titled, tools: [tool("read", "r1")] });
-    const second = message("b", { thinking: "plain reasoning", tools: [tool("read", "r2")] });
-    const after = message("c", { tools: [tool("read", "r3")] });
-    const units = attachFollowerTools([first, second, after]);
-    assert.deepEqual(units.map((unit) => unit.message.id), ["a", "b", "c"]);
-    assert.deepEqual(units.map((unit) => unit.message.tools.length), [1, 1, 1]);
-  });
-
-  it("reuses merged messages while nothing changed", () => {
-    const lead = message("a", { thinking: titled });
-    const follower = message("b", { tools: [tool("read", "r")] });
-    assert.equal(attachFollowerTools([lead, follower])[0]!.message, attachFollowerTools([lead, follower])[0]!.message);
   });
 });
 
@@ -324,12 +202,12 @@ describe("groupCoherentItems", () => {
     assert.deepEqual(nodes.filter((node) => node.type === "text").map((node) => node.text), ["Reply one.", "Reply two."]);
   });
 
-  it("keeps interactive and non-foldable tools inside the group", () => {
+  it("keeps user interaction outside the collapsed log", () => {
     const nodes = groupCoherentItems(buildTurnItems([
       message("a", { tools: [tool("ask_user_question", "q"), tool("web_search", "w")] }),
     ]));
-    assert.equal(nodes.length, 1);
-    assert.equal(nodes[0]!.type === "group" && nodes[0]!.entries.length, 2);
+    assert.deepEqual(nodes.map(node => node.type), ["tool", "group"]);
+    assert.equal(nodes[0]!.id, "q");
   });
 
   it("starts a new group after consecutive replies and ignores blank thinking", () => {
@@ -363,38 +241,6 @@ describe("coherentActions", () => {
     assert.deepEqual(coherentActions(groupCoherentItems(buildTurnItems([message("m", { thinking: "t" })])).flatMap((node) => node.type === "group" ? node.entries : [])), []);
   });
 
-  it("flattens groups with at most three tool calls", () => {
-    const entriesOf = (count: number) => groupCoherentItems(buildTurnItems([
-      message("m", { thinking: "t", tools: Array.from({ length: count }, (_, index) => tool("read", `r${index}`)) }),
-    ])).flatMap((node) => node.type === "group" ? node.entries : []);
-    assert.equal(isFlatCoherentGroup(entriesOf(0)), true);
-    assert.equal(isFlatCoherentGroup(entriesOf(3)), true);
-    assert.equal(isFlatCoherentGroup(entriesOf(4)), false);
-  });
-
-  it("tells whether a group has any tool call to show", () => {
-    const entriesOf = (count: number) => groupCoherentItems(buildTurnItems([
-      message("m", { thinking: "**Plan**\n\nx", tools: Array.from({ length: count }, (_, index) => tool("read", `r${index}`)) }),
-    ])).flatMap((node) => node.type === "group" ? node.entries : []);
-    assert.equal(hasCoherentTools(entriesOf(0)), false);
-    assert.equal(hasCoherentTools(entriesOf(1)), true);
-  });
-});
-
-describe("latestThoughtId", () => {
-  it("returns the last thinking entry, skipping tools after it", () => {
-    const entries = groupCoherentItems(buildTurnItems([
-      message("a", { thinking: "first", tools: [tool("read", "r1")] }),
-      message("b", { thinking: "second", tools: [tool("bash", "b1")] }),
-    ])).flatMap((node) => node.type === "group" ? node.entries : []);
-    assert.equal(latestThoughtId(entries), "b");
-  });
-
-  it("is null when the group has no thinking", () => {
-    const entries = groupCoherentItems(buildTurnItems([message("a", { tools: [tool("read", "r1")] })]))
-      .flatMap((node) => node.type === "group" ? node.entries : []);
-    assert.equal(latestThoughtId(entries), null);
-  });
 });
 
 describe("show_visual sequence placement", () => {
@@ -414,47 +260,184 @@ describe("show_visual sequence placement", () => {
       ["group", "text", "visual", "group", "text"],
     );
   });
+});
 
-  it("never pulls show_visual into an earlier titled ThinkingGroup", () => {
-    const units = attachFollowerTools([
-      message("lead", {
-        thinking: "**Inspect component**\n\nCheck styles.",
-        model: "gpt-5.4",
-        provider: "openai-codex",
-        tools: [tool("read", "r1")],
-      }),
-      message("follow", {
-        model: "gpt-5.4",
-        provider: "openai-codex",
-        tools: [tool("show_visual", "v1")],
-      }),
+describe("running stages", () => {
+  const review = { inProgress: "正在核对改动", completed: "已核对改动" };
+  const testing = { inProgress: "Running tests", completed: "Ran tests" };
+  const marker = (id: string, toolIndex: number, summary: RunningSummaryMarker["summary"] = review): RunningSummaryMarker =>
+    ({ id, toolIndex, summary });
+  const groups = (messages: UiMessage[]) => groupCoherentItems(buildTurnItems(messages)).filter(node => node.type === "group");
+
+  it("groups by start position, with the same ids before and after late results and history restore", () => {
+    const initial = [
+      message("a", { runningSummaries: [marker("check", 0)], tools: [{ ...tool("bash", "first"), status: "running" }] }),
+      message("b", { runningSummaries: [marker("test", 1, testing)], tools: [tool("read", "continued"), tool("bash", "last")] }),
+    ];
+    const completed = [
+      { ...initial[0]!, tools: [{ ...initial[0]!.tools[0]!, status: "done" as const, resultRecorded: true, activity: { body: "late result" } }] },
+      initial[1]!,
+    ];
+    for (const snapshot of [initial, completed, structuredClone(completed)]) {
+      assert.deepEqual(groups(snapshot).map(g => [g.id, g.stage?.completed, g.entries.map(e => e.id)]), [
+        ["stage:check", review.completed, ["first", "continued"]], ["stage:test", testing.completed, ["last"]],
+      ]);
+    }
+    const updated = groups(completed)[0]!.entries[0]!;
+    assert.ok(updated.type === "tool" && updated.tool.activity.body === "late result");
+  });
+
+  it("holds speculative edit previews outside marked groups until their real start", () => {
+    const preview: ToolTrace = { ...tool("edit", "e"), status: "running", activity: { streaming: { added: 1, removed: 0 } } };
+    const first = message("a", { runningSummaries: [marker("first", 0)], tools: [tool("bash", "one"), preview] });
+    const next = { ...first, runningSummaries: [...first.runningSummaries!, marker("second", 1, testing)] };
+    assert.deepEqual(groups([first]).map(g => g.entries.map(e => e.id)), [["one"]]);
+    assert.deepEqual(groups([next]).map(g => g.entries.map(e => e.id)), [["one"], []]);
+    const started = { ...preview, resultRecorded: false, activity: { path: "a.ts" } };
+    assert.deepEqual(groups([{ ...next, tools: [first.tools[0]!, started] }]).map(g => g.entries.map(e => e.id)), [["one"], ["e"]]);
+    assert.deepEqual(groups([message("a", { tools: [preview] })])[0]!.entries.map(e => e.id), ["e"]);
+  });
+
+  it("a repeated goal keeps its marker id, and thinking alone never creates a stage", () => {
+    const result = groups([
+      message("thought", { thinking: "**Checking changes**" }),
+      message("mark", { runningSummaries: [marker("first", 0)] }),
+      message("work", { tools: [tool("bash", "b")] }),
+      message("again", { runningSummaries: [marker("repeat", 0)], tools: [tool("read", "r")] }),
     ]);
-    assert.deepEqual(
-      units.map((unit) => ({ id: unit.message.id, tools: unit.message.tools.map((item) => item.id) })),
-      [
-        { id: "lead", tools: ["r1"] },
-        { id: "follow", tools: ["v1"] },
+    assert.deepEqual(result.map(g => g.stage?.id), [undefined, "first"]);
+    assert.deepEqual(result[1]!.entries.map(e => e.id), ["b", "r"]);
+  });
+
+  it("invalid markers and unmarked older transcripts use fallback groups", () => {
+    const first = message("a", { runningSummaries: [marker("check", 0)], tools: [tool("read", "r")] });
+    const unknownField = { ...review, extra: "outside the tool schema" };
+    for (const invalid of [marker("broken", 0, null), marker("bad", 0, { inProgress: "", completed: "done" }), marker("extra", 0, unknownField), marker("bad", 8)]) {
+      const next = message("b", { runningSummaries: [invalid], tools: [tool("bash", "b")] });
+      assert.deepEqual(groups([first, next]).map(g => g.stage?.id), ["check", undefined]);
+    }
+    assert.equal(groups([message("old", { thinking: "**Test**", tools: [tool("bash", "b")] })])[0]!.stage, undefined);
+  });
+
+  it("ends a stage at visible or externally rendered text, native cards, user turns and source changes", () => {
+    const first = message("a", { runningSummaries: [marker("check", 0)], tools: [tool("read", "r")] });
+    const later = message("c", { tools: [tool("edit", "e")] });
+    for (const boundary of [
+      message("b", { text: "Visible" }), message("b", { role: "user" }), message("b", { model: "deepseek" }),
+      message("b", { provider: "custom", model: first.model }), message("b", { planIds: ["plan"] }),
+      message("b", { tools: [tool("ask_user_question", "q")] }), message("b", { tools: [tool("show_visual", "v")] }),
+    ]) {
+      const nodes = groupCoherentItems(buildTurnItems([first, boundary, later], { includeText: () => false }));
+      assert.deepEqual(nodes.filter(node => node.type === "group").map(g => g.stage?.id), ["check", undefined]);
+    }
+    assert.deepEqual(groups([{ ...first, turnStartedAt: 100 }, { ...later, turnStartedAt: 200 }]).map(g => g.stage?.id), ["check", undefined]);
+    assert.deepEqual(groups([{ ...first, model: "deepseek" }]).map(g => g.stage?.id), [undefined]);
+    assert.deepEqual(groups([{ ...first, model: "internal", modelName: "GPT via custom provider" }]).map(g => g.stage?.id), ["check"]);
+  });
+
+  it("places visible prose between the calls that surrounded it in the same SDK message", () => {
+    const notes = ["Starting. ", "Reviewed. ", "Testing."];
+    const source = message("a", {
+      text: notes.join(""), tools: [tool("read", "scan"), tool("bash", "test"), tool("edit", "unmarked")],
+      runningSummaries: [marker("check", 0), marker("verify", 1, testing)],
+      textPositions: [
+        { end: notes[0]!.length }, { afterCallId: "scan", end: notes[0]!.length + notes[1]!.length },
+        { afterCallId: "test", end: notes.join("").length },
       ],
-    );
+    });
+    const nodes = groupCoherentItems(buildTurnItems([source]));
+    assert.deepEqual(nodes.map(n => n.type === "text" ? n.text : n.type === "group" ? n.stage?.id : n.type),
+      [notes[0], "check", notes[1], "verify", notes[2], undefined]);
+    assert.deepEqual(groups([{ ...source, textPositions: [{ afterCallId: "unknown", end: notes.join("").length }] }])
+      .map(g => g.entries.map(e => e.id)), [["scan"], ["test", "unmarked"]]);
+    const markerWithProse = message("b", { text: "Changing direction.", tools: [tool("read", "next")],
+      runningSummaries: [marker("old", 0), marker("new", 0, testing)],
+      textPositions: [{ afterCallId: "old", end: "Changing direction.".length }] });
+    assert.deepEqual(groupCoherentItems(buildTurnItems([markerWithProse])).map(n => n.type === "group" ? n.stage?.id : n.type), ["text", "new"]);
+  });
 
-    const items = buildTurnItems([
-      message("lead", {
-        thinking: "**Inspect component**\n\nCheck styles.",
-        model: "gpt-5.4",
-        provider: "openai-codex",
-        tools: [tool("read", "r1")],
-      }),
-      message("follow", {
-        model: "gpt-5.4",
-        provider: "openai-codex",
-        text: "示意图如下：",
-        tools: [tool("show_visual", "v1")],
-      }),
+  it("preserves marked search/fetch results and adjusts marker positions after legacy web projection", () => {
+    const source = message("a", { runningSummaries: [marker("web", 3)], tools: [
+      tool("web_search", "old-a"), tool("web_search", "old-b"), tool("web_fetch", "hidden"),
+      tool("web_search", "marked-a"), { ...tool("web_search", "marked-b"), status: "error" }, tool("web_fetch", "recorded"),
+    ] });
+    const view = webChatMessages([source]);
+    assert.deepEqual(groups(view).map(g => [g.stage?.id, g.entries.map(e => e.id)]), [
+      [undefined, ["old-a"]], ["web", ["marked-a", "marked-b", "recorded"]],
     ]);
-    const nodes = groupProcessItems(items, "card");
-    assert.deepEqual(
-      nodes.map((node) => node.type === "tool" ? `tool:${node.tool.id}` : node.type),
-      ["thinking", "tool:r1", "text", "tool:v1"],
+    assert.equal(source.runningSummaries![0]!.toolIndex, 3);
+    const fallback = webChatMessages([withoutRunningSummaries(source)]);
+    assert.deepEqual(groups(fallback).map(g => [g.stage?.id, g.entries.map(e => e.id)]), [[undefined, ["old-a"]]]);
+    assert.deepEqual(groups(view).map(g => g.stage?.id), [undefined, "web"]);
+  });
+
+  it("keeps prose anchored to an invisible marker in place in the fallback view", () => {
+    const source = message("history", {
+      tools: [tool("read", "one"), tool("read", "two")],
+      runningSummaries: [marker("first", 0), marker("second", 1, testing)],
+      text: "Before.Middle.", textPositions: [{ afterCallId: "first", end: 7 }, { afterCallId: "second", end: 14 }],
+    });
+    const view = withoutRunningSummaries(source);
+    assert.equal(view.tools, source.tools);
+    assert.deepEqual(buildTurnItems([view]).map(item => item.kind === "text" ? item.text : item.kind === "tool" ? item.tool.id : item.kind),
+      ["Before.", "one", "Middle.", "two"]);
+    assert.deepEqual(source.textPositions?.map(position => position.afterCallId), ["first", "second"]);
+    assert.equal(source.runningSummaries?.length, 2);
+    assert.equal(withoutRunningSummaries(view), view);
+  });
+
+  it("only uses the requested completed label when the recorded tools support its entire claim", () => {
+    const stage: RunningStage = { id: "check", ...review };
+    const shell: ToolTrace = { ...tool("bash", "bash"), activity: { command: "git diff --stat", body: "" }, resultRecorded: true };
+    const heading = (tool: ToolTrace, state = { live: false, stopped: false }, label = stage) =>
+      runningStageHeading(label, [{ type: "tool", tool, id: tool.id, messageId: "a" }], state);
+    assert.deepEqual(heading(shell), { kind: "title", text: review.completed });
+    assert.deepEqual(heading({ ...shell, resultRecorded: false }), { kind: "incomplete", count: 1 });
+    assert.deepEqual(heading({ ...shell, status: "running" }), { kind: "incomplete", count: 1 });
+    assert.deepEqual(heading({ ...shell, status: "running" }, { live: true, stopped: false }), { kind: "title", text: review.inProgress });
+    assert.deepEqual(heading({ ...shell, status: "error" }, { live: true, stopped: false }), { kind: "failed", count: 1 });
+    assert.deepEqual(heading(shell, { live: false, stopped: true }), { kind: "stopped", count: 1 });
+    assert.deepEqual(runningStageHeading(stage, [], { live: false, stopped: false, failed: true }), { kind: "failed", count: 0 });
+    assert.deepEqual(heading({ ...shell, activity: { command: "git commit -m update" } }, undefined,
+      { ...stage, completed: "已提交并推送" }), { kind: "commands", count: 1 });
+    const file = { ...tool("read", "a"), resultRecorded: true, activity: { path: "Sources/One.swift" } };
+    assert.deepEqual(heading(file, undefined, { ...stage, completed: "Read files" }), { kind: "tools", count: 1 });
+    assert.deepEqual(heading(file, undefined, { ...stage, completed: "Read one.swift" }), { kind: "tools", count: 1 });
+    assert.deepEqual(heading(file, undefined, { ...stage, completed: "Read One.swift" }), { kind: "title", text: "Read One.swift" });
+    for (const command of ["echo git diff", "false && git diff || true", "git diff --help", "git status --ignored\ntrue", "git diff\ntrue"]) {
+      assert.deepEqual(heading({ ...shell, activity: { command } }), { kind: "commands", count: 1 });
+    }
+  });
+
+  it("confirms a commit and push only with receipts for both operations", () => {
+    const commitCommand = 'git commit -m "Update settings"';
+    const commitOutput = "[main 987abcd] Update settings\n 1 file changed, 1 insertion(+)";
+    const pushOutput = "To /projects/origin.git\n   012abcd..987abcd  main -> main";
+    const push = "git push origin main";
+    const shell = (command: string, body: string): ToolTrace => ({
+      ...tool("bash", command), resultRecorded: true, activity: { command, body },
+    });
+    const heading = (title: string, ...calls: ToolTrace[]) => runningStageHeading(
+      { id: "publish", inProgress: "Committing changes", completed: title },
+      calls.map(tool => ({ type: "tool", id: tool.id, messageId: "publish", tool })), { live: false, stopped: false },
     );
+    const commit = shell(commitCommand, commitOutput);
+    for (const label of ["已提交并推送", "Committed and pushed"]) {
+      for (const calls of [
+        [commit, shell(push, pushOutput)],
+        [shell(commitCommand + " && " + push, commitOutput + "\n" + pushOutput)],
+        [commit, shell("git push -u origin main", "To /projects/origin.git\n * [new branch]      main -> main")],
+      ]) assert.deepEqual(heading(label, ...calls), { kind: "title", text: label });
+      for (const calls of [
+        [commit], [shell(push, pushOutput)], [shell(push, pushOutput), commit],
+        [commit, shell(push, "Everything up-to-date")],
+        [commit, shell(push, pushOutput.replace("987abcd", "abcdef0"))],
+        [commit, shell(push, pushOutput.replace("main -> main", "other -> main"))],
+        [commit, shell("git push --dry-run origin main", pushOutput)],
+        [shell("git commit --dry-run", commitOutput), shell(push, pushOutput)],
+        [shell(commitCommand, ""), shell(push, pushOutput)],
+        [commit, shell("echo fake && git push --dry-run", pushOutput)],
+      ]) assert.deepEqual(heading(label, ...calls), { kind: "commands", count: calls.length });
+    }
   });
 });

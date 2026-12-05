@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { partitionThinkingGroups, supportsThinkingGroups, thinkingModelName } from "../src/renderer/thinking-model.ts";
-import { attachFollowerTools, buildTurnItems, groupProcessItems } from "../src/renderer/components/tool-sequence.ts";
+import { buildTurnItems, groupProcessItems } from "../src/renderer/components/tool-sequence.ts";
 import type { UiMessage } from "../src/renderer/hooks/useSession.ts";
 
 const message = (id: string, model?: string, thinking = ""): UiMessage => ({
@@ -32,30 +32,31 @@ test("按原消息 provider/id 解析名称，不能借用别的提供商或当�
   assert.equal(thinkingModelName({ model: "custom" }, models), undefined);
   assert.equal(thinkingModelName({ model: "missing" }, models), undefined);
   const named = { ...message("name-only", "custom"), modelName: "GPT Custom" };
-  assert.equal(partitionThinkingGroups([named], true)[0]?.coherent, true);
-  const lead = { ...named, thinking: "**Planning**\n\nBody.", text: "Visible reply." };
-  const follower = { ...named, id: "next", tools: [{ id: "read", name: "read", status: "done" as const, activity: {} }] };
-  assert.equal(attachFollowerTools([lead, follower]).length, 1);
-  assert.deepEqual(groupProcessItems(buildTurnItems([lead, follower]), "compact").map(node => node.type), ["thinking", "tool", "text"]);
+  assert.equal(partitionThinkingGroups([named])[0]?.coherent, true);
 });
 
 test("混合模型的历史按原消息分段，不随当前选中的 GPT 改写", () => {
   const messages = [message("a", "gpt-6.1"), message("b", "gpt-6.1"), message("c", "deepseek-reasoner"), message("d"), message("e", "gpt-6.1")];
-  assert.deepEqual(partitionThinkingGroups(messages, true).map(section => [section.coherent, section.messages.map(item => item.id)]), [
+  assert.deepEqual(partitionThinkingGroups(messages).map(section => [section.coherent, section.messages.map(item => item.id)]), [
     [true, ["a", "b"]], [false, ["c"]], [false, ["d"]], [true, ["e"]],
   ]);
-  assert.ok(partitionThinkingGroups(messages, false).every(section => !section.coherent));
 });
 
 test("非 GPT 即使原始思考第一行加粗也不把后续工具吞进标题分组", () => {
   const lead = { ...message("a", "deepseek-reasoner", "**Planning**\n\nRaw reasoning."), text: "Visible reply." };
   const follower = { ...message("b", "deepseek-reasoner"), tools: [{ id: "read", name: "read", status: "done" as const, activity: {} }] };
-  assert.deepEqual(attachFollowerTools([lead, follower]).map(unit => unit.memberIds), [["a"], ["b"]]);
   assert.deepEqual(groupProcessItems(buildTurnItems([lead, follower]), "compact").map(node => node.type), ["thinking", "text", "tool"]);
 });
 
-test("GPT 标题分组不能跨模型吸收无思考的后续工具", () => {
-  const lead = message("a", "gpt-6.1", "**Planning**\n\nSummary.");
-  const follower = { ...message("b", "deepseek-reasoner"), tools: [{ id: "read", name: "read", status: "done" as const, activity: {} }] };
-  assert.deepEqual(attachFollowerTools([lead, follower]).map(unit => unit.memberIds), [["a"], ["b"]]);
+test("不同来源的 GPT 消息保持独立", () => {
+  const messages = ["first", "second"].map(provider => ({ ...message(provider, "gpt-6.1"), provider }));
+  assert.deepEqual(partitionThinkingGroups(messages).map(section => section.id), ["first", "second"]);
+});
+
+test("stopped and failed assistant runs never own a retry's terminal state", () => {
+  for (const boundary of [{ turnStopped: true }, { turnFailed: true }, { turnStartedAt: 40 }]) {
+    const first = { ...message("first", "gpt"), ...boundary };
+    const next = { ...message("retry", "gpt"), turnStartedAt: 80 };
+    assert.deepEqual(partitionThinkingGroups([first, next]).map(section => section.id), ["first", "retry"]);
+  }
 });

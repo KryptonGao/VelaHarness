@@ -343,10 +343,11 @@ if (!process.versions.electron) {
           host.style.setProperty('--ui-scale', '0.8');
           host.style.setProperty('--code-scale', '1.2');
           const samples = ${display === 'compact' ? '[false, true]' : '[false]'}.map(grouped => {
-            host.classList.toggle('coherent-flat', grouped);
+            host.classList.toggle('thinking-block', grouped);
+            host.classList.toggle('is-coherent', grouped);
             return {row: font(titles[1].closest('.tool-compact-line, .tool-card-head')), messages: titles.slice(1, 3).map(font), name: font(titles[0])};
           });
-          host.classList.remove('coherent-flat');
+          host.classList.remove('thinking-block', 'is-coherent');
           host.style.removeProperty('--ui-scale');
           host.style.removeProperty('--code-scale');
           delete settings.uiFontLatin;

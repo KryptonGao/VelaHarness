@@ -191,11 +191,11 @@ test("hidden UI settings stay out of the registry while explicitly kept layout s
     "borderless-interface", "usage-ring-logo", "usage-ring-threshold", "combined-mode-picker",
     "combined-model-picker", "composer-capsules",
     "tool-display", "tool-fold", "tool-icon-color", "tool-process-details", "change-summary",
-    "minimal-mode", "file-path", "thinking-summary-style", "thinking-group-mode",
+    "minimal-mode", "file-path", "thinking-summary-style",
     "thinking-activity-delay", "thinking-title-style", "thinking-group-height",
     "reply-animation", "thinking-animation", "intelligent-ui-metrics",
   ];
-  const keptIds = ["info-layout", "start-page-style", "workbench-split", "elastic-scroll"];
+  const keptIds = ["thinking-group-mode", "info-layout", "start-page-style", "workbench-split", "elastic-scroll"];
   const registered = new Set(settingsEntries.map((entry) => entry.id));
   for (const id of hiddenIds) assert.equal(registered.has(id), false, `${id} should stay hidden from Settings`);
   for (const id of keptIds) assert.equal(registered.has(id), true, `${id} should remain in Settings`);
@@ -216,4 +216,17 @@ test("search requires every word, normalizes case and width, and ranks title hit
   assert.equal(ranked[0].entry.id, "palette", "exact page/title prefix should outrank keyword-only hits");
   assert.ok(searchSettings("DARK mode", en).some((result) => result.entry.id === "theme"));
   assert.equal(searchSettings("theme zzzz", en).length, 0);
+});
+
+test("the experimental running summary modes are searchable by localized title and from conversation display", () => {
+  for (const locale of ["zh-CN", "zh-TW", "en", "ja", "ko"] as const) {
+    const copy = settingsCopy(locale);
+    const entries = resolveSettingsEntries(copy);
+    const entry = searchSettings(`${copy.sections.experimental} ${copy.appearance.runningSummaryMode}`, entries)[0]?.entry;
+    assert.equal(entry?.id, "running-summary-mode", locale);
+    assert.equal(entry.page, "interface", locale);
+    for (const query of ["stage markers", "对话显示 分组", "conversation display GPT"]) {
+      assert.ok(searchSettings(query, entries).some(result => result.entry.id === entry.id), locale + " " + query);
+    }
+  }
 });

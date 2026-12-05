@@ -7,9 +7,10 @@ import { ContentSwap } from "./BatchMotion";
 import { ActivityIndicator } from "./ActivityIndicator";
 import { AgentCallDetails } from "./AgentCallDetails";
 import { Markdown } from "./Markdown";
+import { ToolCallRecordDetails, type ToolRecordScope } from "./ToolCallRecordDetails";
 import { McpToolDetails } from "./McpToolDetails";
 import { OpenBackgroundOutputContext } from "./background-output-context";
-import { RawToolResult, ToolResultDetails } from "./ToolResultDetails";
+import { RawToolResult, ToolCallDetails, ToolResultDetails } from "./ToolResultDetails";
 import { browserResultJsonParts, displayTerminalOutput, isMcpDiscoveryTool, needsRawResultFallback, processFailed, splitMcpQuery } from "./tool-result-model";
 import { ScrollFade } from "./ScrollFade";
 import { TerminalCopyButton } from "./TerminalCopyButton";
@@ -142,6 +143,9 @@ function splitToolRuns(tools: ToolTrace[]): ToolTrace[][] {
 }
 
 interface ToolCardProps {
+  recordScope?: ToolRecordScope;
+  staged?: boolean;
+  missingResult?: boolean;
   tool: ToolTrace;
   getQuestion?: QuestionLookup;
   onReplyQuestion?: QuestionReplyHandler;
@@ -151,7 +155,7 @@ interface ToolCardProps {
 /** 入口分发:提问和子代理各自有卡片,其余走通用折叠卡片。 */
 export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
   useContext(QuestionContext);
-  if (props.tool.activity?.mcp) return <GenericToolCard {...props} />;
+  if (props.missingResult || props.tool.activity?.mcp) return <GenericToolCard {...props} />;
   if (props.tool.name === "ask_user_question") {
     return (
       <QuestionCard
@@ -162,8 +166,9 @@ export const ToolCard = memo(function ToolCard(props: ToolCardProps) {
       />
     );
   }
-  if (isAgentToolName(props.tool.name)) return <AgentToolCard tool={props.tool} compact={props.compact} />;
-  if (props.tool.name === "browser_repl") return <BrowserReplCard tool={props.tool} compact={props.compact} />;
+  if (isAgentToolName(props.tool.name)) return <AgentToolCard {...props} />;
+  if (props.tool.name === "browser_repl") return <BrowserReplCard {...props} />;
+  if (props.staged && (props.tool.name === "web_search" || props.tool.name === "web_fetch")) return <GenericToolCard {...props} />;
   if (props.tool.name === "web_fetch") return null;
   if (props.tool.name === "web_search") return <WebToolCard tool={props.tool} compact={props.compact} />;
   if (props.tool.name === "show_visual") return <VisualToolCard tool={props.tool} />;
@@ -216,7 +221,7 @@ function ToolCollapse({
   );
 }
 
-function AgentToolCard({ tool, compact = false }: { tool: ToolTrace; compact?: boolean }) {
+function AgentToolCard({ tool, compact = false, recordScope }: ToolCardProps) {
   const [open, setOpen] = useToolExpanded(foldRowId(tool.id), compact);
   const { onTransitionEnd } = useExpandSettle(open);
   const { openAgent } = useAgentWorkspace();
@@ -237,7 +242,10 @@ function AgentToolCard({ tool, compact = false }: { tool: ToolTrace; compact?: b
   const onTitleClick = canOpen ? openInPane : toggle;
   const summaryLabel = open ? tr("收起", "Collapse") : tr("展开", "Expand");
   const titleText = live ? `${title} · ${agentStatusLabel(live.status)}` : title;
-  const summary = <AgentCallDetails tool={tool} agent={live} />;
+  const summary = <>
+    <AgentCallDetails tool={tool} agent={live} />
+    {recordScope && <ToolCallRecordDetails scope={recordScope} tool={tool} />}
+  </>;
 
   if (compact) {
     return (
@@ -354,7 +362,7 @@ function AgentToolCard({ tool, compact = false }: { tool: ToolTrace; compact?: b
   );
 }
 
-function GenericToolCard({ tool, compact = false }: ToolCardProps) {
+function GenericToolCard({ tool, compact = false, recordScope, missingResult }: ToolCardProps) {
   const [open, setOpen] = useToolExpanded(foldRowId(tool.id), compact);
   const preview = useFilePreview();
   const activity = tool.activity ?? {};
@@ -370,15 +378,16 @@ function GenericToolCard({ tool, compact = false }: ToolCardProps) {
   const subject = mcp ? { name: mcp.tool, dir: "" } : skillName ? { name: skillName, dir: "" } : subjectOf(kind, activity, tool.name);
   const group = mcp ? null : cardToolGroup(tool.name);
   const planEnded = usePlanEnded(tool.id);
-  const planFirst = (tool.name === "update_todos" ? todoFocus(activity.plan) : activity.plan?.[0]) ?? null;
+  const planFirst = !missingResult && (tool.name === "update_todos" ? todoFocus(activity.plan) : activity.plan?.[0]);
   const stat = diffStat(activity.diff) ?? streamingStat(activity);
   const lines = kind === "read" ? readLineCount(activity.body) : null;
   const previewPath = kind === "bash" || mcp ? null : activity.path?.trim() || null;
   const canPreview = Boolean(preview && previewPath);
   const bashIntent = !mcp && kind === "bash" ? bashIntentDisplay(activity.command) : null;
+  const status = missingResult ? "unrecorded" : tool.status;
 
   return (
-    <article className={`tool-card tool-kind-${kind}${mcp || discovery ? " is-mcp" : ""}${bashIntent ? " is-intent" : ""}${group ? ` tool-group-${group}` : ""} is-${tool.status}${open ? " open" : ""}`}>
+    <article className={`tool-card tool-kind-${kind}${mcp || discovery ? " is-mcp" : ""}${bashIntent ? " is-intent" : ""}${group ? ` tool-group-${group}` : ""} is-${status}${open ? " open" : ""}`}>
       <div className="tool-card-top">
         <button
           className="tool-card-head"
@@ -400,7 +409,7 @@ function GenericToolCard({ tool, compact = false }: ToolCardProps) {
               {subject.dir ? <span className={`tool-card-dir${kind === "read" || kind === "edit" || kind === "write" || bashIntent?.kind === "delete" ? " is-file-path" : ""}`}><span className="tool-summary-text">{subject.dir}</span></span> : null}
             </span>
             {mcp || discoveryServer ? <span className="tool-mcp-source" aria-label={trf("MCP 服务器：{0}", "MCP server: {0}", (mcp?.server ?? discoveryServer)!)}><span className="overflow-fade-text">{mcp?.server ?? discoveryServer}</span></span> : null}
-            {stat ? (
+            {missingResult ? <span className="tool-lines">{tr("结果未记录", "Result not recorded")}</span> : stat ? (
               <span className="tool-stat">
                 {stat.added > 0 ? <span className="tool-stat-add">+{stat.added}</span> : null}
                 {stat.removed > 0 ? <span className="tool-stat-del">−{stat.removed}</span> : null}
@@ -408,13 +417,13 @@ function GenericToolCard({ tool, compact = false }: ToolCardProps) {
             ) : lines !== null ? (
               <span className="tool-lines">{trf("{0} 行", "{0} lines", lines)}</span>
             ) : null}
-            {kind === "write" && tool.status === "done" ? <span className="tool-file-created-dot" aria-hidden="true" /> : null}
-            {bashIntent?.kind === "delete" && tool.status === "done" ? <span className="tool-file-created-dot is-deleted" aria-hidden="true" /> : null}
+            {kind === "write" && status === "done" ? <span className="tool-file-created-dot" aria-hidden="true" /> : null}
+            {bashIntent?.kind === "delete" && status === "done" ? <span className="tool-file-created-dot is-deleted" aria-hidden="true" /> : null}
           </span>
-          {compact ? null : <StatusMark status={tool.status} />}
+          {!compact && !missingResult && <StatusMark status={tool.status} />}
           <Icon name="chevron-right" size={12} className="tool-chevron" />
           {compact ? <ToolDurationLabel tool={tool} /> : null}
-          {compact ? <StatusMark status={tool.status} compact /> : null}
+          {compact && !missingResult && <StatusMark status={tool.status} compact />}
         </button>
         {canPreview ? (
           <button
@@ -431,18 +440,22 @@ function GenericToolCard({ tool, compact = false }: ToolCardProps) {
       <ToolCollapse open={open}>
         {() => <>
         <div className="tool-card-body">
-          {backgroundRead ? <BashView
+          {missingResult ? <ScrollFade className="tool-details-scroll" ariaLabel={tr("工具详情，可在区域内滚动", "Tool details, scrollable")}>
+            <ToolCallDetails activity={activity} toolName={tool.name} />
+            {activity.diff && <pre className="tool-result-raw-text">{activity.diff}</pre>}
+          </ScrollFade> : backgroundRead ? <BashView
             onDetails={openBackgroundOutput && tool.status !== "running" ? () => openBackgroundOutput(tool) : undefined}
             command={shellRead?.shell.command ?? activity.command}
             output={tool.status === "error" ? activity.body : shellRead ? shellRead.output : tool.status === "running" ? undefined : activity.body}
             running={tool.status === "running"}
             failed={tool.status === "error" || processFailed(shellRead?.shell.status, shellRead?.shell.exitCode)}
-          /> : mcp ? <McpToolDetails tool={tool} /> : kind === "bash" && !activity.presentation ? <ToolBody kind={kind} activity={activity} status={tool.status} toolName={tool.name} toolId={tool.id} /> : <ScrollFade
+          /> : mcp ? <McpToolDetails tool={tool} recordScope={recordScope} /> : kind === "bash" && !activity.presentation ? <ToolBody kind={kind} activity={activity} status={tool.status} toolName={tool.name} toolId={tool.id} /> : <ScrollFade
             className="tool-details-scroll"
             ariaLabel={tr("工具详情，可在区域内滚动", "Tool details, scrollable")}
           >
             <ToolBody kind={kind} activity={activity} status={tool.status} toolName={tool.name} toolId={tool.id} />
           </ScrollFade>}
+          {(!mcp || missingResult) && recordScope && <ToolCallRecordDetails scope={recordScope} tool={tool} />}
         </div>
         </>}
       </ToolCollapse>
@@ -495,7 +508,7 @@ function BrowserOutput({ output, tool }: { output: string; tool: ToolTrace }) {
  * Browser REPL 专属样式:不再显示一行 `browser_repl`,而是把代码归纳成「打开 → 截图」这样的动作芯片,
  * 展开后是 REPL 代码、文字输出和带地址栏的截图缩略图。
  */
-function BrowserReplCard({ tool, compact = false }: { tool: ToolTrace; compact?: boolean }) {
+function BrowserReplCard({ tool, compact = false, recordScope }: ToolCardProps) {
   const [open, setOpen] = useToolExpanded(foldRowId(tool.id), compact);
   const [zoomed, setZoomed] = useState<number | null>(null);
   const activity = tool.activity ?? {};
@@ -551,6 +564,7 @@ function BrowserReplCard({ tool, compact = false }: { tool: ToolTrace; compact?:
             ) : !screenshots.length ? (
               <div className="browser-call-wait">{tr("无输出", "No output")}</div>
             ) : null}
+            {recordScope && <ToolCallRecordDetails scope={recordScope} tool={tool} />}
             {screenshots.length > 0 ? (
               <div className="browser-call-frames">
                 {screenshots.map((src, index) => (
@@ -744,10 +758,12 @@ function compactPartLabel({ kind, count }: CompactLabelPart): string {
 /** 紧凑模式的一行:文件名打开右侧预览，增减行数和箭头展开差异，bash 点击整行展开输出。 */
 export const CompactToolLine = memo(function CompactToolLine({
   tool,
+  recordScope,
   hideAction = false,
   hideIcon = false,
 }: {
   tool: ToolTrace;
+  recordScope?: ToolRecordScope;
   hideAction?: boolean;
   hideIcon?: boolean;
 }) {
@@ -764,7 +780,7 @@ export const CompactToolLine = memo(function CompactToolLine({
   const kind = toolKind(tool.name);
   const skillRead = isSkillRead(tool);
   const skillName = skillRead ? skillNameOf(tool) : "";
-  if (tool.name === "browser_repl") return <BrowserReplCard tool={tool} compact />;
+  if (tool.name === "browser_repl") return <BrowserReplCard tool={tool} compact recordScope={recordScope} />;
   const activity = tool.activity ?? {};
   const subject = subjectOf(kind, activity, tool.name);
   const bashIntent = kind === "bash" ? bashIntentDisplay(activity.command) : null;
@@ -773,8 +789,9 @@ export const CompactToolLine = memo(function CompactToolLine({
   const stat = diffStat(activity.diff) ?? streamingStat(activity);
   const running = tool.status === "running";
   const failed = tool.status === "error";
-  const hasFileDetails = kind === "edit" || kind === "write";
-  const hasCompactDiff = hasFileDetails && Boolean(activity.diff) && !failed;
+  const fileChange = kind === "edit" || kind === "write";
+  const hasFileDetails = fileChange || Boolean(recordScope);
+  const hasCompactDiff = fileChange && Boolean(activity.diff) && !failed;
   // 参数还在流式生成时自动展开 diff，让内容边写边出现；用户折叠过则尊重折叠。
   const streamingNow = running && Boolean(activity.streaming);
   const detailOpen = streamingNow && hasCompactDiff ? !streamCollapsed : open;
@@ -827,6 +844,7 @@ export const CompactToolLine = memo(function CompactToolLine({
                 <ToolResultDetails activity={activity} status={tool.status} toolName={tool.name} />
               </ScrollFade>
             ) : <BashView command={activity.command} output={activity.body} running={running} failed={failed} />}
+            {recordScope && <ToolCallRecordDetails scope={recordScope} tool={tool} />}
           </div>
           </>}
       </ToolCollapse>
@@ -844,7 +862,9 @@ export const CompactToolLine = memo(function CompactToolLine({
       {removed ? <span className="tool-stat-del">{removed}</span> : null}
     </span>
   ) : null;
-  const detailLabel = detailOpen ? tr("收起文件差异", "Hide file diff") : tr("展开文件差异", "Show file diff");
+  const detailLabel = fileChange
+    ? detailOpen ? tr("收起文件差异", "Hide file diff") : tr("展开文件差异", "Show file diff")
+    : detailOpen ? tr("收起", "Collapse") : tr("展开", "Expand");
 
   return (
     <div className={`tool-compact-item tool-kind-${kind}${hasFileDetails && detailOpen ? " open" : ""}`}>
@@ -902,7 +922,7 @@ export const CompactToolLine = memo(function CompactToolLine({
               type="button"
               aria-expanded={detailOpen}
               aria-label={statText ? `${detailLabel} (${statText})` : detailLabel}
-              title={detailOpen ? tr("收起差异", "Hide diff") : tr("查看差异", "View diff")}
+              title={fileChange ? detailOpen ? tr("收起差异", "Hide diff") : tr("查看差异", "View diff") : detailLabel}
               onClick={toggleDetail}
             >
               {statBadge}
@@ -932,6 +952,7 @@ export const CompactToolLine = memo(function CompactToolLine({
                 <ToolBody kind={kind} activity={activity} status={tool.status} toolName={tool.name} toolId={tool.id} />
               </ScrollFade>
             )}
+            {recordScope && <ToolCallRecordDetails scope={recordScope} tool={tool} />}
           </div>
           </>}
       </ToolCollapse>

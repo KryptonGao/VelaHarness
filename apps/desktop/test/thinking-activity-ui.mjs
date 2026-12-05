@@ -21,13 +21,11 @@ if (!process.versions.electron) {
           import React from 'react';
           import { createRoot } from 'react-dom/client';
           import { flushSync } from 'react-dom';
-          import { ThinkingGroup, CoherentGroup } from './apps/desktop/src/renderer/components/Thinking';
+          import { CoherentGroup } from './apps/desktop/src/renderer/components/Thinking';
           import { ToolList } from './apps/desktop/src/renderer/components/ToolCard';
-          import { ThinkingActivityDelayContext } from './apps/desktop/src/renderer/hooks/useDelayedThinkingActivity';
-          import { defaultThinkingActivityDelayMs } from './apps/desktop/src/renderer/thinking-activity-delay';
           import { AppLocaleProvider, setActiveLocale } from './apps/desktop/src/renderer/locale';
           // Control only the headline delay; leave animations and unrelated timers real.
-          window.activityDelay = defaultThinkingActivityDelayMs;
+          window.activityDelay = 500;
           const realSetTimeout = window.setTimeout.bind(window);
           const realClearTimeout = window.clearTimeout.bind(window);
           const activityTimers = new Map();
@@ -60,34 +58,28 @@ if (!process.versions.electron) {
           const thought = '**Planning the change**\\n\\nInspect files, then update and verify.';
           let revision = 0;
           let state;
-          function Fixture({mode, locale, tools, live, delayMs, display}) {
+          function Fixture({mode, locale, tools, live, display}) {
             const showActivityIndicator = display === 'compact';
             const children = <div data-tool-body><ToolList tools={tools} display={display} fold="none" /></div>;
             const entries = [{type: 'thinking', id: 'thought', messageId: 'message', text: thought},
               ...tools.map(tool => ({type: 'tool', id: tool.id, messageId: 'message', tool}))];
             return <AppLocaleProvider locale={locale}>
-              <ThinkingActivityDelayContext.Provider value={delayMs}>
               <main className="main-chat-view" data-tool-display={display} style={{width: 390, padding: 20}}>
                 <article className="assistant-block">
-                  {mode === 'single'
-                    ? <ThinkingGroup model="gpt-6.1" messageId="message" text={thought}
-                        active={false} live={live} tools={tools} showActivityIndicator={showActivityIndicator}>{children}</ThinkingGroup>
-                    : <CoherentGroup entries={entries} live={live} showActivityIndicator={showActivityIndicator} codex={mode === 'codex'}>
-                        {children}
-                      </CoherentGroup>}
+                  <CoherentGroup entries={entries} live={live} showActivityIndicator={showActivityIndicator} codexModern={mode === 'codex-modern'}>
+                    {children}
+                  </CoherentGroup>
                 </article>
               </main>
-              </ThinkingActivityDelayContext.Provider>
             </AppLocaleProvider>;
           }
           function paint() {
             setActiveLocale(state.locale);
-            window.activityDelay = state.delayMs;
             flushSync(() => root.render(<Fixture key={revision} {...state} />));
           }
           window.beginCase = (mode, locale, tools = [], live = true) => {
             revision += 1;
-            state = {mode, locale, tools, live, delayMs: defaultThinkingActivityDelayMs, display: 'compact'};
+            state = {mode, locale, tools, live, display: 'compact'};
             paint();
           };
           window.updateCase = patch => { state = {...state, ...patch}; paint(); };
@@ -277,7 +269,7 @@ if (!process.versions.electron) {
       await evaluate("document.documentElement.dataset.windowFocused = 'true'");
       await until("typeof window.beginCase === 'function'");
       for (const locale of ["zh-CN", "en"]) {
-        for (const mode of ["single", "coherent", "codex"]) {
+        for (const mode of ["codex", "codex-modern"]) {
           currentCase = `${locale}/${mode}`;
           const label = labels[locale];
           await evaluate(`window.beginCase(${JSON.stringify(mode)}, ${JSON.stringify(locale)})`);
@@ -359,31 +351,6 @@ if (!process.versions.electron) {
           await evaluate("window.advanceActivityTime(window.activityDelay + 1)");
           await expectSummary("Planning the change");
           await evaluate(`window.savedHeadline = document.querySelector(${JSON.stringify(headline)}); window.savedBlock = document.querySelector('.thinking-block')`);
-
-          for (const delayMs of [100, 1200, 5000]) {
-            await update({tools: [tool("edit", "custom-delay-" + delayMs, {path})], delayMs});
-            await expectSummary("Planning the change");
-            await evaluate(`window.advanceActivityTime(${delayMs - 1})`);
-            await expectSummary("Planning the change");
-            await evaluate("window.advanceActivityTime(1)");
-            await expectActivity(label.edit);
-          }
-          // A changed threshold invalidates the old visible state; disabling it is immediate.
-          await update({delayMs: 1200});
-          await expectSummary("Planning the change");
-          await evaluate("window.advanceActivityTime(1199)");
-          await expectSummary("Planning the change");
-          await update({delayMs: 0});
-          await expectActivity(label.edit);
-          await expectShimmer(thoughtShimmer);
-          assert.equal(await evaluate("window.pendingActivityTimers()"), 0, `${currentCase}: disabling cancels the delay timer`);
-          await update({tools: [tool("read", "no-delay", {path})]});
-          await expectActivity(label.read);
-          await update({delayMs: 1200});
-          await expectSummary("Planning the change");
-          await expectActivity(label.read);
-          await update({tools: [], delayMs: 500});
-          await expectSummary("Planning the change");
 
           for (const name of ["read", "edit", "write"]) {
             await update({ tools: [tool(name, name, { path })] });
@@ -472,7 +439,7 @@ if (!process.versions.electron) {
             `${currentCase}: lower row still shows live streamed line counts`);
           await assertHeaderIsolation();
           await update({ tools: [tool("edit", "stat-edit", { path, diff }, "done")], live: false });
-          await expectSummary(mode === "single" ? "Planning the change" : locale === "en" ? "Edited files" : "编辑了文件");
+          await expectSummary(locale === "en" ? "Edited files" : "编辑了文件");
           assert.equal(await evaluate(`document.querySelector(${JSON.stringify(body)}).querySelector('.tool-stat-add').textContent`), "+2",
             `${currentCase}: ended tool row keeps its diff statistics`);
           await assertHeaderIsolation();
@@ -521,12 +488,12 @@ if (!process.versions.electron) {
           await assertIdentity();
 
           await update({ live: false });
-          await expectSummary(mode === "single" ? "Planning the change" : locale === "en" ? "Read files" : "读取了文件");
+          await expectSummary(locale === "en" ? "Read files" : "读取了文件");
           await assertIdentity();
         }
       }
       assert.deepEqual(errors, [], "No renderer console errors");
-      console.log("Thinking activity UI: single/coherent/codex × zh-CN/en; plain generic operation text/tooltips, shared CoT typography and moving 2.4s shimmer in compact/card modes, focus pause/resume, reduced-motion fallback, unchanged rich lower rows, configurable delays, immediate activity when disabled, quick-call suppression, timer cancellation/replacement, streaming statistics isolation, stable nodes, parallel fallback, stale completion, overflow protection and disclosure passed");
+      console.log("Thinking activity UI: Codex/Codex Modern × zh-CN/en; plain generic operation text/tooltips, shared CoT typography and moving 2.4s shimmer in compact/card modes, focus pause/resume, reduced-motion fallback, unchanged rich lower rows, quick-call suppression, timer cancellation/replacement, streaming statistics isolation, stable nodes, parallel fallback, stale completion, overflow protection and disclosure passed");
       app.exit(0);
     } catch (error) {
       console.error(error);

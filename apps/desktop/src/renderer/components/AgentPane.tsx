@@ -1,6 +1,5 @@
 import type { AgentControlAction, AgentInfo } from "@vela/shared";
 import { webChatMessages } from "./web-chat-messages";
-import { VisualToolCard } from "./VisualToolCard";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { AgentRosterMenu } from "./AgentRosterMenu";
 import { AgentHeaderMetric } from "./AgentHeaderMetric";
@@ -20,12 +19,12 @@ import {
 } from "./AgentPanel";
 import { Markdown } from "./Markdown";
 import { AssistantMarkdown } from "./intelligent-ui/AssistantMarkdown";
-import { CoherentGroup, CoherentThought, ThinkingGroup } from "./Thinking";
-import { groupsByReply, useNamedThinkingMessages, useThinkingGroupMode } from "./ThinkingGroupModeContext";
-import { partitionThinkingGroups, supportsThinkingGroups } from "../thinking-model";
-import { CompactToolGroup, CompactToolLine, ToolCard, ToolList, ToolRunGroup } from "./ToolCard";
-import { toolCompactKind } from "./tool-compact";
-import { attachFollowerTools, buildTurnItems, groupAgentStream, groupCoherentItems, groupProcessItems, hasCoherentTools, isFlatCoherentGroup, latestThoughtId, type CoherentNode, type ProcessNode } from "./tool-sequence";
+import { Thinking } from "./Thinking";
+import { ToolSequence } from "./ToolSequence";
+import { useThinkingDisplayMessages } from "./ThinkingGroupModeContext";
+import { supportsThinkingGroups } from "../thinking-model";
+import { ToolList } from "./ToolCard";
+import { groupAgentStream } from "./tool-sequence";
 import { JumpOrb } from "./JumpOrb";
 import type { OrbActivity } from "./jump-orb";
 import { shouldShowJumpToLatest } from "./chat-scroll";
@@ -86,16 +85,9 @@ function VisibleAgentPane({
   toolDisplay, toolFold = "message", onSwitch, onBackToDirectory, ensureMessages, onControl, onSend, follow,
 }: AgentPaneProps & { follow: MutableRefObject<AgentFollow> }) {
   const storedMessages = useMessages(messageStore, conversationId, agent.id);
-  const messages = webChatMessages(useNamedThinkingMessages(messageStore ? storedMessages : providedMessages ?? emptyMessages));
-  const coherent = groupsByReply(useThinkingGroupMode()) && messages.some(supportsThinkingGroups);
-  const positional = toolFold === "position" || coherent;
-  // 按位置折叠或连贯模式时由 AgentProcessSequence 自己归组;否则把没有思考的后续几轮的工具并进前一段标题思考。
-  const units = useMemo(() => positional ? null : attachFollowerTools(messages), [messages, positional]);
-  const memberIdsOf = useMemo(() => new Map(units?.map((unit) => [unit.message.id, unit.memberIds])), [units]);
-  const streamBlocks = useMemo(
-    () => groupAgentStream(units ? units.map((unit) => unit.message) : messages, positional ? "position" : toolFold),
-    [units, messages, positional, toolFold],
-  );
+  const messages = webChatMessages(useThinkingDisplayMessages(messageStore ? storedMessages : providedMessages ?? emptyMessages));
+  const positional = toolFold === "position" || messages.some(supportsThinkingGroups);
+  const streamBlocks = useMemo(() => groupAgentStream(messages, positional ? "position" : toolFold), [messages, positional, toolFold]);
   const lastMessageId = messages.length > 0 ? messages[messages.length - 1]!.id : null;
   const agentId = agent.id;
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -247,22 +239,22 @@ function VisibleAgentPane({
           )
         ) : (
           <div className="agent-stream">
-            {streamBlocks.map((block) => block.messages.length === 1 && !(coherent && block.role === "assistant") ? (
+            {streamBlocks.map((block) => block.messages.length === 1 && !(block.role === "assistant" && supportsThinkingGroups(block.messages[0]!)) ? (
               <AgentStreamMessage
                 key={`${agentId}:${block.id}`}
                 message={block.messages[0]!}
                 senderAgent={findAgentInfo(agents, undefined, block.messages[0]!.inputSender)}
-                streaming={streaming && lastMessageId !== null && (memberIdsOf.get(block.messages[0]!.id)?.includes(lastMessageId) ?? block.messages[0]!.id === lastMessageId)}
+                streaming={streaming && block.messages[0]!.id === lastMessageId}
                 toolDisplay={toolDisplay}
                 toolFold={toolFold}
               />
             ) : (
-              <AgentProcessSequence
-                key={`${agentId}:${block.id}`}
-                messages={block.messages}
-                streamingId={streaming ? lastMessageId : null}
-                toolDisplay={toolDisplay}
-              />
+              <article key={`${agentId}:${block.id}`} className="assistant-block" data-arrival-key={block.id}>
+                <ToolSequence conversationId={conversationId} agentId={agent.id} messages={block.messages} activeAssistantId={streaming ? lastMessageId ?? undefined : undefined}
+                  stopped={block.messages.at(-1)?.id === lastMessageId && agent.status === "aborted"}
+                  failed={block.messages.at(-1)?.id === lastMessageId && agent.status === "failed"}
+                  toolDisplay={toolDisplay ?? "card"} toolFold={toolFold} />
+              </article>
             ))}
           </div>
         )}
@@ -337,20 +329,10 @@ const AgentStreamMessage = memo(function AgentStreamMessage({
     <article className="assistant-block" data-arrival-key={message.id}>
       {message.thinking ? (
         <div data-arrival-key={`${message.id}:thinking`}>
-          <ThinkingGroup
-            messageId={message.id}
-            model={message.model}
-            modelName={message.modelName}
-            text={message.thinking}
-            active={thinkingActive}
-            live={streaming && (!message.text || message.tools.some((tool) => tool.status === "running"))}
-            showActivityIndicator={toolDisplay === "compact"}
-            tools={message.tools}
-          >
-            {tools}
-          </ThinkingGroup>
+          <Thinking messageId={message.id} text={message.thinking} active={thinkingActive} showActivityIndicator={toolDisplay === "compact"} />
         </div>
-      ) : tools}
+      ) : null}
+      {tools}
       {message.text ? (
         <div className="agent-reply-prose" data-arrival-key={`${message.id}:text`}>
           <AssistantMarkdown messageId={message.id} text={message.text} streaming={streaming} />
@@ -359,173 +341,3 @@ const AgentStreamMessage = memo(function AgentStreamMessage({
     </article>
   );
 });
-
-/**
- * 折叠方式为「按位置关系」时,相邻助理消息拍平成一条过程流,
- * 相邻工具跨消息合并成一组;思考、可见正文和不可折叠的工具都会打断分组。
- */
-const AgentProcessSequence = memo(function AgentProcessSequence(props: Omit<Parameters<typeof ModelAgentProcessSequence>[0], "coherent">) {
-  const enabled = groupsByReply(useThinkingGroupMode());
-  const sections = useMemo(() => partitionThinkingGroups(props.messages, enabled), [props.messages, enabled]);
-  return <>{sections.map(section => (
-    <ModelAgentProcessSequence {...props} key={section.id} messages={section.messages} coherent={section.coherent}
-      streamingId={section.messages.some(message => message.id === props.streamingId) ? props.streamingId : null} />
-  ))}</>;
-});
-
-function ModelAgentProcessSequence({
-  messages,
-  streamingId,
-  toolDisplay,
-  coherent,
-}: {
-  messages: UiMessage[];
-  streamingId: string | null;
-  toolDisplay?: ToolDisplay;
-  coherent: boolean;
-}) {
-  const display = toolDisplay ?? "card";
-  const compact = display === "compact";
-  const groupMode = useThinkingGroupMode();
-  const codexModern = groupMode === "codex-modern";
-  const codex = groupMode === "codex" || codexModern;
-  const items = useMemo(() => buildTurnItems(messages), [messages]);
-  const nodes = useMemo(() => coherent ? [] : groupProcessItems(items, display), [coherent, items, display]);
-  const coherentNodes = useMemo(() => coherent ? groupCoherentItems(items) : [], [coherent, items]);
-  const messageById = useMemo(() => new Map(messages.map((message) => [message.id, message])), [messages]);
-  type ToolNode = Extract<ProcessNode, { type: "tool" | "run" }>;
-  const renderToolList = (nodes: ToolNode[]): ReactNode => (
-    <div
-      key={`tools:${nodes[0]!.id}`}
-      className={compact ? "tool-card-list is-compact" : "tool-card-list"}
-      data-arrival-key={`${nodes[0]!.messageId}:tools`}
-    >
-      {nodes.map((node) => node.type === "run" ? (
-        compact
-          ? <CompactToolGroup key={node.id} tools={node.tools} sequenceId={node.id} />
-          : <ToolRunGroup key={node.id} tools={node.tools} />
-      ) : compact && toolCompactKind(node.tool.name) ? (
-        <CompactToolLine key={node.id} tool={node.tool} />
-      ) : (
-        <ToolCard key={node.id} tool={node.tool} compact={compact} />
-      ))}
-    </div>
-  );
-  const output: ReactNode[] = [];
-  let buffer: ToolNode[] = [];
-  const flush = () => {
-    if (buffer.length === 0) return;
-    output.push(renderToolList(buffer));
-    buffer = [];
-  };
-  // 连贯模式:正文是唯一的分界,两段正文之间的思考和工具按到达顺序合成一组。
-  const renderCoherentGroup = (node: Extract<CoherentNode, { type: "group" }>, last: boolean): ReactNode => {
-    const tools = node.entries.flatMap((entry) => entry.type === "tool" ? [entry.tool] : []);
-    const activeMessage = streamingId ? messageById.get(streamingId) : undefined;
-    const live = Boolean(streamingId && (tools.some((tool) => tool.status === "running") || (last && !activeMessage?.text)));
-    // Codex 风格:总结只出现在进行中的标题上,没有工具的分组结束后不再保留。
-    if (codex && !live && !hasCoherentTools(node.entries)) return null;
-    const latestId = latestThoughtId(node.entries);
-    const content: ReactNode[] = [];
-    let run: Extract<ProcessNode, { type: "tool" }>[] = [];
-    const flushRun = () => {
-      if (run.length === 0) return;
-      content.push(renderToolList(run));
-      run = [];
-    };
-    for (const entry of node.entries) {
-      if (entry.type === "tool") {
-        run.push(entry);
-        continue;
-      }
-      if (codex) continue;
-      flushRun();
-      const message = messageById.get(entry.messageId);
-      content.push(
-        <CoherentThought
-          key={entry.id}
-          messageId={entry.messageId}
-          text={entry.text}
-          active={entry.messageId === streamingId && Boolean(message && !message.text && message.tools.length === 0)}
-          expanded={live && entry.id === latestId}
-        />,
-      );
-    }
-    flushRun();
-    // 步骤很少的分组没必要折叠,思考和工具直接平铺。
-    if (!codex && isFlatCoherentGroup(node.entries)) {
-      return <div key={`group:${node.id}`} className="coherent-flat" data-arrival-key={`${node.messageId}:thinking`}>{content}</div>;
-    }
-    return (
-      <div key={`group:${node.id}`} data-arrival-key={`${node.messageId}:thinking`}>
-        <CoherentGroup entries={node.entries} live={live} showActivityIndicator={compact} codex={codex} codexModern={codexModern}>
-          {content}
-        </CoherentGroup>
-      </div>
-    );
-  };
-  coherentNodes.forEach((node, index) => {
-    output.push(node.type === "group" ? renderCoherentGroup(node, index === coherentNodes.length - 1) : node.type === "visual" ? (
-      <div key={`visual:${node.id}`} data-arrival-key={`${node.messageId}:tool`}>
-        <VisualToolCard tool={node.tool} />
-      </div>
-    ) : (
-      <div key={`text:${node.id}`} className="agent-reply-prose" data-arrival-key={`${node.messageId}:text`}>
-        <AssistantMarkdown messageId={node.messageId} text={node.text} streaming={node.messageId === streamingId} />
-      </div>
-    ));
-  });
-  for (let index = 0; index < nodes.length; index += 1) {
-    const node = nodes[index]!;
-    if (node.type === "tool" || node.type === "run") {
-      buffer.push(node);
-      continue;
-    }
-    flush();
-    if (node.type === "thinking") {
-      const message = messageById.get(node.messageId);
-      const active = node.messageId === streamingId && Boolean(message && !message.text && message.tools.length === 0);
-      // groupProcessItems 已把跨过正文的后续工具移到标题思考之后。
-      const grouped: ToolNode[] = [];
-      while (index + 1 < nodes.length) {
-        const next = nodes[index + 1]!;
-        if (next.type !== "tool" && next.type !== "run") break;
-        grouped.push(next);
-        index += 1;
-      }
-      const activeMessage = streamingId ? messageById.get(streamingId) : undefined;
-      const tools = grouped.flatMap((item) => item.type === "run" ? item.tools : [item.tool]);
-      const ownsActiveMessage = node.messageId === streamingId || grouped.some((item) => item.messageId === streamingId);
-      const live = Boolean(streamingId && (tools.some((tool) => tool.status === "running")
-        || (!activeMessage?.text && ownsActiveMessage)));
-      output.push(
-        <div key={`thinking:${node.id}`} data-arrival-key={`${node.messageId}:thinking`}>
-          <ThinkingGroup
-            messageId={node.messageId}
-            model={message?.model}
-            modelName={message?.modelName}
-            text={node.text}
-            active={active}
-            live={live}
-            showActivityIndicator={compact}
-            tools={tools}
-          >
-            {grouped.length > 0 ? renderToolList(grouped) : null}
-          </ThinkingGroup>
-        </div>,
-      );
-    } else {
-      output.push(
-        <div key={`text:${node.id}`} className="agent-reply-prose" data-arrival-key={`${node.messageId}:text`}>
-          <AssistantMarkdown messageId={node.messageId} text={node.text} streaming={node.messageId === streamingId} />
-        </div>,
-      );
-    }
-  }
-  flush();
-  return (
-    <article className="assistant-block" data-arrival-key={messages[0]!.id}>
-      {output}
-    </article>
-  );
-}

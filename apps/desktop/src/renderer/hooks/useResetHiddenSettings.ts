@@ -9,8 +9,6 @@ import { setVersionControlLayout, useVersionControlLayout } from "./useVersionCo
 import { resetHiddenUsageRingPrefs } from "./useUsageRingPrefs";
 import { setUiInspectorEnabled, uiInspectorPreference } from "../components/intelligent-ui/ui-metrics-instance";
 import { defaultUnfocusedGlassIncrease } from "../glass-opacity";
-import { defaultThinkingActivityDelayMs } from "../thinking-activity-delay";
-import { defaultCommandDetailHeight, defaultThinkingGroupHeight, defaultToolDetailHeight } from "../thinking-group-height";
 import { uiStorage } from "../ui-storage";
 
 export function useResetHiddenSettings(p: PreferencesApi) {
@@ -68,15 +66,6 @@ export function useResetHiddenSettings(p: PreferencesApi) {
     reset(p.minimalMode, false, p.setMinimalMode);
     reset(p.filePath, false, p.setFilePath);
     reset(p.thinkingSummaryStyle, "prose", p.setThinkingSummaryStyle);
-    reset(p.thinkingGroupMode, "codex", p.setThinkingGroupMode);
-    reset(p.thinkingActivityDelayEnabled, true, p.setThinkingActivityDelayEnabled);
-    reset(p.thinkingActivityDelayMs, defaultThinkingActivityDelayMs, p.setThinkingActivityDelayMs);
-    reset(p.thinkingTitleStyle, "normal-muted", p.setThinkingTitleStyle);
-    reset(p.thinkingGroupHeight, defaultThinkingGroupHeight, p.setThinkingGroupHeight);
-    reset(p.commandDetailHeight, defaultCommandDetailHeight, p.setCommandDetailHeight);
-    reset(p.toolDetailHeight, defaultToolDetailHeight, p.setToolDetailHeight);
-    reset(p.toolDetailHeightScale, true, p.setToolDetailHeightScale);
-    reset(p.thinkingGroupHeightGrow, true, p.setThinkingGroupHeightGrow);
     reset(p.replyFade, true, p.setReplyFade);
     reset(p.thinkingFade, true, p.setThinkingFade);
     reset(p.replyPop, false, p.setReplyPop);

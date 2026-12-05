@@ -26,6 +26,8 @@ export function ConversationDisplayPage({
     toolFold,
     toolProcessDetails,
     runView,
+    thinkingGroupMode,
+    setThinkingGroupMode,
     minimalMode,
     recommendedActions,
     toolIconColor,
@@ -74,6 +76,17 @@ export function ConversationDisplayPage({
     <section className="settings-section">
       <ConversationPreview settings={view} previewing={hover !== null && previewing(hover.key)} />
       <SettingsGroup title={copy.sections.toolCalls}>
+      <SettingsBlock id="thinking-group-mode" title={text.thinkingGroupMode} hint={text.thinkingGroupModeHint}>
+        <Segmented
+          label={text.thinkingGroupMode}
+          value={thinkingGroupMode}
+          options={[
+            { id: "codex", label: "Codex" },
+            { id: "codex-modern", label: "Codex Modern" },
+          ]}
+          onChange={setThinkingGroupMode}
+        />
+      </SettingsBlock>
       <SettingsBlock id="run-view" title={text.runView} hint={text.runViewHint} layout="inline">
         <SettingsSwitch label={text.runView} checked={runView} onChange={setRunView} />
       </SettingsBlock>

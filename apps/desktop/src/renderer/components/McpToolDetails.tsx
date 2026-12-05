@@ -5,6 +5,7 @@ import { localizeError, tr, useAppLocale, trf } from "../locale";
 import { ConversationLinkContext } from "./ConversationLinkContext";
 import { Markdown } from "./Markdown";
 import { ScrollFade } from "./ScrollFade";
+import { ToolCallRecordDetails, type ToolRecordScope } from "./ToolCallRecordDetails";
 import { StructuredValue } from "./StructuredValue";
 import { useSlidingTabIndicator } from "./useSlidingTabIndicator";
 import { formatMcpResponse, mcpResultUrl, presentMcpResult, type McpSearchResult } from "./mcp-tool-result";
@@ -13,7 +14,7 @@ import { Icon } from "./icons";
 type DetailTab = "result" | "call" | "raw";
 const tabs: DetailTab[] = ["result", "call", "raw"];
 
-export function McpToolDetails({ tool }: { tool: ToolTrace }) {
+export function McpToolDetails({ tool, recordScope }: { tool: ToolTrace; recordScope?: ToolRecordScope }) {
   useAppLocale();
   const { activity, status } = tool;
   const [tab, setTab] = useState<DetailTab>("result");
@@ -59,7 +60,7 @@ export function McpToolDetails({ tool }: { tool: ToolTrace }) {
           {activity.command ? <div><dt>{tr("命令", "Command")}</dt><dd><pre>{activity.command}</pre></dd></div> : null}
           {activity.path ? <div><dt>{tr("路径", "Path")}</dt><dd>{activity.path}</dd></div> : null}
         </dl>
-        <p className="mcp-detail-muted">{tr("此记录未包含完整输入参数。", "Full input parameters are not included in this record.")}</p>
+        {recordScope ? <ToolCallRecordDetails scope={recordScope} tool={tool} /> : <p className="mcp-detail-muted">{tr("此记录未包含完整输入参数。", "Full input parameters are not included in this record.")}</p>}
       </> : tab === "raw" ? <>
         <div className="mcp-result-heading"><span>{tr("响应内容", "Response content")}</span>
           <button type="button" className="mcp-detail-action" disabled={!responseText} onClick={() => {

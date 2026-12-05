@@ -29,6 +29,6 @@ console.log(
       "  run view: http://127.0.0.1:5179/test/run-view-preview.html (append ?quiet=1 to stop the 60ms refresh; window.__runViewLog records every label change)",
       "  model controls: http://127.0.0.1:5179/test/model-controls-preview.html (append ?combined&speed=ultrafast&childSpeed=ultrafast)",
       "  mermaid: http://127.0.0.1:5179/test/mermaid-preview.html (append ?theme=dark)",
-      "  thinking group: http://127.0.0.1:5179/test/thinking-group-preview.html (append ?display=card for card tools)",
+      "  thinking group: http://127.0.0.1:5179/test/thinking-group-preview.html",
   ].join("\n"),
 );

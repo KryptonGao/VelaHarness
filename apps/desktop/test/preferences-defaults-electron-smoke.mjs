@@ -27,7 +27,42 @@ async function until(check, label) {
   throw new Error("Timed out waiting for " + label);
 }
 
+async function seedHistoricalRun() {
+  const { SessionManager } = await import("@earendil-works/pi-coding-agent");
+  const manager = SessionManager.create(temporary, join(home, "sessions"));
+  const timestamp = Date.now();
+  const source = { role: "assistant", provider: "openai", model: "gpt-5", timestamp };
+  manager.appendMessage({ role: "user", content: "Inspect the repository", timestamp });
+  manager.appendMessage({ ...source, stopReason: "toolUse", content: [
+    { type: "thinking", thinking: "**Inspecting files**\n\nI will list the files." },
+    { type: "toolCall", id: "list", name: "bash", arguments: { command: "git ls-files" } },
+  ] });
+  manager.appendMessage({ role: "toolResult", toolCallId: "list", toolName: "bash", isError: false, timestamp,
+    content: [{ type: "text", text: Array.from({ length: 50 }, (_, i) => `src/example-${i}.ts`).join("\n") }] });
+  manager.appendMessage({ ...source, stopReason: "stop", content: [{ type: "text", text: "Found 50 files." }] });
+  const summary = { inProgress: "Checking changes", completed: "Checked changes" };
+  manager.appendMessage({ role: "user", content: "Review the changes", timestamp });
+  manager.appendMessage({ ...source, stopReason: "toolUse", content: [
+    { type: "toolCall", id: "stage", name: "update_running_summary", arguments: summary },
+    { type: "toolCall", id: "status", name: "bash", arguments: { command: "git status --short", timeout: 37 } },
+  ] });
+  manager.appendMessage({ role: "toolResult", toolCallId: "stage", toolName: "update_running_summary",
+    isError: false, timestamp, content: [{ type: "text", text: "Recorded." }], details: { runningSummary: summary } });
+  manager.appendMessage({ role: "toolResult", toolCallId: "status", toolName: "bash",
+    isError: false, timestamp, content: [{ type: "text", text: " M src/example.ts" }] });
+  manager.appendMessage({ ...source, stopReason: "stop", content: [{ type: "text", text: "One file changed." }] });
+  const id = manager.getSessionId();
+  writeFileSync(join(home, "conversations.json"), JSON.stringify({ version: 2, conversations: [{
+    id, cwd: temporary, hasWorkspace: true, title: "Historical GPT run", messageCount: 6, toolCallCount: 2,
+    createdAt: timestamp, updatedAt: timestamp, sessionFile: manager.getSessionFile(), mode: "agent",
+    instructions: "", plans: [], executionPlans: [], latestProposedPlanId: null, activeExecutionPlanId: null,
+    goal: null, archivedAt: timestamp,
+  }] }));
+  return id;
+}
+
 async function run() {
+  const historyId = await seedHistoricalRun();
   await import("../out/main/index.mjs");
   const window = await until(() => BrowserWindow.getAllWindows()[0], "app window");
   const evaluate = (fn, arg) => window.webContents.executeJavaScript("(" + fn + ")(" + (arg === undefined ? "" : JSON.stringify(arg)) + ")");
@@ -42,9 +77,7 @@ async function run() {
     infoLayout: "floating", environmentCollapsed: "true", conversationWorkbenchTabs: "true",
     borderlessInterface: "true", soundEffects: "false", raceEnabled: "false", liquidGlassEnabled: "false",
     toolDisplay: "compact", toolFold: "none", toolIconColor: "gray", filePath: "false",
-    runView: "true", thinkingGroupMode: "codex", thinkingTitleStyle: "normal-muted",
-    thinkingGroupHeight: "280", commandDetailHeight: "240", toolDetailHeight: "240",
-    thinkingGroupHeightGrow: "true", replyPop: "false", thinkingPop: "false",
+    runView: "true", replyPop: "false", thinkingPop: "false",
     thinkingSummaryStyle: "prose", thinkingSummaryModel: "null", inputPredictionModel: "null",
   };
 
@@ -79,8 +112,37 @@ async function run() {
     sidebarCardGlass: Boolean(document.querySelector('[data-setting-id="sidebar-card-glass"]')),
     unifiedIcons: Boolean(document.querySelector('[data-setting-id="unified-icons"]')),
   })), { glassTint: false, glassOpacity: false, unfocusedGlass: false, sidebarCardGlass: false, unifiedIcons: false });
+  const fallbackBlock = '[data-setting-id="thinking-group-mode"]';
+  await evaluate(() => [...document.querySelectorAll(".settings-nav-item")].find(item => item.textContent === "對話顯示").click());
+  await until(() => evaluate(selector => Boolean(document.querySelector(selector)), fallbackBlock), "GPT fallback style setting");
+  assert.deepEqual(await evaluate(selector => [...document.querySelectorAll(selector + ' [role="radio"]')].map(item =>
+    [item.textContent, item.getAttribute("aria-checked")]), fallbackBlock), [["Codex", "true"], ["Codex Modern", "false"]]);
+  await evaluate(selector => [...document.querySelectorAll(selector + ' [role="radio"]')].find(button => button.textContent === "Codex Modern").click(), fallbackBlock);
   await evaluate(() => [...document.querySelectorAll(".settings-nav-item")][1].click());
   await until(() => evaluate(() => Boolean(document.querySelector('[data-setting-id="info-layout"]'))), "interface settings");
+  const stageBlock = '[data-setting-id="running-summary-mode"]';
+  const stageChoice = () => evaluate(selector => document.querySelector(selector + ' [role="radio"][aria-checked="true"]')?.textContent, stageBlock);
+  const chooseStage = label => evaluate(({ selector, label }) =>
+    [...document.querySelectorAll(selector + ' [role="radio"]')].find(button => button.textContent === label).click(), { selector: stageBlock, label });
+  await until(() => evaluate(selector => !!document.querySelector(selector + ' [role="radio"]:enabled'), stageBlock), "experimental GPT stage settings");
+  assert.equal(await evaluate(selector => document.querySelector(selector).closest(".settings-group").querySelector("h3").textContent, stageBlock), "實驗性功能");
+  assert.deepEqual(await evaluate(selector => [...document.querySelectorAll(selector + ' [role="radio"]')].map(button => button.textContent), stageBlock), ["關閉", "智慧", "強制"]);
+  assert.equal(await stageChoice(), "關閉");
+  assert.equal(await evaluate(() => window.vela.getRunningSummaryMode()), "off");
+  await chooseStage("強制");
+  await until(async () => await stageChoice() === "強制", "forced mode selected");
+  const peer = new BrowserWindow({ show: false, webPreferences: { preload: join(import.meta.dirname, "../out/preload/index.js") } });
+  try {
+    const page = join(temporary, "peer.html");
+    writeFileSync(page, "<!doctype html><title>Settings peer</title>");
+    await peer.loadFile(page);
+    assert.equal(await peer.webContents.executeJavaScript("window.vela.getRunningSummaryMode()"), "forced");
+    await assert.rejects(peer.webContents.executeJavaScript("window.vela.setRunningSummaryMode('unknown')"), /GPT 实时分组模式无效/);
+    assert.equal(await peer.webContents.executeJavaScript("window.vela.setRunningSummaryMode('off')"), "off");
+    await until(async () => await stageChoice() === "關閉", "stage mode synchronized across windows");
+  } finally { peer.destroy(); }
+  await chooseStage("智慧");
+  await until(async () => await stageChoice() === "智慧", "smart mode selected");
   const raceSwitch = '[data-setting-id="race"] [role="switch"]';
   const raceChecked = () => evaluate(selector => document.querySelector(selector)?.getAttribute("aria-checked"), raceSwitch);
   assert.equal(await raceChecked(), "false");
@@ -153,7 +215,7 @@ async function run() {
     locale: "en", navLayout: '"classic"', startPageStyle: '"deck"', "font.code.size": "14",
     infoLayout: "sidebar", toolFold: "message", toolIconColor: "true", soundEffects: "true",
     conversationWorkbenchTabs: "false", borderlessInterface: "false", runView: "false",
-    glassTint: "theme", glassOpacity: "42", toolDetailHeight: "320", combinedModelPicker: "false",
+    glassTint: "theme", glassOpacity: "42", combinedModelPicker: "false",
     versionControlLayout: '"review"', unifiedIcons: "true", "ui.inspector": "1", "asyncCompaction.enabled": "true",
     usageRing: JSON.stringify({ enabled: false, plusWindow: "1w", threshold: 30, showCodexLogo: false, future: "keep" }),
     "composerDrafts.keep": "draft text", "ui.metrics": "{}", "thinkingSummaries.v1": "{}",
@@ -162,7 +224,12 @@ async function run() {
     for (const [key, value] of Object.entries(entries)) window.vela.uiStorage.setItem("vela." + key, value);
     window.vela.uiStorage.setItem("vela.sendButtonIcon", "paper-plane");
     window.vela.uiStorage.setItem("vela.composerLayout", JSON.stringify("calm"));
-    window.vela.uiStorage.removeItem("vela.commandDetailHeight");
+    // Retired GPT controls from an upgraded profile. Check their effect on the rendered run below.
+    for (const [key, value] of Object.entries({
+      thinkingActivityDelayEnabled: "false", thinkingActivityDelayMs: "5000", thinkingTitleStyle: "bold-dark",
+      thinkingGroupHeight: "160", toolDetailHeight: "120", commandDetailHeight: "400",
+      thinkingGroupHeightGrow: "false", toolDetailHeightScale: "false",
+    })) window.vela.uiStorage.setItem("vela." + key, value);
   }, overrides);
   window.webContents.reload();
   await until(() => evaluate(() => Boolean(document.querySelector(".sidebar-user-pill"))), "saved classic layout");
@@ -172,8 +239,8 @@ async function run() {
   assert.equal(await evaluate(() => document.querySelector("[data-home-style]")?.dataset.homeStyle), "deck");
   assert.equal(await evaluate(() => Boolean(document.querySelector(".atelier-mode-glass"))), false, "the Atelier mode rail is not added to Deck");
   assert.ok(await hasCapsuleComposer(), "a saved Calm layout still opens the capsule composer");
-  assert.deepEqual(await readPreferences({ ...overrides, commandDetailHeight: "320" }), {
-    ...overrides, toolIconColor: "color", commandDetailHeight: "320",
+  assert.deepEqual(await readPreferences(overrides), {
+    ...overrides, toolIconColor: "color",
   });
   assert.equal(await evaluate(() => document.documentElement.style.getPropertyValue("--code-scale")), "1");
   await evaluate(() => document.querySelector(".sidebar-search-trigger").click());
@@ -202,7 +269,7 @@ async function run() {
   const reset = () => evaluate(() => document.querySelector('[data-setting-id="reset-hidden-settings"] button').click());
   const restored = {
     ...overrides, navLayout: '"rail"', toolFold: "none", toolIconColor: "gray", conversationWorkbenchTabs: "true",
-    borderlessInterface: "true", glassTint: "neutral", glassOpacity: "", toolDetailHeight: "240", commandDetailHeight: "240",
+    borderlessInterface: "true", glassTint: "neutral", glassOpacity: "",
     combinedModelPicker: "true", versionControlLayout: '"classic"', unifiedIcons: "false", "ui.inspector": null,
     composerLayout: null, sendButtonIcon: null, "asyncCompaction.enabled": null,
     usageRing: JSON.stringify({ enabled: false, plusWindow: "1w", future: "keep" }),
@@ -224,9 +291,65 @@ async function run() {
   await until(() => evaluate(() => Boolean(document.querySelector(".nav-rail-layout.borderless-interface"))), "persisted reset");
   assert.deepEqual(await readPreferences(restored), restored);
   console.log("PASS scoped reset, undo, no-op and reload preserve visible settings and unrelated UI data");
+  assert.equal(await evaluate(() => window.vela.getRunningSummaryMode()), "smart");
+  console.log("PASS experimental GPT stage modes default off, synchronize across windows and survive reset and reload");
+
+  await evaluate(id => window.vela.unarchiveConversation(id), historyId);
+  const showHistory = async () => {
+    await evaluate(id => window.vela.switchConversation(id), historyId);
+    await until(() => evaluate(() => document.querySelectorAll(".assistant-turn-trigger").length === 2), "historical turns");
+    await evaluate(() => document.querySelectorAll('.assistant-turn-trigger[aria-expanded="false"]').forEach(button => button.click()));
+    await until(() => evaluate(() => !!document.querySelector('.is-codex:not(.is-codex-modern) .thinking-headline-trigger[title="Checked changes"]')), "restored stage title");
+    await evaluate(() => document.querySelectorAll('.is-codex .thinking-headline-trigger[aria-expanded="false"]').forEach(button => button.click()));
+    await until(() => evaluate(() => document.querySelectorAll(".thinking-group-rail .tool-kind-bash").length === 2), "both historical commands");
+    assert.deepEqual(await evaluate(() => [...document.querySelectorAll(".thinking-group-rail .tool-compact-line")].map(row => row.title)),
+      ["git ls-files", "git status --short"]);
+    assert.equal(await evaluate(() => document.querySelectorAll(".assistant-turn")[1].textContent.includes("update_running_summary")), false);
+  };
+  await showHistory();
+  assert.ok(await evaluate(() => !!document.querySelector(".is-codex-modern .tool-kind-bash")), "Modern selection survives reset, undo and reload");
+  const markedCommand = ".is-codex:not(.is-codex-modern) .tool-compact-item.tool-kind-bash";
+  await evaluate(selector => document.querySelector(selector + " .tool-compact-line").click(), markedCommand);
+  await until(() => evaluate(selector => !!document.querySelector(selector + " .tool-call-record summary"), markedCommand), "raw call details");
+  await evaluate(selector => document.querySelector(selector + " .tool-call-record summary").click(), markedCommand);
+  const rawRecord = await until(() => evaluate(selector => document.querySelector(selector + " .tool-call-record pre")?.textContent, markedCommand), "persisted tool arguments and result");
+  const { arguments: input, result } = JSON.parse(rawRecord);
+  assert.deepEqual(input, { command: "git status --short", timeout: 37 });
+  assert.deepEqual(result.content, [{ type: "text", text: " M src/example.ts" }]);
+  const rail = ".is-codex .thinking-group-rail";
+  assert.equal(await evaluate(selector => getComputedStyle(document.querySelector(selector)).borderLeftWidth, rail), "1px");
+  assert.equal(await evaluate(selector => getComputedStyle(document.querySelector(selector).parentElement).maxHeight, rail), "none");
+  await evaluate(() => document.querySelector(".is-codex-modern .tool-kind-bash > .tool-compact-line").click());
+  await until(() => evaluate(() => document.querySelector(".is-codex-modern .tool-terminal.is-boxed")?.offsetHeight === 240), "fixed command detail limit");
+  assert.ok(await evaluate(() => document.querySelector(".is-codex-modern .tool-terminal").textContent.includes("src/example-49.ts")));
+
+  // Switch the very same historical turn in place. Its saved marker must still be
+  // available after viewing it in the fallback style.
+  const semanticTitle = '.thinking-headline-trigger[title="Checked changes"]';
+  await evaluate(() => window.vela.setRunningSummaryMode("off"));
+  await until(() => evaluate(selector => !document.querySelector(selector) && document.querySelectorAll(".is-codex-modern .thinking-headline-trigger").length === 2, semanticTitle), "both turns using Modern in Off mode");
+  await evaluate(() => document.querySelectorAll('.is-codex-modern .thinking-headline-trigger[aria-expanded="false"]').forEach(button => button.click()));
+  await until(() => evaluate(() => document.querySelectorAll(".is-codex-modern .tool-kind-bash").length === 2), "both original commands in Off mode");
+  const savedStages = await evaluate(async id => (await window.vela.getMessages(id)).flatMap(message => message.runningSummaries ?? []), historyId);
+  assert.deepEqual(savedStages.map(marker => marker.summary?.completed), ["Checked changes"]);
+  for (const mode of ["forced", "smart"]) {
+    await evaluate(value => window.vela.setRunningSummaryMode(value), mode);
+    await until(() => evaluate(selector => !!document.querySelector(selector) && document.querySelectorAll(".is-codex-modern .thinking-headline-trigger").length === 1, semanticTitle), `${mode} restores the saved stage`);
+  }
+  for (const value of ["single", "coherent", "invalid", "codex"]) {
+    await evaluate(value => window.vela.uiStorage.setItem("vela.thinkingGroupMode", value), value);
+    const loaded = new Promise(done => window.webContents.once("did-finish-load", done));
+    window.webContents.reload();
+    await loaded;
+    await showHistory();
+    assert.equal(await evaluate(() => !!document.querySelector(".is-codex-modern")), false, value);
+    assert.equal(await evaluate(selector => getComputedStyle(document.querySelector(selector)).borderLeftWidth, rail), "0px", value);
+    assert.ok(await evaluate(selector => !document.querySelector(selector).textContent.includes("Inspecting files"), rail));
+  }
+  console.log("PASS historical GPT logs use the chosen fallback, migrate old modes and ignore retired display settings");
 }
 
-const watchdog = setTimeout(() => app.exit(1), 40_000);
+const watchdog = setTimeout(() => app.exit(1), 60_000);
 app.whenReady().then(run).then(() => {
   clearTimeout(watchdog);
   app.quit();

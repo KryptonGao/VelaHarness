@@ -1,8 +1,9 @@
-import { appLocaleNames, appLocales } from "@vela/shared";
+import { appLocaleNames, appLocales, type RunningSummaryMode } from "@vela/shared";
 import { setSidebarItem, sidebarItemIds, useSidebarItems } from "../../hooks/useSidebarItems";
 import type { AppLocale, InfoLayout, PreferencesApi } from "../../hooks/usePreferences";
 import type { ConversationLinkTarget } from "../../browser/conversation-link-policy";
 import { useResetHiddenSettings } from "../../hooks/useResetHiddenSettings";
+import { useRunningSummaryMode } from "../../hooks/useRunningSummaryMode";
 import { showToast } from "../../toast";
 import { notificationSoundKinds, type NotifySound } from "../../notification-sounds";
 import type { SettingsCopy } from "../settings-copy";
@@ -34,6 +35,7 @@ export function InterfacePage({
   } = preferences;
   const text = copy.appearance;
   const resetHiddenSettings = useResetHiddenSettings(preferences);
+  const runningSummaryMode = useRunningSummaryMode();
   function handleResetHiddenSettings() {
     const failed = () => showToast(copy.storage.failed, { kind: "error" });
     try {
@@ -128,6 +130,17 @@ export function InterfacePage({
         </SettingsBlock>
       </SettingsGroup>
       <SettingsGroup title={copy.sections.experimental}>
+        <SettingsBlock id="running-summary-mode" title={text.runningSummaryMode} hint={text.runningSummaryModeHint} layout="inline">
+          <Segmented<RunningSummaryMode> label={text.runningSummaryMode} value={runningSummaryMode}
+            options={[
+              { id: "off", label: text.runningSummaryOff },
+              { id: "smart", label: text.runningSummarySmart },
+              { id: "forced", label: text.runningSummaryForced },
+            ]}
+            onChange={mode => {
+              void window.vela?.setRunningSummaryMode(mode).catch(() => showToast(copy.storage.failed, { kind: "error" }));
+            }} />
+        </SettingsBlock>
         <SettingsBlock id="race" title={text.race} hint={text.raceHint} layout="inline">
           <SettingsSwitch label={text.race} checked={preferences.raceEnabled} onChange={preferences.setRaceEnabled} />
         </SettingsBlock>
