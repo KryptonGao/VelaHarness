@@ -395,6 +395,8 @@ function closes(line: string, fence: Fence): boolean {
 
 export interface UiStreamParserOptions {
   now?: () => number;
+  /** Prose before this log fragment, used to retain message-wide IDs and fence context. */
+  precedingText?: string;
 }
 
 export class UiStreamParser {
@@ -408,6 +410,14 @@ export class UiStreamParser {
 
   constructor(options: UiStreamParserOptions = {}) {
     this.options = options;
+    if (options.precedingText) {
+      const earlier = new UiStreamParser({ now: options.now });
+      earlier.feed(options.precedingText);
+      earlier.finish();
+      this.ids = earlier.ids;
+      const last = earlier.parts.at(-1);
+      this.otherFence = last && last.kind !== "markdown" && !last.closed ? last.fence : earlier.otherFence;
+    }
   }
 
   /** 追加一段文本；可以在任意字符边界切开。 */

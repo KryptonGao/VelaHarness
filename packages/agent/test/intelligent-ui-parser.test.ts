@@ -48,6 +48,15 @@ describe("Intelligent UI stream parser", () => {
     assert.equal(artifact.stateDefinitions.length, 2);
   });
 
+  it("retains message-wide artifact IDs and outer fences across run-log fragments", () => {
+    const card = fenced(billSplit);
+    const first = uiSegments(parseUiMessage(card, { now }))[0]!;
+    const later = parseUiMessage(card, { now, precedingText: card + "\n" });
+    assert.deepEqual(later.map(segment => segment.type), ["ui"]);
+    assert.equal(uiSegments(later)[0]!.artifact.artifactId, first.artifact.artifactId + "-2");
+    assert.deepEqual(uiSegments(parseUiMessage(card, { now, precedingText: "````markdown\n" })), []);
+  });
+
   it("produces identical results for every two-way split point", () => {
     const expected = JSON.stringify(parseUiMessage(message, { now }));
     for (let index = 0; index <= message.length; index += 1) {

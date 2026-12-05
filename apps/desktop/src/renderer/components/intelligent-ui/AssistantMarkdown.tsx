@@ -9,29 +9,30 @@ import { UiArtifactView } from "./UiArtifactView";
 interface ParserState {
   parser: UiStreamParser;
   consumed: string;
+  precedingText?: string;
 }
 
 /**
  * 按到达顺序把一条回复渲染成 Markdown 与交互界面。
  * 解析器是增量的：流式时只喂新增的文字；文字不是在原有基础上追加（例如重试）就整体重解析。
  */
-function useUiSegments(text: string, streaming: boolean): UiSegment[] {
+function useUiSegments(text: string, streaming: boolean, precedingText?: string): UiSegment[] {
   const state = useRef<ParserState | null>(null);
   return useMemo(() => {
     let current = state.current;
-    if (!current || current.parser.isFinished || !text.startsWith(current.consumed)) {
-      current = { parser: new UiStreamParser(), consumed: "" };
+    if (!current || current.parser.isFinished || precedingText !== current.precedingText || !text.startsWith(current.consumed)) {
+      current = { parser: new UiStreamParser({ precedingText }), consumed: "", precedingText };
     }
     current.parser.feed(text.slice(current.consumed.length));
     current.consumed = text;
     if (!streaming) current.parser.finish();
     state.current = current;
     return current.parser.segments();
-  }, [text, streaming]);
+  }, [text, streaming, precedingText]);
 }
 
-function WithUi({ messageId, text, streaming, resumed }: { messageId: string; text: string; streaming: boolean; resumed: boolean }) {
-  const segments = useUiSegments(text, streaming);
+function WithUi({ messageId, text, streaming, resumed, precedingText }: { messageId: string; text: string; streaming: boolean; resumed: boolean; precedingText?: string }) {
+  const segments = useUiSegments(text, streaming, precedingText);
   const lastIndex = segments.length - 1;
   return <>
     {segments.map((segment, index) => segment.type === "markdown"
@@ -52,13 +53,14 @@ function useReplyMetrics(messageId: string, hasUi: boolean, streaming: boolean):
 }
 
 /** 助手回复正文。没有界面围栏的消息走原来的 Markdown，行为与之前完全一致。 */
-export const AssistantMarkdown = memo(function AssistantMarkdown({ messageId, text, streaming = false }: {
-  messageId: string; text: string; streaming?: boolean;
+export const AssistantMarkdown = memo(function AssistantMarkdown({ messageId, text, streaming = false, precedingText, fullText }: {
+  messageId: string; text: string; streaming?: boolean; precedingText?: string; fullText?: string;
 }) {
-  useReplyMetrics(messageId, mayContainUi(text), streaming);
+  useReplyMetrics(messageId, mayContainUi(fullText ?? text), streaming);
   // 模型输出太快时按帧限速展示;队列没放完前仍按流式处理,解析器和动画才不会提前收尾。
-  const { text: paced, resumed } = usePacedText(text, streaming, messageId);
+  const paceId = precedingText ? `${messageId}:text:${precedingText.length}` : messageId;
+  const { text: paced, resumed } = usePacedText(text, streaming, paceId);
   const live = streaming || paced.length < text.length;
   if (!mayContainUi(paced)) return <Markdown text={paced} streaming={live} resumed={resumed} fade="reply" localImages />;
-  return <WithUi messageId={messageId} text={paced} streaming={live} resumed={resumed} />;
+  return <WithUi messageId={messageId} text={paced} streaming={live} resumed={resumed} precedingText={precedingText} />;
 });
