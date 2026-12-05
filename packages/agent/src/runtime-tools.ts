@@ -1,4 +1,5 @@
-import { backgroundShellToolNames, recommendedActionsToolName, visualToolName, type InteractionMode, type RecipeStageSubmission, type SubagentKind } from "@vela/shared";
+import { backgroundShellToolNames, recommendedActionsToolName, runningSummaryToolName, visualToolName, type InteractionMode, type RecipeStageSubmission, type SubagentKind } from "@vela/shared";
+import { runningSummaryUnavailableReason } from "./running-summary";
 import { defaultToolNames } from "@vela/tools";
 import { browserAnnotationToolNames, browserToolNames } from "./browser-use";
 import { defaultToolPolicy, modeToolNames, type ToolAuthorizationResult, type ToolPolicyCall } from "./interaction";
@@ -28,6 +29,7 @@ export interface ToolLoadoutOptions {
   /** 后台命令可用：主代理在非 Plan 模式获得 bash_output / bash_kill。 */
   background?: boolean;
   memoryEnabled: () => boolean;
+  runningSummary?: (entry: ToolLoadoutConversation) => boolean;
   /** 网页搜索与抓取当前是否可用；开关、提供商和密钥都就绪才为 true。 */
   web?: () => { search: boolean; fetch: boolean };
   /** 运行视图是否开启:开启后主代理额外提供 update_todos,并要求先提交待办清单。 */
@@ -61,6 +63,7 @@ export class ToolLoadout {
     return [
       ...defaultToolNames,
       ...modeToolNames,
+      ...(this.options.runningSummary ? [runningSummaryToolName] : []),
       ...agentToolNames,
       ...memoryToolNames,
       ...(this.options.web ? webToolNames : []),
@@ -97,19 +100,18 @@ export class ToolLoadout {
 
   /** 模式决定的原生工具；传入对话时附带它可用的记忆工具。 */
   native(mode: InteractionMode, plan: boolean, entry?: ToolLoadoutConversation): string[] {
-    if (entry && this.isResident(entry)) return [...residentTools];
+    if (entry && this.isResident(entry)) return [...residentTools, ...this.summaryTools(entry)];
     const scheduled = this.options.scheduledTasks ? (mode === "plan" ? ["list_scheduled_tasks"] : scheduledTaskToolNames) : [];
     const tools = [...defaultToolPolicy.availableTools(mode, plan, this.runViewFor(entry)), ...scheduled];
     if (this.recommendedActionsFor(mode, entry)) tools.push(recommendedActionsToolName);
     if (this.visualDemoFor(entry)) tools.push(visualToolName);
-    if (entry) tools.push(...this.memory(entry), ...this.web());
+    if (entry) tools.push(...this.memory(entry), ...this.web(), ...this.summaryTools(entry));
     if (this.options.background && mode !== "plan") tools.push(...backgroundShellToolNames);
     return tools;
   }
 
   /** 对话自身的原生工具加浏览器工具，不考虑配方阶段。 */
   private conversation(entry: ToolLoadoutConversation): string[] {
-    if (this.isResident(entry)) return [...residentTools];
     const tools = this.native(entry.snapshot.mode, entry.snapshot.executionPlan !== null, entry);
     if (this.options.browser && entry.snapshot.mode !== "plan") tools.push(...this.browserNames());
     return tools;
@@ -120,7 +122,7 @@ export class ToolLoadout {
    * MCP 桥也用它做激活计算和执行前的原生工具闸门，两边必须一致。
    */
   active(entry: ToolLoadoutConversation): string[] {
-    if (this.isResident(entry)) return [...residentTools];
+    if (this.isResident(entry)) return [...residentTools, ...this.summaryTools(entry)];
     if (entry.recipeStageSideEffect === "read_only") return this.readOnlyStage(entry);
     if (entry.recipeStageSideEffect) {
       return this.native(entry.snapshot.mode, entry.snapshot.executionPlan !== null, entry).filter(name => !isAgentTool(name));
@@ -129,13 +131,18 @@ export class ToolLoadout {
   }
 
   readOnlyStage(entry: ToolLoadoutConversation): string[] {
-    return ["read", "bash", "ask_user_question", ...this.memory(entry), ...this.web()];
+    return ["read", "bash", "ask_user_question", ...this.memory(entry), ...this.web(), ...this.summaryTools(entry)];
+  }
+
+  private summaryTools(entry: ToolLoadoutConversation): string[] {
+    return this.options.runningSummary?.(entry) ? [runningSummaryToolName] : [];
   }
 
   /** 子代理的原生工具：按类型取 agent 工具，记忆只读，浏览器只给 general。 */
-  child(kind: SubagentKind): string[] {
+  child(kind: SubagentKind, runningSummary = false): string[] {
     return [
       ...agentToolNamesFor(kind),
+      ...(runningSummary ? [runningSummaryToolName] : []),
       ...(this.options.memoryEnabled() ? [memoryReadToolName] : []),
       ...this.web(),
       ...(kind === "general" ? this.browserNames() : []),
@@ -166,6 +173,9 @@ export class ToolLoadout {
 
   /** 根会话执行工具前的最后一道闸。 */
   authorize(call: ToolPolicyCall, entry: ToolLoadoutConversation): ToolAuthorizationResult {
+    if (call.toolName === runningSummaryToolName) {
+      return this.options.runningSummary?.(entry) ? { allowed: true } : { allowed: false, reason: runningSummaryUnavailableReason };
+    }
     if (this.isResident(entry)) return residentTools.includes(call.toolName) ? { allowed: true } : { allowed: false, reason: residentDenial };
     if ((residentToolNames as readonly string[]).includes(call.toolName)) return { allowed: false, reason: "这个工具只属于常驻 Agent" };
     if (call.toolName === recommendedActionsToolName && !this.recommendedActionsFor(entry.snapshot.mode, entry)) {

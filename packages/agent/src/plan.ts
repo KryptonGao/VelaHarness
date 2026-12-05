@@ -143,9 +143,13 @@ export function extractProposedPlans(text: string): { text: string; plans: strin
     remaining = after.slice(end + proposedPlanCloseTag.length);
   }
   return {
-    text: visible.replace(/\n{3,}/g, "\n\n").trim(),
+    text: normalizeTranscriptProse(visible),
     plans: plans.map(normalizePlanMarkdown).filter((plan) => plan.length > 0),
   };
+}
+
+export function normalizeTranscriptProse(text: string): string {
+  return text.replace(/\n{3,}/g, "\n\n").trim();
 }
 
 /** 去掉块首尾空行，并限制长度，避免把失控输出带进持久层。 */

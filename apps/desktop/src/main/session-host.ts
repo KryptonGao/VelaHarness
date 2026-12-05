@@ -17,6 +17,7 @@ import {
   isAgentBusy,
   isAgentToolName,
   isInteractionMode,
+  isRunningSummaryMode,
   isRuntimeInstructionMode,
   isUiPreference,
   isMarketplaceId,
@@ -230,6 +231,9 @@ export class SessionHost {
     });
     ipcMain.handle(IpcChannel.sessionTrace, (_event, rawId: unknown) => this.runtime.getTrace(parseConversationId(rawId, "对话")));
     ipcMain.handle(IpcChannel.sessionUsage, (_event, rawId: unknown) => this.runtime.getTraceUsage(parseConversationId(rawId, "对话")));
+    ipcMain.handle(IpcChannel.sessionToolCallRecord, (_event, rawConversation: unknown, rawCall: unknown, rawAgent?: unknown, rawEntry?: unknown) =>
+      this.runtime.getToolCallRecord(parseConversationId(rawConversation, "对话"), parseId(rawCall, "工具调用"),
+        rawAgent == null ? undefined : parseId(rawAgent, "Agent"), rawEntry == null ? undefined : parseId(rawEntry, "消息条目")));
     ipcMain.handle(IpcChannel.sessionTraceDetails, (_event, rawId: unknown, rawNode: unknown) => this.runtime.getTraceDetails(parseConversationId(rawId, "对话"), parseId(rawNode, "轨迹节点")));
     ipcMain.handle(IpcChannel.sessionMessages, (_event, rawId: unknown) => {
       return this.runtime.getMessages(parseConversationId(rawId, "对话"), { includeDelegatedEdits: true });
@@ -336,6 +340,15 @@ export class SessionHost {
     ipcMain.handle(IpcChannel.saveCustomSubagents, (_event, profiles: unknown, previous?: unknown) =>
       this.runtime.saveCustomSubagents(profiles, previous));
     ipcMain.handle(IpcChannel.getIntelligentUi, () => this.runtime.getIntelligentUiSettings());
+    ipcMain.handle(IpcChannel.getRunningSummaryMode, () => this.runtime.getRunningSummaryMode());
+    ipcMain.handle(IpcChannel.setRunningSummaryMode, (_event, raw: unknown) => {
+      if (!isRunningSummaryMode(raw)) throw new Error("GPT 实时分组模式无效");
+      const mode = this.runtime.setRunningSummaryMode(raw);
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(IpcChannel.runningSummaryModeChanged, mode);
+      }
+      return mode;
+    });
     ipcMain.handle(IpcChannel.setIntelligentUi, (_event, raw: unknown) => {
       if (!isUiPreference(raw)) throw new Error("Intelligent UI 偏好不正确");
       return this.runtime.setIntelligentUiPreference(raw);

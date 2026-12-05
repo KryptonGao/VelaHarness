@@ -171,9 +171,10 @@ export function subscribeTracedSession(
   session: AgentSession,
   { recorder, release }: TraceLease,
   onEvent: (event: AgentSessionEvent) => void,
+  wrapForeground?: (stream: StreamFn) => StreamFn,
 ): () => void {
   const originalStream = session.agent.streamFunction;
-  let activeStream: typeof originalStream | null = recorder.wrapStream(originalStream);
+  let activeStream: typeof originalStream | null = recorder.wrapStream(wrapForeground?.(originalStream) ?? originalStream);
   const tracedStream: typeof originalStream = (model, context, options) => (activeStream ?? originalStream)(model, context, options);
   session.agent.streamFunction = tracedStream;
   let unsubscribe: (() => void) | null = null;

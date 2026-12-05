@@ -7,7 +7,7 @@ import {
   type AgentSessionEvent,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import { emptyAgentUsage, isAgentBusy, thinkingLevels, type CustomSubagentProfile, type ThinkingLevel, type SubagentModelRef, type AgentInfo, type AgentStatus, type AgentUsage, type ModelRef, type SubagentKind, type SubagentLimits, type SubagentNamingStyle } from "@vela/shared";
+import { emptyAgentUsage, isAgentBusy, runningSummaryToolName, thinkingLevels, type CustomSubagentProfile, type ThinkingLevel, type SubagentModelRef, type AgentInfo, type AgentStatus, type AgentUsage, type ModelRef, type SubagentKind, type SubagentLimits, type SubagentNamingStyle } from "@vela/shared";
 import { thinkingLevelsFor } from "./thinking-level";
 import { artisticAgentName } from "./subagent-naming";
 import { randomUUID } from "node:crypto";
@@ -1014,6 +1014,7 @@ export class AgentControl {
       return;
     }
     if (event.type === "tool_execution_start") {
+      if (event.toolName === runningSummaryToolName) return;
       rememberStep(agent.info.steps, {
         id: event.toolCallId,
         name: event.toolName,
@@ -1025,6 +1026,7 @@ export class AgentControl {
       return;
     }
     if (event.type === "tool_execution_end") {
+      if (event.toolName === runningSummaryToolName) return;
       const current = agent.info.steps.find((item) => item.id === event.toolCallId);
       rememberStep(agent.info.steps, {
         id: event.toolCallId,

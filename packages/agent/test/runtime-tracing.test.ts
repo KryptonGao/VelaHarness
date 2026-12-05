@@ -125,7 +125,11 @@ describe("conversation trace cache", () => {
     const { session, original, emit, calls, listenerCount } = fakeSession();
     const lease = traces.acquire("active");
     const recorder = lease.recorder;
-    const unsubscribe = subscribeTracedSession(session, lease, event => traces.get("active").handle(event));
+    let foregroundCalls = 0;
+    const unsubscribe = subscribeTracedSession(session, lease, event => traces.get("active").handle(event), stream => (...args) => {
+      foregroundCalls++;
+      return stream(...args);
+    });
     const tracedStream = session.agent.streamFunction;
     emit(user("active user"));
     emit({ type: "turn_start" });
@@ -153,6 +157,7 @@ describe("conversation trace cache", () => {
     assert.equal(traces.has("active"), false);
     tracedStream(...streamArgs);
     assert.equal(calls(), 2);
+    assert.equal(foregroundCalls, 1);
     assert.throws(() => recorder.recordSummary(summary));
     const reopened = traces.get("active");
     assert.equal(reopened.usageSnapshot().requests.length, 1);

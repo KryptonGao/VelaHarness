@@ -43,6 +43,8 @@ import type { ModelPrice } from "./model-pricing";
 import type { TaskCostForecast } from "./task-cost";
 export * from "./outcome";
 export * from "./recommended-actions";
+export * from "./running-summary";
+import type { AssistantTextPosition, RunningSummaryMarker, RunningSummaryMode } from "./running-summary";
 import type { OutcomeSubmission } from "./outcome";
 import type { RecommendedActions } from "./recommended-actions";
 export * from "./tool-diff";
@@ -131,6 +133,7 @@ export const IpcChannel = {
   sessionUsage: "session:usage",
   codexAppUsage: "usage:codex-app",
   sessionTraceDetails: "session:trace-details",
+  sessionToolCallRecord: "session:tool-call-record",
   sessionExport: "session:export",
   sessionSetMode: "session:set-mode",
   sessionExecutePlan: "session:execute-plan",
@@ -297,6 +300,9 @@ export const IpcChannel = {
   getIntelligentUi: "intelligent-ui:get",
   setIntelligentUi: "intelligent-ui:set",
   setIntelligentUiMicroApps: "intelligent-ui:set-micro-apps",
+  getRunningSummaryMode: "running-summary:mode:get",
+  setRunningSummaryMode: "running-summary:mode:set",
+  runningSummaryModeChanged: "running-summary:mode:changed",
   setRunView: "run-view:set",
   setRecommendedActions: "recommended-actions:set",
   getTaskBudget: "task-budget:get",
@@ -1175,7 +1181,17 @@ export interface DelegatedFileEdit {
   diff?: string;
 }
 
+/** The SDK arguments and, once recorded, the result of one original call. */
+export interface ToolCallRecord {
+  arguments: unknown;
+  result?: unknown;
+}
+
 export interface ToolTrace {
+  /** Assistant entry that declared this call, even when a provider reuses its call ID. */
+  sourceEntryId?: string;
+  /** A result was observed for this call, independently of whether it succeeded. */
+  resultRecorded?: boolean;
   id: string;
   name: string;
   status: "running" | "done" | "error";
@@ -1185,8 +1201,6 @@ export interface ToolTrace {
 
 /** 持久化会话恢复出的历史消息,结构与渲染层 UiMessage 对齐。 */
 export interface TranscriptTool extends ToolTrace {
-  /** Present on owned trace reads: a call without a toolResult is not a result. */
-  resultRecorded?: boolean;
   status: "done" | "error";
 }
 
@@ -1203,6 +1217,10 @@ export interface TranscriptMessage {
   /** assistant 消息实际来源的 SDK 模型标识；旧历史可能没有。 */
   model?: string;
   provider?: string;
+  modelName?: string;
+  runningSummaries?: RunningSummaryMarker[];
+  textPositions?: AssistantTextPosition[];
+  turnFailed?: boolean;
   text: string;
   thinking: string;
   tools: TranscriptTool[];
@@ -1319,10 +1337,11 @@ export type AgentStreamEvent =
   | { type: "text_delta"; conversationId: string; delta: string }
   | { type: "thinking_delta"; conversationId: string; delta: string }
   /** agent 循环每一步都是一条独立的 assistant 消息;该事件标记一条新消息开始,渲染层据此另起一块。 */
-  | { type: "assistant_start"; conversationId: string; model?: string; provider?: string }
+  | { type: "assistant_start"; conversationId: string; model?: string; provider?: string; modelName?: string }
   /** 更新/结束时补齐这条 assistant 消息的来源，不创建新消息。 */
-  | { type: "assistant_update" | "assistant_end"; conversationId: string; model?: string; provider?: string }
-  | { type: "tool_start"; conversationId: string; toolCallId: string; toolName: string; activity: ToolActivity }
+  | { type: "assistant_update" | "assistant_end"; textPositions?: AssistantTextPosition[]; turnFailed?: boolean; turnStopped?: boolean; conversationId: string; model?: string; provider?: string; modelName?: string }
+  | ({ type: "running_summary"; conversationId: string } & RunningSummaryMarker)
+  | { type: "tool_start"; sourceEntryId?: string; conversationId: string; toolCallId: string; toolName: string; activity: ToolActivity }
   | { type: "tool_output"; conversationId: string; toolCallId: string; activity: ToolActivity }
   | { type: "tool_end"; conversationId: string; toolCallId: string; toolName: string; isError: boolean; activity: ToolActivity }
   /** 常驻 agent 树的完整快照；每次状态、步骤或结论变化时推送。 */
@@ -1341,11 +1360,12 @@ export type AgentStreamEvent =
 /** 子代理会话的实时事件；形状与主对话一致，只是用 agentId 代替 conversationId。 */
 export type AgentRuntimeStreamEvent =
   | { type: "user_message"; text: string; inputSender?: string; sourceTimestamp?: number; rootToolCallId?: string }
-  | { type: "assistant_start"; model?: string; provider?: string; sourceTimestamp?: number }
-  | { type: "assistant_update" | "assistant_end"; model?: string; provider?: string; sourceTimestamp?: number }
+  | { type: "assistant_start"; model?: string; provider?: string; modelName?: string; sourceTimestamp?: number }
+  | { type: "assistant_update" | "assistant_end"; textPositions?: AssistantTextPosition[]; turnFailed?: boolean; turnStopped?: boolean; model?: string; provider?: string; modelName?: string; sourceTimestamp?: number }
   | { type: "text_delta"; delta: string }
   | { type: "thinking_delta"; delta: string }
-  | { type: "tool_start"; toolCallId: string; toolName: string; activity: ToolActivity }
+  | ({ type: "running_summary" } & RunningSummaryMarker)
+  | { type: "tool_start"; sourceEntryId?: string; toolCallId: string; toolName: string; activity: ToolActivity }
   | { type: "tool_output"; toolCallId: string; activity: ToolActivity }
   | { type: "tool_end"; toolCallId: string; toolName: string; isError: boolean; activity: ToolActivity; rootToolCallId?: string }
   | { type: "error"; message: string };
@@ -3385,6 +3405,7 @@ export interface VelaApi extends McpApi, PluginApi, HooksApi {
   unarchiveConversation(id: string): Promise<AppState>;
   /** 读取某个对话的完整历史(用于应用重启后恢复界面消息)。 */
   getMessages(conversationId: string): Promise<TranscriptMessage[]>;
+  getToolCallRecord(conversationId: string, toolCallId: string, agentId?: string, sourceEntryId?: string): Promise<ToolCallRecord | null>;
   summarizeThinking(input: ThinkingSummaryInput): Promise<string>;
   /** 预测用户的下一条输入；没有合适的预测时返回空字符串。 */
   predictInput(input: InputPredictionInput): Promise<string>;
@@ -3438,6 +3459,9 @@ export interface VelaApi extends McpApi, PluginApi, HooksApi {
   setIntelligentUi(preference: UiPreference): Promise<IntelligentUiState>;
   /** 沙盒微应用开关（默认开启，IUI-14）。 */
   setIntelligentUiMicroApps(enabled: boolean): Promise<IntelligentUiState>;
+  getRunningSummaryMode(): Promise<RunningSummaryMode>;
+  setRunningSummaryMode(mode: RunningSummaryMode): Promise<RunningSummaryMode>;
+  onRunningSummaryModeChanged(listener: (mode: RunningSummaryMode) => void): () => void;
   /** 同步「运行视图」开关:开启后要求模型提交待办清单。偏好存在渲染层,这里只镜像给运行时。 */
   setRunView(enabled: boolean): Promise<void>;
   /** 同步「推荐操作」开关:开启后模型可在一轮结束时调用 recommend_actions。 */

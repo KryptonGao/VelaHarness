@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { SessionProjection } from "@earendil-works/pi-coding-agent";
+import type { SessionEntry, SessionProjection } from "@earendil-works/pi-coding-agent";
+import { runningSummaryToolName } from "@vela/shared";
+import { assistantTextPositions, runningSummaryUnavailableReason } from "../src/running-summary.ts";
 import { planFreshPrompt } from "../src/plan.ts";
 import {
   branchLeafForTurn,
   countTranscriptActivity,
+  toolCallRecord,
   transcriptFromMessages,
   transcriptFromProjection,
   transcriptSourcesFromProjection,
@@ -338,4 +341,83 @@ describe("branchLeafForTurn", () => {
       null,
     );
   });
+});
+
+
+it("anchors live and replayed prose to the previous visible call across disabled, duplicate, and refused markers", () => {
+  const marker = (id: string) => ({ type: "toolCall", name: runningSummaryToolName, id, arguments: { inProgress: "Checking", completed: "Checked" } });
+  const read = (id: string) => ({ type: "toolCall", name: "read", id, arguments: { path: id } });
+  const text = (text: string) => ({ type: "text", text });
+  const content = [marker("ghost-before"), text("A"), read("first"), text("B"), marker("ghost-after"), text("C"), read("last"), text("D")];
+  const expected = [{ end: 1 }, { afterCallId: "first", end: 3 }, { afterCallId: "last", end: 4 }];
+  for (const flags of [{ runningSummaryUnavailable: true }, { runningSummaryDuplicates: ["ghost-before", "ghost-after"] }]) {
+    const reply = { role: "assistant", model: "gpt-example", content, ...flags } as unknown as Extract<AgentMessage, { role: "assistant" }>;
+    for (const scope of ["main", "child"] as const) assert.deepEqual(assistantTextPositions(reply, scope).textPositions, expected);
+    const [replayed] = transcriptFromMessages([reply]);
+    assert.deepEqual(replayed?.textPositions, expected);
+    assert.equal(replayed?.text, "ABCD");
+    assert.equal(replayed?.runningSummaries, undefined);
+  }
+  const reply = { role: "assistant", model: "gpt-example", content } as unknown as AgentMessage;
+  const refusal = (id: string) => ({ ...toolResult(id), toolName: runningSummaryToolName, isError: true,
+    content: [text(runningSummaryUnavailableReason)] }) as AgentMessage;
+  const [deniedAfterDispatch] = transcriptFromMessages([reply, refusal("ghost-after"), refusal("ghost-before")]);
+  assert.deepEqual(deniedAfterDispatch?.textPositions, expected);
+  assert.equal(deniedAfterDispatch?.runningSummaries, undefined);
+});
+
+it("ignores a coerced receipt when the recorded provider sent a numeric title", () => {
+  const reply = { role: "assistant", model: "gpt-example", content: [{ type: "toolCall", name: runningSummaryToolName, id: "bad",
+    arguments: { inProgress: 123, completed: "Finished" } }] } as unknown as AgentMessage;
+  const receipt = { ...toolResult("bad"), toolName: runningSummaryToolName, details: { runningSummary: { inProgress: "123", completed: "Finished" } } } as AgentMessage;
+  const [replayed] = transcriptFromMessages([reply, receipt]);
+  assert.deepEqual(replayed?.runningSummaries, [{ id: "bad", toolIndex: 0, summary: null }]);
+});
+
+it("restores indexed stages and interleaved results without inferring success from a tool call", () => {
+  const title = (verb: string) => ({ inProgress: "Checking " + verb, completed: "Checked " + verb });
+  const call = (id: string, name: string) => ({ type: "toolCall", id, name, arguments: name === "read" ? { path: id } : title(id) });
+  const readResult = (id: string, isError = false) => ({ ...toolResult(id), toolName: "read", isError } as AgentMessage);
+  const labelResult = (id: string, isError = false, summary: unknown = title(id)) => ({ ...toolResult(id), toolName: runningSummaryToolName, isError, details: { runningSummary: summary } } as AgentMessage);
+  const content = [
+    { type: "text", text: "  First." }, call("a", runningSummaryToolName), call("r1", "read"), { type: "text", text: "Second." },
+    call("b", runningSummaryToolName), call("r2", "read"), call("r3", "read"), call("denied", runningSummaryToolName), call("invalid", runningSummaryToolName),
+  ];
+  const reply = { role: "assistant", model: "alias", modelName: "GPT suite", content, stopReason: "aborted" } as unknown as AgentMessage;
+  const [restored] = transcriptFromMessages([reply, labelResult("a"), labelResult("b"), readResult("r2", true),
+    readResult("r1"), labelResult("denied", true), labelResult("invalid", false, { inProgress: "X\nY", completed: "Done" })]);
+  assert.deepEqual(restored?.runningSummaries, [
+    { id: "a", toolIndex: 0, summary: title("a") }, { id: "b", toolIndex: 1, summary: title("b") },
+    { id: "denied", toolIndex: 3, summary: null }, { id: "invalid", toolIndex: 3, summary: null },
+  ]);
+  assert.deepEqual(restored?.textPositions, [{ end: 6 }, { afterCallId: "r1", end: 13 }]);
+  assert.equal(restored?.turnStopped, true);
+  assert.deepEqual(restored?.tools.map(t => [t.id, t.activity.path, t.status, t.resultRecorded]),
+    [["r1", "r1", "done", true], ["r2", "r2", "error", true], ["r3", "r3", "done", false]]);
+  const [nonGpt] = transcriptFromMessages([{ ...reply, modelName: "Other model" } as AgentMessage, labelResult("a")]);
+  assert.equal(nonGpt?.runningSummaries, undefined);
+});
+
+it("restores a fallback boundary at the original tool after a failed stage correction", () => {
+  const message = {
+    role: "assistant", model: "gpt-test", timestamp: 42, runningSummaryFallbacks: [1],
+    content: ["first", "second"].map(id => ({ type: "toolCall", id, name: "read", arguments: { path: id } })),
+  } as unknown as AgentMessage;
+  const [restored] = transcriptFromMessages([message]);
+  assert.deepEqual(restored?.runningSummaries, [{ id: "fallback:42:second", toolIndex: 1, summary: null }]);
+  assert.deepEqual(restored?.tools.map(tool => tool.id), ["first", "second"]);
+});
+
+it("opens the original call in each turn when two turns reuse the same tool call ID", () => {
+  const reply = (command: string) => ({ role: "assistant", content: [
+    { type: "toolCall", id: "reused", name: "bash", arguments: { command } },
+  ] } as unknown as AgentMessage);
+  const messages = [user("first"), reply("pwd"), { ...toolResult("reused"), content: [{ type: "text", text: "/project" }] } as AgentMessage,
+    user("second"), reply("ls"), { ...toolResult("reused"), content: [{ type: "text", text: "README.md" }] } as AgentMessage];
+  const branch = messages.map((message, index) => entry(String(index), message).sourceEntry as SessionEntry);
+  assert.deepEqual(toolCallRecord(branch.slice(0, 3), "reused"), { arguments: { command: "pwd" }, result: messages[2] });
+  assert.deepEqual(toolCallRecord(branch, "reused", undefined, "1"), { arguments: { command: "pwd" }, result: messages[2] });
+  assert.deepEqual(toolCallRecord(branch, "reused", undefined, "4"), { arguments: { command: "ls" }, result: messages[5] });
+  assert.equal(toolCallRecord(branch, "reused", undefined, "other"), null);
+  assert.equal(toolCallRecord(branch, "reused"), null);
 });

@@ -7,6 +7,8 @@ import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream, type AssistantMessage, type Context, type ToolCall } from "@earendil-works/pi-ai";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { AgentRuntime } from "../src/runtime.ts";
+import { runningSummaryToolName } from "@vela/shared";
+import { transcriptFromProjection } from "../src/transcript.ts";
 import { SandboxPermissionManager } from "../../workspace/src/sandbox-permission-manager.ts";
 import { createSandboxedToolDefinitions } from "../../workspace/src/sandbox-tools.ts";
 import type { HookDefinition } from "../../shared/src/hooks.ts";
@@ -68,6 +70,65 @@ describe("lifecycle hooks in the real runtime", () => {
     assert.ok(trace.nodes.some(n => n.kind === "state" && n.summary.includes("Hook")));
     f.script(["Again."]); await f.runtime.prompt(f.id, "again");
     assert.equal(f.runtime.getHooksCatalog({ cwd: f.cwd }).history.filter(r => r.event === "SessionStart").length, 1);
+  });
+  it("activates local metadata only on GPT models and leaves shell hooks and historical labels alone", async t => {
+    const f = await fixture(t);
+    assert.ok(!f.entry.session.getActiveToolNames().includes(runningSummaryToolName));
+    const model = { providerId: "hook-local", modelId: "hook-model", providerName: "Hook fixture",
+      api: "openai-completions" as const, baseUrl: "http://127.0.0.1:1/v1", apiKey: "test",
+      reasoning: false, contextWindow: 32768, maxTokens: 4096 };
+    await f.runtime.registerModel({ ...model, modelName: "Custom GPT" });
+    assert.ok(!f.entry.session.getActiveToolNames().includes(runningSummaryToolName), "new installs start with the experiment off");
+    f.runtime.setRunningSummaryMode("smart");
+    assert.ok(f.entry.session.getActiveToolNames().includes(runningSummaryToolName));
+    await f.runtime.registerModel({ ...model, modelId: "child-model", modelName: "Child fixture" });
+    const host = f.runtime as unknown as { createChildSession(entry: unknown, request: AgentSessionRequest): Promise<AgentSession> };
+    const child = await host.createChildSession(f.entry, {
+      agentId: "child", parentId: f.id, parentPath: "/root", parentSession: f.entry.session, kind: "explore",
+      name: "child", path: "/root/child", forkMessages: [], customTools: [],
+      customProfile: { id: "reader", name: "reader", icon: "reader", description: "read files", permission: "explore", systemPrompt: "",
+        model: { provider: model.providerId, modelId: "child-model", thinkingLevel: "off" } },
+    });
+    assert.ok(!child.getActiveToolNames().includes(runningSummaryToolName), "child must use its own model");
+    f.runtime.setRunningSummaryMode("off");
+    const lateEnabled = await host.createChildSession(f.entry, {
+      agentId: "late", parentId: f.id, parentPath: "/root", parentSession: f.entry.session, kind: "general",
+      name: "late", path: "/root/late", forkMessages: [], customTools: [],
+    });
+    assert.ok(!lateEnabled.getActiveToolNames().includes(runningSummaryToolName));
+    f.runtime.setRunningSummaryMode("forced");
+    assert.ok(lateEnabled.getActiveToolNames().includes(runningSummaryToolName));
+    assert.ok(!child.getActiveToolNames().includes(runningSummaryToolName));
+    f.runtime.setRunningSummaryMode("off");
+    assert.ok(!lateEnabled.getActiveToolNames().includes(runningSummaryToolName));
+    f.runtime.setRunningSummaryMode("smart");
+    f.configure([hook("PreToolUse", "touch unexpected-command"), hook("PostToolUse", "touch unexpected-command")]);
+    const summary = { inProgress: "Checking files", completed: "Checked files" };
+    f.script([[call("label", runningSummaryToolName, summary)], "Ready."]);
+    await f.runtime.prompt(f.id, "inspect");
+    await assert.rejects(readFile(join(f.cwd, "unexpected-command")), { code: "ENOENT" });
+    assert.equal(f.requests.length, 2);
+    await f.runtime.registerModel({ ...model, modelName: "Renamed model" });
+    assert.ok(!f.entry.session.getActiveToolNames().includes(runningSummaryToolName));
+    assert.ok(!lateEnabled.getActiveToolNames().includes(runningSummaryToolName), "a renamed alias must update the existing child");
+    const history = f.runtime.getMessages(f.id);
+    assert.equal(history.find(message => message.runningSummaries?.length)?.modelName, "Custom GPT");
+    assert.deepEqual(history.flatMap(message => message.runningSummaries ?? []), [{ id: "label", toolIndex: 0, summary }]);
+  });
+  it("records a child abort that arrives after a successful tool result", async t => {
+    const f = await fixture(t);
+    const host = f.runtime as unknown as { createChildSession(entry: unknown, request: AgentSessionRequest): Promise<AgentSession> };
+    const child = await host.createChildSession(f.entry, { agentId: "child", parentId: f.id, parentPath: "/root", parentSession: f.entry.session,
+      kind: "general", name: "child", path: "/root/child", forkMessages: [], customTools: [] });
+    child.agent.streamFunction = f.entry.session.agent.streamFunction;
+    child.subscribe(event => {
+      if (event.type === "tool_execution_end" && event.toolCallId === "first-success") void child.abort();
+    });
+    f.script([[call("first-success", "write", { path: "done", content: "done" })]]);
+    await child.prompt("Write and then read.");
+    const messages = transcriptFromProjection(child.sessionManager.buildSessionProjection());
+    assert.equal(messages.find(message => message.tools.length)?.tools[0]?.status, "done");
+    assert.equal(messages.at(-1)?.turnStopped, true);
   });
   it("denies tools before effects and leaves the model an actionable tool result", async t => {
     const f = await fixture(t);

@@ -1,3 +1,4 @@
+import { runningSummaryToolName } from "@vela/shared";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
@@ -105,7 +106,10 @@ describe("子代理历史恢复", () => {
     const runtimes: AgentRuntime[] = [];
     const failures: Error[] = [];
     const branchTurn = "核对分支中的子代理名称";
+    const titles = { inProgress: "正在核对文件", completed: "已核对文件" };
+    const markerCall = (id: string) => ({ index: 0, id, type: "function", function: { name: runningSummaryToolName, arguments: JSON.stringify(titles) } });
     let branchMessages = "";
+    let expectMarkerTool = true;
     const server = createServer(async (request, response) => {
       try {
         let source = "";
@@ -113,20 +117,23 @@ describe("子代理历史恢复", () => {
         const body = JSON.parse(source);
         const isChild = Boolean(body.tools?.length) && !body.tools.some((tool: { function: { name: string } }) => tool.function.name === "write");
         const messages = JSON.stringify(body.messages);
+        if (body.tools?.length) assert.equal(body.tools.some((tool: { function: { name: string } }) => tool.function.name === runningSummaryToolName), expectMarkerTool);
         if (!isChild && body.tools?.length && messages.includes(branchTurn)) branchMessages = messages;
         const calls = body.messages.flatMap((message: { tool_calls?: Array<{ function: { name: string } }> }) => message.tool_calls ?? []);
         let delta: Record<string, unknown>;
         let finish = "stop";
         if (isChild && !calls.some((call: { function: { name: string } }) => call.function.name === "read")) {
           delta = { role: "assistant", reasoning_content: "先读取持久化测试文件", tool_calls: [
-            { index: 0, id: "read-history", type: "function", function: { name: "read", arguments: JSON.stringify({ path: join(dir, "fixture.txt") }) } },
+            markerCall("child-stage"),
+            { index: 1, id: "read-history", type: "function", function: { name: "read", arguments: JSON.stringify({ path: join(dir, "fixture.txt") }) } },
           ] };
           finish = "tool_calls";
         } else if (!isChild && body.tools?.length && !calls.some((call: { function: { name: string } }) => call.function.name === "spawn_agent")) {
           assert.match(messages, /Artistic subagent naming is enabled: choose a real person/);
           assert.match(messages, /different disciplines, cultures and eras/);
           delta = { role: "assistant", tool_calls: [
-            { index: 0, id: "spawn-history", type: "function", function: { name: "spawn_agent", arguments: JSON.stringify({ agent: "explore", name: "Herodotus", task: "读取 fixture.txt，汇报文件内容", fork: "all" }) } },
+            markerCall("root-stage"),
+            { index: 1, id: "spawn-history", type: "function", function: { name: "spawn_agent", arguments: JSON.stringify({ agent: "explore", name: "Herodotus", task: "读取 fixture.txt，汇报文件内容", fork: "all" }) } },
           ] };
           finish = "tool_calls";
         } else {
@@ -150,14 +157,21 @@ describe("子代理历史恢复", () => {
       const address = server.address();
       assert.ok(address && typeof address !== "string");
       const runtime = new AgentRuntime({ cwd: dir, agentDir: dir }); runtimes.push(runtime);
+      runtime.setRunningSummaryMode("smart");
       await runtime.createConversation(dir);
-      await runtime.addModel({ providerId: "local-history-test", providerName: "Local test", modelId: "history-test", modelName: "History",
+      await runtime.addModel({ providerId: "local-history-test", providerName: "Local test", modelId: "history-test", modelName: "Custom GPT alias",
         api: "openai-completions", baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: "local-test-key", reasoning: true,
         contextWindow: 32768, maxTokens: 4096 });
       const id = runtime.activeConversationId;
       assert.ok(id);
       const events: RuntimeEvent[] = [];
-      runtime.subscribe(event => events.push(event));
+      const argsAtStart: unknown[] = [];
+      runtime.subscribe(event => {
+        events.push(event);
+        if (event.type === "agent_event" && event.event.type === "tool_start" && event.event.toolName === "read") {
+          argsAtStart.push(event.event.sourceEntryId && runtime.getToolCallRecord(id, event.event.toolCallId, event.agentId, event.event.sourceEntryId));
+        }
+      });
       await runtime.saveAgentSettings({ ...await runtime.getAgentSettings(), subagentNamingStyle: "artistic" });
       await runtime.prompt(id, "执行本地子代理测试");
       for (let i = 0; i < 300 && !runtime.getAgents(id).some((item) => item.kind !== "root" && item.status === "completed"); i++) {
@@ -185,6 +199,12 @@ describe("子代理历史恢复", () => {
       }
       for (const scope of ["main", "child"] as const) {
         const stream = scope === "main" ? events : events.flatMap(event => event.type === "agent_event" ? [event.event] : []);
+        const markers = stream.filter(event => event.type === "running_summary");
+        assert.equal(markers.length, 1, JSON.stringify(stream.map(event => event.type)));
+        assert.deepEqual(markers[0]?.summary, titles);
+        assert.equal(markers[0]?.toolIndex, 0);
+        assert.ok(stream.indexOf(markers[0]!) < stream.findIndex(event => event.type === "tool_start"));
+        assert.ok(!stream.some(event => "toolName" in event && event.toolName === runningSummaryToolName));
         for (const type of ["assistant_start", "assistant_end"]) {
           const boundaries = stream.filter(event => event.type === type);
           assert.ok(boundaries.length > 0, `${scope}/${type}`);
@@ -194,17 +214,42 @@ describe("子代理历史恢复", () => {
           }
         }
       }
+      const rootEntryId = events.find(event => event.type === "tool_start" && event.toolCallId === dispatch.toolCallId);
+      assert.ok(rootEntryId?.type === "tool_start" && rootEntryId.sourceEntryId);
+      const rootCall = runtime.getToolCallRecord(id, dispatch.toolCallId, undefined, rootEntryId.sourceEntryId);
+      const childCall = runtime.getToolCallRecord(id, "read-history", child.id);
+      assert.equal((rootCall?.arguments as { task: string }).task, input);
+      assert.deepEqual(childCall?.arguments, { path: join(dir, "fixture.txt") });
+      assert.deepEqual(argsAtStart, [{ arguments: childCall?.arguments }]);
+      assert.match(JSON.stringify(childCall?.result), /持久化工具输出/);
+      assert.equal(runtime.getToolCallRecord(id, "read-history"), null);
+      assert.equal(runtime.getToolCallRecord(id, dispatch.toolCallId, child.id), null);
+      assert.equal(runtime.getToolCallRecord(id, "read-history", "unknown-agent"), null);
       runtime.dispose();
       const stored = JSON.parse(await readFile(join(dir, "conversations.json"), "utf8"));
       assert.ok(stored.conversations.find((item: { id: string }) => item.id === id).agents[0].sessionFile);
       const restarted = new AgentRuntime({ cwd: dir, agentDir: dir }); runtimes.push(restarted);
       await restarted.switchConversation(id);
+      assert.deepEqual(restarted.getToolCallRecord(id, dispatch.toolCallId), JSON.parse(JSON.stringify(rootCall)));
+      assert.deepEqual(restarted.getToolCallRecord(id, "read-history", child.id), JSON.parse(JSON.stringify(childCall)));
       assert.equal(restarted.getAgents(id).find(a => a.id === child.id)?.name, child.name);
       assert.ok(restarted.getAgentMessages(id, child.id).some(m => m.text === "执行本地子代理测试"), "SDK really forked the root input");
+      assert.equal(restarted.getRunningSummaryMode(), "smart");
+      assert.ok(restarted.getSnapshot(id).tools.includes(runningSummaryToolName));
+      restarted.setRunningSummaryMode("off");
+      expectMarkerTool = false;
+      assert.ok(!restarted.getSnapshot(id).tools.includes(runningSummaryToolName));
       const restored = restarted.getAgentMessages(id, child.id, "owned");
       assert.ok(!restored.some(m => m.text === "执行本地子代理测试"));
       assert.deepEqual(restarted.getAgentMessages(id, id, "owned"), []);
       assert.ok(restored.some(m => m.tools.some(t => t.resultRecorded === true)));
+      for (const [scope, transcript] of [["root", restarted.getMessages(id)], ["child", restored]] as const) {
+        const phase = transcript.find(message => message.runningSummaries?.length);
+        assert.deepEqual(phase?.runningSummaries, [{ id: scope + "-stage", toolIndex: 0, summary: titles }]);
+        assert.equal(phase?.modelName, "Custom GPT alias");
+        assert.ok(!transcript.some(message => message.tools.some(tool => tool.name === runningSummaryToolName)));
+      }
+      assert.ok(!child.steps.some(step => step.name === runningSummaryToolName));
       const requests = restarted.getTrace(id).agentRequests ?? [];
       assert.ok(requests.some(r => r.agentId === child.id && restored.some(m => m.sourceTimestamp === r.startedAt)));
       assert.deepEqual(restored.filter(message => message.role === "user").map(message => [message.inputSender, message.rootToolCallId]), [
@@ -237,6 +282,12 @@ describe("子代理历史恢复", () => {
     try {
       const root = createPersistedSession(dir, join(dir, "sessions"));
       const child = createPersistedSession(dir, join(dir, "subagents", root.getSessionId()));
+      root.appendMessage({ role: "assistant", content: [
+        { type: "toolCall", id: "missing-result", name: "read", arguments: { path: "data", offset: 10, apiKey: "private-test-value" } },
+        { type: "toolCall", id: "failed-result", name: "read", arguments: { path: "other", limit: 20 } },
+      ], timestamp: 1 } as never);
+      root.appendMessage({ role: "toolResult", toolCallId: "failed-result", toolName: "read", isError: true, timestamp: 2,
+        content: [{ type: "text", text: "Denied: Bearer private-test-value" }], details: { reason: "denied" } } as never);
       child.appendMessage({ role: "user", content: "查 package.json", timestamp: 1 } as never);
       child.appendMessage({ role: "assistant", content: [
         { type: "thinking", thinking: "先读取文件" },
@@ -260,6 +311,12 @@ describe("子代理历史恢复", () => {
       runtime = new AgentRuntime({ cwd: dir, agentDir: dir });
       await runtime.getAgentSettings();
       assert.deepEqual(runtime.getAgents(root.getSessionId()).map((item) => item.status), ["completed", "aborted"]);
+      const missing = runtime.getToolCallRecord(root.getSessionId(), "missing-result");
+      assert.deepEqual(missing, { arguments: { path: "data", offset: 10, apiKey: "••••••••" } });
+      const failed = runtime.getToolCallRecord(root.getSessionId(), "failed-result");
+      assert.deepEqual(failed?.arguments, { path: "other", limit: 20 });
+      assert.deepEqual(failed?.result, { role: "toolResult", toolCallId: "failed-result", toolName: "read", isError: true, timestamp: 2,
+        content: [{ type: "text", text: "Denied: Bearer ••••••••" }], details: { reason: "denied" } });
       // 没存模型的旧记录从子会话文件补回实际用过的模型；没有会话文件的补不了。
       assert.deepEqual(runtime.getAgents(root.getSessionId()).map((item) => item.model), [{ provider: "openai", modelId: "gpt-5" }, null]);
       // Untagged old files remain available to chat, but are not proof of ownership for trace.

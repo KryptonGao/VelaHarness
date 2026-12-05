@@ -1,12 +1,13 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { defaultUiPreference, isUiPreference, type IntelligentUiState, type UiPreference } from "@vela/shared";
+import { defaultUiPreference, isRunningSummaryMode, isUiPreference, type IntelligentUiState, type RunningSummaryMode, type UiPreference } from "@vela/shared";
 
-/** Profile 内持久化的 Intelligent UI 设置：偏好模式与「沙盒微应用」开关；不保存任何交互数据。 */
+/** Profile-owned UI settings used by the runtime before a renderer opens. */
 export class IntelligentUiSettings {
   preference: UiPreference = defaultUiPreference;
   microApps = true;
+  runningSummaryMode: RunningSummaryMode = "off";
   private readonly path: string;
 
   constructor(private readonly agentDir: string) {
@@ -15,6 +16,8 @@ export class IntelligentUiSettings {
       const value = JSON.parse(readFileSync(this.path, "utf8"));
       // 损坏或未知的值回到默认，而不是静默打开更激进的模式。
       if (isUiPreference(value?.preference)) this.preference = value.preference;
+      if (isRunningSummaryMode(value?.runningSummaryMode)) this.runningSummaryMode = value.runningSummaryMode;
+      else if (value?.runningSummaryMode === undefined && value?.forceGptGrouping === true) this.runningSummaryMode = "forced";
       this.microApps = value !== null && typeof value === "object" && !Array.isArray(value)
         && (value.microApps === undefined || value.microApps === true);
     } catch (error) {
@@ -39,11 +42,20 @@ export class IntelligentUiSettings {
     this.microApps = enabled;
   }
 
-  private write(state: IntelligentUiState): void {
+  setRunningSummaryMode(mode: RunningSummaryMode): RunningSummaryMode {
+    if (!isRunningSummaryMode(mode)) throw new Error("GPT 实时分组模式无效");
+    if (mode !== this.runningSummaryMode) {
+      this.write(this.state, mode);
+      this.runningSummaryMode = mode;
+    }
+    return this.runningSummaryMode;
+  }
+
+  private write(state: IntelligentUiState, runningSummaryMode = this.runningSummaryMode): void {
     mkdirSync(this.agentDir, { recursive: true });
     const temporary = `${this.path}.${randomUUID()}.tmp`;
     try {
-      writeFileSync(temporary, `${JSON.stringify(state)}\n`, { mode: 0o600, flag: "wx" });
+      writeFileSync(temporary, `${JSON.stringify({ ...state, runningSummaryMode })}\n`, { mode: 0o600, flag: "wx" });
       renameSync(temporary, this.path);
     } finally {
       rmSync(temporary, { force: true });

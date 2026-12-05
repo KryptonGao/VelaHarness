@@ -1,3 +1,4 @@
+import { runningSummaryToolName } from "@vela/shared";
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import type { HooksRunInput, HooksRunResult } from "../../shared/src/hooks";
 import { isGitCommitCommand } from "./hooks-service";
@@ -28,6 +29,7 @@ export function createHooksExtension(options: {
       if (result.additionalContext) return { message: { customType: "vela-hook-context", content: hookOutputContext(result.additionalContext), display: false } };
     });
     pi.on("tool_call", async (event, ctx) => {
+      if (event.toolName === runningSummaryToolName) return;
       const input = { toolName: event.toolName, toolCallId: event.toolCallId, toolInput: event.input };
       const before = await options.run({ event: "PreToolUse", ...input }, ctx.signal);
       if (!before.allowed) {
@@ -45,6 +47,7 @@ export function createHooksExtension(options: {
       }
     });
     pi.on("tool_result", async (event, ctx) => {
+      if (event.toolName === runningSummaryToolName) return;
       const result = await options.run({ event: "PostToolUse", toolName: event.toolName, toolCallId: event.toolCallId,
         toolInput: event.input, toolResult: { content: event.content, details: event.details }, isError: event.isError }, ctx.signal);
       // Observational: never replace tool success with hook success, or pretend an effect was undone.

@@ -1,6 +1,7 @@
 import { BrowserIpc, type BrowserWindowState } from "../../../../packages/shared/src/browser";
 import {
   IpcChannel,
+  type RunningSummaryMode,
   asyncCompactionEnabledKey,
   codexUsageEnabledKey,
   raceEnabledStorageKey,
@@ -499,6 +500,8 @@ const api: VelaApi = {
   getTrace: (conversationId) => ipcRenderer.invoke(IpcChannel.sessionTrace, conversationId),
   getTraceUsage: (conversationId) => ipcRenderer.invoke(IpcChannel.sessionUsage, conversationId),
   getCodexAppUsage: () => ipcRenderer.invoke(IpcChannel.codexAppUsage),
+  getToolCallRecord: (conversationId, toolCallId, agentId, sourceEntryId) =>
+    ipcRenderer.invoke(IpcChannel.sessionToolCallRecord, conversationId, toolCallId, agentId, sourceEntryId),
   getTraceDetails: (conversationId, nodeId) => ipcRenderer.invoke(IpcChannel.sessionTraceDetails, conversationId, nodeId),
   getMessages: (conversationId: string) =>
     ipcRenderer.invoke(IpcChannel.sessionMessages, conversationId) as Promise<TranscriptMessage[]>,
@@ -541,6 +544,13 @@ const api: VelaApi = {
   saveCustomSubagents: (profiles, previous) =>
     ipcRenderer.invoke(IpcChannel.saveCustomSubagents, profiles, previous) as Promise<AgentSettings>,
   getIntelligentUi: () => ipcRenderer.invoke(IpcChannel.getIntelligentUi) as Promise<IntelligentUiState>,
+  getRunningSummaryMode: () => ipcRenderer.invoke(IpcChannel.getRunningSummaryMode) as Promise<RunningSummaryMode>,
+  setRunningSummaryMode: mode => ipcRenderer.invoke(IpcChannel.setRunningSummaryMode, mode) as Promise<RunningSummaryMode>,
+  onRunningSummaryModeChanged: listener => {
+    const handler = (_event: IpcRendererEvent, mode: RunningSummaryMode) => listener(mode);
+    ipcRenderer.on(IpcChannel.runningSummaryModeChanged, handler);
+    return () => { ipcRenderer.removeListener(IpcChannel.runningSummaryModeChanged, handler); };
+  },
   setIntelligentUi: (preference: UiPreference) =>
     ipcRenderer.invoke(IpcChannel.setIntelligentUi, preference) as Promise<IntelligentUiState>,
   setRunView: (enabled: boolean) => ipcRenderer.invoke(IpcChannel.setRunView, enabled) as Promise<void>,

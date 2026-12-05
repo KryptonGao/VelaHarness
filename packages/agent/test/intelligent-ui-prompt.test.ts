@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { parseUiMessage, uiAppIconNames, type InteractionMode, type UiPreference } from "@vela/shared";
+import { parseUiMessage, uiAppIconNames, type InteractionMode, type RunningSummaryMode, type UiPreference } from "@vela/shared";
 import { IntelligentUiSettings } from "../src/intelligent-ui-settings.ts";
 import { intelligentUiExample, intelligentUiInstructions } from "../src/intelligent-ui-prompt.ts";
 import { fenced } from "./fixtures/intelligent-ui.ts";
@@ -79,7 +79,7 @@ describe("IntelligentUiSettings", () => {
       assert.equal(settings.preference, "auto");
       settings.setPreference("text_only");
       assert.equal(new IntelligentUiSettings(dir).preference, "text_only");
-      assert.deepEqual(JSON.parse(readFileSync(join(dir, "intelligent-ui-settings.json"), "utf8")), { preference: "text_only", microApps: true });
+      assert.deepEqual(JSON.parse(readFileSync(join(dir, "intelligent-ui-settings.json"), "utf8")), { preference: "text_only", microApps: true, runningSummaryMode: "off" });
     });
   });
 
@@ -101,6 +101,42 @@ describe("IntelligentUiSettings", () => {
     withDir(dir => {
       writeFileSync(join(dir, "intelligent-ui-settings.json"), '{"preference":"visual_first"}');
       assert.deepEqual(new IntelligentUiSettings(dir).state, { preference: "visual_first", microApps: true });
+    });
+  });
+
+  it("migrates the previous GPT grouping switch on read and honors an explicit mode", () => {
+    withDir(dir => {
+      const file = join(dir, "intelligent-ui-settings.json");
+      assert.equal(new IntelligentUiSettings(dir).runningSummaryMode, "off");
+      for (const [stored, expected] of [
+        ["{}", "off"], ["null", "off"], ["not json", "off"],
+        ['{"forceGptGrouping":true}', "forced"], ['{"forceGptGrouping":false}', "off"],
+        ['{"forceGptGrouping":"true"}', "off"], ['{"forceGptGrouping":1}', "off"],
+        ['{"runningSummaryMode":"smart","forceGptGrouping":true}', "smart"],
+        ['{"runningSummaryMode":"off","forceGptGrouping":true}', "off"],
+        ['{"runningSummaryMode":"forced","forceGptGrouping":false}', "forced"],
+        ['{"runningSummaryMode":"invalid","forceGptGrouping":true}', "off"],
+        ['{"runningSummaryMode":null,"forceGptGrouping":true}', "off"],
+      ]) {
+        writeFileSync(file, stored);
+        assert.equal(new IntelligentUiSettings(dir).runningSummaryMode, expected, stored);
+        assert.equal(readFileSync(file, "utf8"), stored);
+      }
+    });
+  });
+
+  it("persists all three running summary modes independently of other UI preferences", () => {
+    withDir(dir => {
+      const settings = new IntelligentUiSettings(dir);
+      for (const mode of ["smart", "forced", "off"] as const) {
+        assert.equal(settings.setRunningSummaryMode(mode), mode);
+        settings.setPreference("visual_first");
+        settings.setMicroApps(false);
+        assert.throws(() => settings.setRunningSummaryMode(true as unknown as RunningSummaryMode));
+        const restored = new IntelligentUiSettings(dir);
+        assert.equal(restored.runningSummaryMode, mode);
+        assert.deepEqual(restored.state, { preference: "visual_first", microApps: false });
+      }
     });
   });
 

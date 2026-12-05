@@ -26,7 +26,10 @@ import type { AsyncCompactionJob, AsyncCompactionSettlement } from "./async-comp
 import type { AsyncCompactionStreamEvent } from "@vela/shared";
 import { SkillLibrary } from "./runtime-skills";
 import { loadCustomCommands } from "./custom-commands";
-import { ToolLoadout } from "./runtime-tools";
+import { ToolLoadout, type ToolLoadoutConversation } from "./runtime-tools";
+import { assistantOutcome, assistantTextPositions, createRunningSummaryTool, savedModelName, runningSummaryEvent, suppressRunningSummaries } from "./running-summary";
+import { withRunningSummaryEnforcement } from "./running-summary-enforcement";
+import { runningSummaryToolName, supportsRunningSummary, type AssistantTextPosition, type RunningSummaryMarker, type RunningSummaryMode } from "@vela/shared";
 import { RecipeSubmitOutcome, stageResponseEvidence, suspendAutomaticRecovery } from "./recipe-stage";
 import type { BranchConversationOptions, CheckpointCleanResult, CheckpointDeleteResult, CheckpointSettings, CheckpointRestorePreview, CheckpointStorageUsage, CheckpointTimeline, TraceSnapshot, TraceSummaryRequest, TraceUpdate } from "@vela/shared";
 import {
@@ -83,6 +86,7 @@ import {
   type InputPredictionInput,
   type ThinkingSummaryInput,
   type ToolActivity,
+  type ToolCallRecord,
   type TranscriptMessage,
   type AiTextResult,
   type AgentControlAction,
@@ -96,7 +100,7 @@ import {
   validateOutcomeSubmission,
 } from "@vela/shared";
 import { defaultToolNames } from "@vela/tools";
-import { getCurrentTools, type Api, type Model } from "@earendil-works/pi-ai";
+import { getCurrentTools, normalizeContext, type Api, type Model } from "@earendil-works/pi-ai";
 import { closestSubagentLevel, clampThinkingLevelFor, isThinkingLevel, isUltra, modelThinkingLevel, thinkingLevelsFor, ultraInstructions } from "./thinking-level";
 import { existsSync, readdirSync } from "node:fs";
 import { stat } from "node:fs/promises";
@@ -198,6 +202,8 @@ import {
   isVisibleTranscriptMessage,
   countTranscriptActivity,
   ownedAgentTranscript,
+  liveToolSource,
+  toolCallRecord,
   transcriptFromMessages,
   transcriptFromProjection,
   transcriptSourcesFromProjection,
@@ -225,11 +231,13 @@ const log = createLogger("runtime");
 const recipePromptToken = Symbol("recipe-stage-prompt");
 
 /** 只取当前 SDK 消息的来源，不从会话当前选择补猜旧消息的模型。 */
-function assistantModelMetadata(message: AgentMessage | undefined): { model?: string; provider?: string } {
+function assistantModelMetadata(message: AgentMessage | undefined): { model?: string; provider?: string; modelName?: string } {
   if (message?.role !== "assistant") return {};
+  const modelName = savedModelName(message);
   return {
     ...(typeof message.model === "string" ? { model: message.model } : {}),
     ...(typeof message.provider === "string" ? { provider: message.provider } : {}),
+    ...(modelName ? { modelName } : {}),
   };
 }
 
@@ -243,9 +251,10 @@ export type RuntimeEvent =
   | { type: "task_budget"; conversationId: string; startedAt: number; phase: "warning" | "exhausted"; costUsed: number; maxCost: TaskBudgetCostLimit }
   | { type: "text_delta"; conversationId: string; delta: string }
   | { type: "thinking_delta"; conversationId: string; delta: string }
-  | { type: "assistant_start"; conversationId: string; model?: string; provider?: string }
-  | { type: "assistant_update" | "assistant_end"; conversationId: string; model?: string; provider?: string }
-  | { type: "tool_start"; conversationId: string; toolCallId: string; toolName: string; activity: ToolActivity }
+  | { type: "assistant_start"; conversationId: string; model?: string; provider?: string; modelName?: string }
+  | { type: "assistant_update" | "assistant_end"; textPositions?: AssistantTextPosition[]; conversationId: string; model?: string; provider?: string; modelName?: string; turnFailed?: boolean; turnStopped?: boolean }
+  | ({ type: "running_summary"; conversationId: string } & RunningSummaryMarker)
+  | { type: "tool_start"; sourceEntryId?: string; conversationId: string; toolCallId: string; toolName: string; activity: ToolActivity }
   | { type: "tool_output"; conversationId: string; toolCallId: string; activity: ToolActivity }
   | { type: "tool_end"; conversationId: string; toolCallId: string; toolName: string; isError: boolean; activity: ToolActivity }
   | { type: "agents"; conversationId: string; agents: AgentInfo[] }
@@ -508,7 +517,7 @@ export class AgentRuntime {
   /** edit / write 参数的流式进度。键是 conversationId，子代理再拼上 agentId。 */
   private readonly toolStreams = new Map<string, ToolStreamTracker>();
   /** 仅来源变化时发送补充事件，避免每个 token 都打断 IPC 文本合并。 */
-  private readonly assistantModels = new Map<string, { model?: string; provider?: string }>();
+  private readonly assistantModels = new Map<string, ReturnType<typeof assistantModelMetadata>>();
   private readonly questions = new QuestionManager();
   private readonly thinkingSummaries = new ThinkingSummaryGenerator();
   private readonly inputPredictions = new InputPredictionGenerator();
@@ -611,6 +620,8 @@ export class AgentRuntime {
       browserAnnotations: Boolean(options.browserRepl && options.browserAnnotations),
       background: Boolean(options.backgroundShells),
       memoryEnabled: () => this.memorySettings.enabled,
+      ...(options.hostProfile !== "headless" ? { runningSummary: (entry: ToolLoadoutConversation) =>
+        this.runningSummaryEnabled(entry.id ? this.conversations.get(entry.id)?.session?.model : undefined) } : {}),
       web: () => this.webTools.ready(),
       runView: () => this.runView,
       recommendedActions: () => this.recommendedActions,
@@ -2192,9 +2203,18 @@ export class AgentRuntime {
       const session = entry.session;
       const current = session?.model;
       if (!session || !current || current.provider !== updated.provider || current.id !== updated.id) continue;
-      session.agent.state.model = { ...current, reasoning: updated.reasoning, thinkingLevelMap: updated.thinkingLevelMap };
+      session.agent.state.model = { ...current, name: updated.name, reasoning: updated.reasoning, thinkingLevelMap: updated.thinkingLevelMap };
       this.setEntryThinking(entry, updated, entry.ultra ? "ultra" : session.thinkingLevel);
       this.syncFromSession(entry);
+    }
+    for (const [child, bridge] of this.mcpBridges) {
+      if (!bridge.options.conversationId || this.conversations.get(bridge.options.conversationId)?.session === child) continue;
+      const current = child.model;
+      if (current?.provider !== updated.provider || current.id !== updated.id) continue;
+      child.agent.state.model = { ...current, name: updated.name, reasoning: updated.reasoning, thinkingLevelMap: updated.thinkingLevelMap };
+      if (child.getActiveToolNames().includes(runningSummaryToolName) !== this.runningSummaryEnabled(child.model)) {
+        child.setActiveToolsByName(this.mcpActiveTools(child, bridge.options.nativeTools()));
+      }
     }
     return added;
   }
@@ -2385,6 +2405,21 @@ export class AgentRuntime {
   getTraceDetails(conversationId: string, nodeId: string) {
     if (!this.conversations.has(conversationId)) throw new Error("对话不存在或已结束");
     return this.redactMcpForConversation(conversationId, this.trace(conversationId).details(nodeId));
+  }
+
+  getToolCallRecord(conversationId: string, toolCallId: string, agentId?: string, sourceEntryId?: string): ToolCallRecord | null {
+    const entry = this.conversations.get(conversationId);
+    if (!entry) return null;
+    const isChild = agentId !== undefined && agentId !== conversationId;
+    const child = isChild ? entry.storedAgents.find(agent => agent.id === agentId) : undefined;
+    if (isChild && !child) return null;
+    const session = child ? entry.control?.getSession(child.id) : entry.session;
+    const file = child ? child.sessionFile : entry.sessionFile;
+    const manager = session?.sessionManager ?? (!isChild ? entry.sessionManager : undefined) ??
+      (file && existsSync(file) ? SessionManager.open(file, child ? this.childSessionDir(conversationId) : this.sessionDir(), entry.snapshot.cwd) : null);
+    if (!manager) return null;
+    const record = toolCallRecord(manager.getBranch(), toolCallId, child?.path, sourceEntryId);
+    return this.redactMcpForConversation(conversationId, record);
   }
 
   /** 恢复界面消息列表(应用重启后渲染层桶是空的,从会话文件重建)。 */
@@ -2623,7 +2658,7 @@ export class AgentRuntime {
         ? SessionManager.open(stored.sessionFile, this.childSessionDir(entry.id), entry.snapshot.cwd) : null);
       return manager ? this.decorateMcpTranscript(conversationId, session, ownedAgentTranscript(manager.getBranch(), stored.path)) : [];
     }
-    if (session) return this.decorateMcpTranscript(conversationId, session, transcriptFromMessages(session.messages));
+    if (session) return this.decorateMcpTranscript(conversationId, session, transcriptFromProjection(session.sessionManager.buildSessionProjection()));
     if (stored?.sessionFile && existsSync(stored.sessionFile)) {
       const manager = SessionManager.open(stored.sessionFile, this.childSessionDir(entry.id), entry.snapshot.cwd);
       return this.decorateMcpTranscript(conversationId, null, transcriptFromProjection(manager.buildSessionProjection()));
@@ -3526,6 +3561,7 @@ export class AgentRuntime {
             ...(this.options.scheduledTasks ? createScheduledTaskTools(this.options.scheduledTasks, cwd, () => entry.snapshot.mode !== "plan") : []),
             ...this.memoryTools(entry, entry.id, true),
             ...this.webToolDefinitions(entry),
+            ...(this.options.hostProfile !== "headless" ? [createRunningSummaryTool(() => this.getRunningSummaryMode() !== "off")] : []),
             ...createModeTools({
               updateExecutionPlan: (items) => this.updateExecutionPlan(entry, items),
               updateGoal: (status, note) => this.updateGoal(entry, status, note),
@@ -3707,7 +3743,10 @@ export class AgentRuntime {
     entry.session = session;
     entry.sessionManager = sessionManager;
     entry.sessionFile = sessionManager.getSessionFile() ?? entry.sessionFile;
-    entry.unsubscribe = subscribeTracedSession(session, this.traces.acquire(entry.id), event => this.handlePiEvent(entry.id, event));
+    entry.unsubscribe = subscribeTracedSession(
+      session, this.traces.acquire(entry.id), event => this.handlePiEvent(entry.id, event),
+      stream => this.foregroundToolStream(stream, entry, session),
+    );
   }
 
   private async detachEntry(entry: Conversation): Promise<void> {
@@ -3725,14 +3764,53 @@ export class AgentRuntime {
     await Promise.all([summarySettled, control?.dispose(), session ? this.closeSession(session) : undefined]);
   }
 
-  private assistantMetadata(key: string, phase: "start" | "update" | "end", message: AgentMessage | undefined): { model?: string; provider?: string } | null {
+  private runningSummaryEnabled(model: Model<Api> | undefined): boolean {
+    return this.options.hostProfile !== "headless" && this.getRunningSummaryMode() !== "off" && supportsRunningSummary(model?.id, model?.name);
+  }
+
+  private foregroundToolStream(stream: AgentSession["agent"]["streamFunction"], entry: Conversation, session: AgentSession) {
+    if (this.options.hostProfile === "headless") return stream;
+    const enforced = withRunningSummaryEnforcement(stream, () => this.getRunningSummaryMode() === "forced", message => {
+      this.recordTaskUsage(entry, message);
+      session.sessionManager.appendUsage("running_summary_correction", message.provider, message.model, message.usage);
+    }, () => session.messages.findLast(message => message.role === "user"));
+    const foreground: typeof stream = async (model, context, options) => {
+      const enabled = this.runningSummaryEnabled(model);
+      const declared = getCurrentTools(context.messages).some(tool => tool.name === runningSummaryToolName);
+      const offered = enabled && declared;
+      // A mode change may land after Pi took its loadout snapshot but before dispatch.
+      const request = !enabled && declared ? normalizeContext({ messages: [...context.messages, {
+        role: "system", content: "", toolsRemoved: [{ name: runningSummaryToolName }], timestamp: Date.now(),
+      }] }) : context;
+      const response = await enforced(model, request, options);
+      // Pi resolves result() before it publishes/persists message_end. Retain the
+      // raw provider call while ensuring a late opt-in cannot authorize it.
+      void response.result().then(message => {
+        if (!offered || !this.runningSummaryEnabled(model) || model.provider !== message.provider || model.id !== message.model) {
+          suppressRunningSummaries(message);
+        }
+      });
+      return response;
+    };
+    return foreground;
+  }
+
+  private assistantMetadata(key: string, phase: "start" | "update" | "end", message: AgentMessage | undefined): ReturnType<typeof assistantModelMetadata> | null {
     const metadata = assistantModelMetadata(message);
     const previous = this.assistantModels.get(key);
+    if (!metadata.modelName && metadata.provider && metadata.model) {
+      const sameSource = previous?.model === metadata.model && previous?.provider === metadata.provider;
+      metadata.modelName = (sameSource ? previous.modelName : undefined) ?? this.directory?.runtime.getModel(metadata.provider, metadata.model)?.name;
+      // Pi persists the finalized message immediately after notifying its listeners. Save
+      // the source label here so alias renames/removal cannot reclassify old stages.
+      if (phase === "end" && metadata.modelName) Object.assign(message!, { modelName: metadata.modelName });
+    }
     if (phase === "end") this.assistantModels.delete(key);
     else this.assistantModels.set(key, { ...(phase === "update" ? previous : {}), ...metadata });
     if (phase === "update" &&
       (metadata.model === undefined || metadata.model === previous?.model) &&
-      (metadata.provider === undefined || metadata.provider === previous?.provider)) return null;
+      (metadata.provider === undefined || metadata.provider === previous?.provider) &&
+      (metadata.modelName === undefined || metadata.modelName === previous?.modelName)) return null;
     return metadata;
   }
 
@@ -3784,7 +3862,7 @@ export class AgentRuntime {
         if (session?.model) session.sessionManager.appendCustomEntry(sentModelEntryType, { provider: session.model.provider, modelId: session.model.id });
       }
       if (event.message.role === "assistant") {
-        this.emit({ type: "assistant_end", conversationId, ...this.assistantMetadata(conversationId, "end", event.message) });
+        this.emit({ type: "assistant_end", conversationId, ...this.assistantMetadata(conversationId, "end", event.message), ...assistantOutcome(event.message), ...assistantTextPositions(event.message, "main") });
         const entry = this.conversations.get(conversationId);
         if (entry) {
           this.recordTaskUsage(entry, event.message);
@@ -3827,6 +3905,13 @@ export class AgentRuntime {
       return;
     }
 
+    if ("toolName" in event && event.toolName === runningSummaryToolName) {
+      if (this.getRunningSummaryMode() !== "off" && (event.type === "tool_execution_start" || event.type === "tool_execution_end")) {
+        const marker = runningSummaryEvent(event, this.conversations.get(conversationId)?.session?.messages ?? []);
+        if (marker) this.emit({ type: "running_summary", conversationId, ...marker });
+      }
+      return;
+    }
     if (event.type === "tool_execution_start") {
       const entry = this.conversations.get(conversationId);
       const goalBeforeTool = entry?.snapshot.goal;
@@ -3850,9 +3935,12 @@ export class AgentRuntime {
       if (entry && (event.toolName === "edit" || event.toolName === "write" || event.toolName === "bash")) {
         this.toolTurnContexts.set(event.toolCallId, entry.turnToolEvidence);
       }
+      const source = liveToolSource(entry?.sessionManager, event.toolCallId);
+      if (source?.fallback && this.getRunningSummaryMode() !== "off") this.emit({ type: "running_summary", conversationId, ...source.fallback });
       this.emit({
         type: "tool_start",
         conversationId,
+        sourceEntryId: source?.entryId,
         toolCallId: event.toolCallId,
         toolName: event.toolName,
         activity: this.mcpActivity(conversationId, event.toolName, activityFromCall(event.toolName, event.args)),
@@ -3941,7 +4029,7 @@ export class AgentRuntime {
     if (event.type === "message_end") {
       const message = event.message;
       if (message.role === "assistant") {
-        emit({ type: "assistant_end", sourceTimestamp: message.timestamp, ...this.assistantMetadata(`${conversationId}:${agentId}`, "end", message) });
+        emit({ type: "assistant_end", sourceTimestamp: message.timestamp, ...this.assistantMetadata(`${conversationId}:${agentId}`, "end", message), ...assistantOutcome(message), ...assistantTextPositions(message, "child") });
         // 子代理的请求同样计入任务费用。
         const owner = this.conversations.get(conversationId);
         if (owner) {
@@ -3960,11 +4048,22 @@ export class AgentRuntime {
       if (failure) emit({ type: "error", message: failure });
       return;
     }
+    if ("toolName" in event && event.toolName === runningSummaryToolName) {
+      if (this.getRunningSummaryMode() !== "off" && (event.type === "tool_execution_start" || event.type === "tool_execution_end")) {
+        const messages = this.conversations.get(conversationId)?.control?.getSession(agentId)?.messages ?? [];
+        const marker = runningSummaryEvent(event, messages);
+        if (marker) emit({ type: "running_summary", ...marker });
+      }
+      return;
+    }
     if (event.type === "tool_execution_start") {
       this.toolStreams.get(`${conversationId}:${agentId}`)?.executed(event.toolCallId);
       this.agentToolArgs.set(JSON.stringify([conversationId, agentId, event.toolCallId]), event.args);
+      const source = liveToolSource(this.conversations.get(conversationId)?.control?.getSession(agentId)?.sessionManager, event.toolCallId);
+      if (source?.fallback && this.getRunningSummaryMode() !== "off") emit({ type: "running_summary", ...source.fallback });
       emit({
         type: "tool_start",
+        sourceEntryId: source?.entryId,
         toolCallId: event.toolCallId,
         toolName: event.toolName,
         activity: activityFromCall(event.toolName, event.args),
@@ -4077,6 +4176,7 @@ export class AgentRuntime {
       thinkingLevel: isThinkingLevel(thinkingLevel) ? thinkingLevel : "medium",
       thinkingLevels: intended ? levelsFor(intended) : ["off"],
     };
+    if (session && entry.snapshot.tools.includes(runningSummaryToolName) !== this.runningSummaryEnabled(active)) this.applyActiveTools(entry);
     this.emitStatus(entry);
   }
 
@@ -4185,7 +4285,7 @@ export class AgentRuntime {
     try {
       const secrets = [...this.mcpConfig.configuredSecrets(entry.snapshot.cwd), ...mcpConfiguredSecrets(this.mcpConfig.loadConfigSync(entry.snapshot.cwd).servers.map(item => item.config))];
       return redactMcpDisplay(value, secrets) as T;
-    } catch { return value; }
+    } catch { return redactMcpDisplay(value) as T; }
   }
 
   private redactTraceForConversation<T extends { requests?: { model: string }[]; summaries?: { model: string }[]; agentRequests?: { model: string }[] }>(conversationId: string, trace: T): T {
@@ -4498,7 +4598,8 @@ export class AgentRuntime {
     const { model, level } = this.childModelSelection(directory, input);
     const childThinking = modelThinkingLevel(model, level);
     const cwd = entry.snapshot.cwd;
-    const childNativeTools = () => this.tools.child(input.kind);
+    let liveChild: AgentSession | undefined;
+    const childNativeTools = () => this.tools.child(input.kind, this.runningSummaryEnabled(liveChild ? liveChild.model : model));
     const settingsManager = SettingsManager.inMemory({ defaultTools: childNativeTools() });
     const instructions = entry.instructions.trim();
     const mcp = this.createMcpBridge(cwd, entry.id, () => input.kind === "explore" || entry.snapshot.mode === "plan", childNativeTools);
@@ -4549,6 +4650,13 @@ export class AgentRuntime {
       noContextFiles: true,
       extensionFactories: [
         { name: "vela-prompt-resolve", hidden: true, factory: assembly.resolve },
+        { name: "vela-child-summary-model", hidden: true, factory: pi => {
+          pi.on("model_select", () => {
+            if (liveChild && liveChild.getActiveToolNames().includes(runningSummaryToolName) !== this.runningSummaryEnabled(liveChild.model)) {
+              liveChild.setActiveToolsByName(this.mcpActiveTools(liveChild, childNativeTools()));
+            }
+          });
+        } },
         this.projectInstructions(entry, sessionManager),
         ...(input.kind === "explore" ? [{ name: "vela-explore", hidden: true, factory: createExploreGuardExtension() }] : []),
         { name: "vela-global-prompt", hidden: true, factory: this.globalPromptExtension() },
@@ -4604,12 +4712,14 @@ export class AgentRuntime {
 
       customTools: [
         ...childSandboxTools,
+        ...(this.options.hostProfile !== "headless" ? [createRunningSummaryTool(() => this.getRunningSummaryMode() !== "off")] : []),
         ...input.customTools,
         ...this.memoryTools(entry, input.agentId, false),
         ...this.webToolDefinitions(entry),
         ...(input.kind === "general" ? this.browserTools(entry, input.agentId, input.kind) : []),
       ],
     });
+    liveChild = session;
     const preparePayload = session.agent.onPayload;
     session.agent.onPayload = async (payload, wireModel) => {
       const body = await preparePayload?.(payload, wireModel) ?? payload;
@@ -4628,6 +4738,7 @@ export class AgentRuntime {
     try { await session.bindExtensions({}); }
     catch (error) { await this.closeSession(session); throw error; }
     session.setActiveToolsByName(this.mcpActiveTools(session, childNativeTools()));
+    session.agent.streamFunction = this.foregroundToolStream(session.agent.streamFunction, entry, session);
     session.setSessionName(input.path);
     input.onThinkingLevelResolved?.(isUltra(level) ? level : session.thinkingLevel);
     return session;
@@ -4959,6 +5070,19 @@ export class AgentRuntime {
   setIntelligentUiMicroApps(enabled: boolean): IntelligentUiState {
     this.intelligentUiSettings.setMicroApps(enabled);
     return this.getIntelligentUiSettings();
+  }
+
+  getRunningSummaryMode(): RunningSummaryMode {
+    return this.intelligentUiSettings.runningSummaryMode;
+  }
+
+  setRunningSummaryMode(mode: RunningSummaryMode): RunningSummaryMode {
+    const previous = this.getRunningSummaryMode();
+    const saved = this.intelligentUiSettings.setRunningSummaryMode(mode);
+    if ((previous === "off") !== (saved === "off")) {
+      for (const entry of this.conversations.values()) if (entry.session) this.applyActiveTools(entry);
+    }
+    return saved;
   }
 
   /** 渲染层同步过来的模型价格；null 表示还没同步过。 */

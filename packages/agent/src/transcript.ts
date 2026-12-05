@@ -1,6 +1,7 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { SessionEntry, SessionProjection } from "@earendil-works/pi-coding-agent";
-import type { ProposedPlanItem, TranscriptMessage, TranscriptTool } from "@vela/shared";
+import type { SessionEntry, SessionManager, SessionProjection } from "@earendil-works/pi-coding-agent";
+import { parseRunningSummary, runningSummaryToolName, supportsRunningSummary, type ProposedPlanItem, type RunningSummaryMarker, type ToolCallRecord, type TranscriptMessage, type TranscriptTool } from "@vela/shared";
+import { assistantOutcome, assistantTextPositions, hiddenRunningSummary, resultRunningSummary, runningSummaryFallbackAt, runningSummaryUnavailableReason, savedModelName, unavailableRunningSummary } from "./running-summary";
 import { randomUUID } from "node:crypto";
 import { userMessageText } from "./context-usage";
 import { isPlanExecutionPrompt, extractProposedPlans, normalizePlanMarkdown, sortPlans } from "./plan";
@@ -53,7 +54,7 @@ export function isVisibleTranscriptMessage(message: AgentMessage): boolean {
     return message.content.some((part) => {
       if (part.type === "text") return part.text.length > 0;
       if (part.type === "thinking") return part.thinking.length > 0;
-      return part.type === "toolCall";
+      return part.type === "toolCall" && (part.name !== runningSummaryToolName || !unavailableRunningSummary(message));
     });
   }
   return false;
@@ -97,7 +98,7 @@ export function countTranscriptActivity(sources: TranscriptSource[]): { messageC
     }
     if (source.message.role === "assistant") {
       for (const part of source.message.content) {
-        if (part.type === "toolCall") toolCallCount += 1;
+        if (part.type === "toolCall" && part.name !== runningSummaryToolName) toolCallCount += 1;
       }
     }
   }
@@ -140,10 +141,13 @@ export function branchLeafForTurn(sources: TranscriptSource[], turnIndex: number
  * then starts its first prompt. Forks copy messages, never session_info entries.
  * Read actual message entries (not compacted context), even across later restores
  * that append the same name again. Without the boundary, ownership is unknown. */
-export function ownedAgentTranscript(branch: readonly SessionEntry[], agentPath: string): TranscriptMessage[] {
+function ownedAgentBranch(branch: readonly SessionEntry[], agentPath: string): readonly SessionEntry[] {
   const start = branch.findIndex(entry => entry.type === "session_info" && entry.name === agentPath);
-  if (start < 0) return [];
-  const sources = branch.slice(start + 1).flatMap(entry => {
+  return start < 0 ? [] : branch.slice(start + 1);
+}
+
+export function ownedAgentTranscript(branch: readonly SessionEntry[], agentPath: string): TranscriptMessage[] {
+  const sources = ownedAgentBranch(branch, agentPath).flatMap(entry => {
     if (entry.type !== "message") return [];
     const time = Date.parse(entry.timestamp);
     return [{ message: entry.message, entryId: entry.id, timestamp: Number.isFinite(time) ? time : null }];
@@ -151,9 +155,55 @@ export function ownedAgentTranscript(branch: readonly SessionEntry[], agentPath:
   return transcriptFromSources(sources, [], new Map(), true);
 }
 
+/** Pi persists the assistant before starting its tools. Later starts in a batch can
+ * have results or metadata at the tip of the branch instead of the assistant itself. */
+export function liveToolSource(manager: SessionManager | null | undefined, toolCallId: string): { entryId: string; fallback?: RunningSummaryMarker } | undefined {
+  if (!manager) return;
+  for (let entry = manager.getLeafEntry(); entry; entry = entry.parentId ? manager.getEntry(entry.parentId) : undefined) {
+    if (entry.type !== "message") continue;
+    if (entry.message.role === "user") return;
+    if (entry.message.role === "assistant") {
+      let index = 0;
+      for (const part of entry.message.content) {
+        if (part.type !== "toolCall" || part.name === runningSummaryToolName) continue;
+        if (part.id === toolCallId) return { entryId: entry.id, fallback: runningSummaryFallbackAt(entry.message, index, part.id) };
+        index++;
+      }
+      return;
+    }
+  }
+}
+
+/** Look up a single raw call on the active branch. A missing result is distinct from an
+ * empty or failed result. Child sessions may start with a copy of the parent's messages. */
+export function toolCallRecord(branch: readonly SessionEntry[], toolCallId: string, agentPath?: string, sourceEntryId?: string): ToolCallRecord | null {
+  const entries = agentPath === undefined ? branch : ownedAgentBranch(branch, agentPath);
+  let record: ToolCallRecord | null = null;
+  for (const entry of entries) {
+    if (entry.type !== "message") continue;
+    const message = entry.message;
+    if (message.role === "assistant") {
+      for (const part of message.content) {
+        if (part.type !== "toolCall" || part.id !== toolCallId) continue;
+        // A later declaration of the same ID begins a different invocation. Only an
+        // exact assistant entry identifies the earlier receipt unambiguously.
+        if (record) return sourceEntryId && sourceEntryId !== entry.id ? record : null;
+        if (sourceEntryId && sourceEntryId !== entry.id) continue;
+        record = { arguments: part.arguments };
+      }
+    } else if (record && message.role === "toolResult" && message.toolCallId === toolCallId) {
+      record.result = message;
+    }
+  }
+  return record;
+}
+
 function transcriptFromSources(sources: TranscriptSource[], plans: readonly ProposedPlanItem[], timings: ReadonlyMap<string, TurnTiming> = new Map(), owned = false): TranscriptMessage[] {
   const result: TranscriptMessage[] = [];
-  const argsByCall = new Map<string, unknown>();
+  const toolsByCall = new Map<string, { tool: TranscriptTool; args: unknown }>();
+  type Assistant = Extract<AgentMessage, { role: "assistant" }>;
+  const markersByCall = new Map<string, { marker: RunningSummaryMarker; source: Assistant; validInput: boolean }>();
+  const unavailableMarkers = new Map<RunningSummaryMarker, Assistant>();
   // plan 正文已从 assistant 文本里剥离，这里按 markdown 内容把它对应回 revision id。
   const planQueue = sortPlans(plans);
   const claimedPlans = new Set<string>();
@@ -189,18 +239,32 @@ function transcriptFromSources(sources: TranscriptSource[], plans: readonly Prop
       let text = "";
       let thinking = "";
       const tools: TranscriptTool[] = [];
+      const runningSummaries: RunningSummaryMarker[] = [];
+      const modelName = savedModelName(message);
       for (const part of message.content) {
         if (part.type === "text") text += part.text;
         else if (part.type === "thinking") thinking += part.thinking;
         else if (part.type === "toolCall") {
-          argsByCall.set(part.id, part.arguments);
-          tools.push({
+          if (part.name === runningSummaryToolName) {
+            markersByCall.delete(part.id);
+            if (supportsRunningSummary(message.model, modelName) && !hiddenRunningSummary(message, part.id)) {
+              const marker = { id: part.id, toolIndex: tools.length, summary: null };
+              markersByCall.set(part.id, { marker, source: message, validInput: !part.argumentsError && !!parseRunningSummary(part.arguments) });
+              runningSummaries.push(marker);
+            }
+            continue;
+          }
+          const fallback = runningSummaryFallbackAt(message, tools.length, part.id);
+          if (fallback) runningSummaries.push(fallback);
+          const tool: TranscriptTool = {
             id: part.id,
             name: part.name,
             status: "done",
-            ...(owned ? { resultRecorded: false } : {}),
+            resultRecorded: false,
             activity: activityFromCall(part.name, part.arguments),
-          });
+          };
+          tools.push(tool);
+          toolsByCall.set(part.id, { tool, args: part.arguments });
         }
       }
       // <proposed_plan> 已作为 ProposedPlanItem 持久化，不再在正文里重复展示。
@@ -209,11 +273,16 @@ function transcriptFromSources(sources: TranscriptSource[], plans: readonly Prop
       const planIds = extracted.plans
         .map(claimPlanId)
         .filter((id): id is string => Boolean(id));
-      if (!text && !thinking && tools.length === 0 && planIds.length === 0) continue;
+      const outcome = assistantOutcome(message);
+      if (!text && !thinking && !tools.length && !planIds.length && !runningSummaries.length && !outcome.turnFailed && !outcome.turnStopped) continue;
       const timing = source.entryId ? timings.get(source.entryId) : undefined;
       result.push({
         ...identity(),
         role: "assistant",
+        ...outcome,
+        ...assistantTextPositions(message, "history"),
+        ...(modelName ? { modelName } : {}),
+        ...(runningSummaries.length ? { runningSummaries } : {}),
         ...(typeof message.model === "string" ? { model: message.model } : {}),
         ...(typeof message.provider === "string" ? { provider: message.provider } : {}),
         text,
@@ -227,19 +296,34 @@ function transcriptFromSources(sources: TranscriptSource[], plans: readonly Prop
     }
 
     if (message.role === "toolResult") {
-      for (const entry of result) {
-        const tool = entry.tools.find((item) => item.id === message.toolCallId);
-        if (!tool) continue;
-        if (owned) tool.resultRecorded = true;
-        tool.status = toolResultIsError(message.toolName || tool.name, message, message.isError) ? "error" : "done";
-        tool.activity = activityFromExecution(
-          message.toolName || tool.name,
-          argsByCall.get(message.toolCallId),
-          message,
-          toolResultIsError(message.toolName || tool.name, message, message.isError),
-        );
+      if (message.toolName === runningSummaryToolName) {
+        const call = markersByCall.get(message.toolCallId);
+        if (call) {
+          if (message.isError && message.content.some(part => part.type === "text" &&
+              (part.text === runningSummaryUnavailableReason || part.text === `Tool ${runningSummaryToolName} not found`))) {
+            unavailableMarkers.set(call.marker, call.source);
+          } else if (call.validInput) call.marker.summary = resultRunningSummary(message, message.isError);
+        }
+        continue;
       }
+      const call = toolsByCall.get(message.toolCallId);
+      if (!call) continue;
+      const name = message.toolName || call.tool.name;
+      const isError = toolResultIsError(name, message, message.isError);
+      call.tool.resultRecorded = true;
+      call.tool.status = isError ? "error" : "done";
+      call.tool.activity = activityFromExecution(name, call.args, message, isError);
     }
   }
+  if (unavailableMarkers.size) return result.filter(message => {
+    const refused = message.runningSummaries?.filter(marker => unavailableMarkers.has(marker));
+    if (!refused?.length) return true;
+    const source = unavailableMarkers.get(refused[0]!)!;
+    Object.assign(message, assistantTextPositions(source, "history", new Set(refused.map(marker => marker.id))));
+    const kept = message.runningSummaries!.filter(marker => !unavailableMarkers.has(marker));
+    if (kept.length) { message.runningSummaries = kept; return true; }
+    delete message.runningSummaries;
+    return Boolean(message.text || message.thinking || message.tools.length || message.planIds?.length || message.turnFailed || message.turnStopped);
+  });
   return result;
 }
