@@ -156,11 +156,49 @@ if (!process.versions.electron) {
       await until("getComputedStyle(document.querySelector('.turn-nav')).opacity === '0'");
       assert.equal(await evaluate("Boolean(document.querySelector('.turn-nav-popover'))"), false);
 
-      // 轮数较少（3 轮）时不显示左侧导航
-      await evaluate("window.__turnNavFixture.setCount(3); void 0");
-      await until("document.querySelector('.turn-nav') === null");
-
+      const dots = "document.querySelectorAll('.turn-nav-item').length";
+      const turnCount = "document.querySelectorAll('[data-turn-id]').length";
+      const fixture = "window.__turnNavFixture";
       const scroller = "document.querySelector('.chat-scroll-area')";
+      await evaluate(`${scroller}.style.flex = '0 0 auto'; ${scroller}.style.height = '1200px'; ${fixture}.setCount(4)`);
+      await until(`${turnCount} === 4 && ${dots} === 0`);
+      await evaluate(`${fixture}.setCount(2)`);
+      await until(`${turnCount} === 2 && ${dots} === 0`);
+
+      // Resize just the reading pane across the threshold with the same two turns.
+      await evaluate(`${scroller}.style.height = '240px'`);
+      await until(`${dots} === 2`);
+      await evaluate(`${scroller}.style.removeProperty('height'); ${scroller}.style.removeProperty('flex')`);
+      await until(`${dots} === 0`);
+
+      // Expanding a historical process must not make a short conversation eligible.
+      const processForTurn = turn => `document.querySelector('[data-turn-id="u${turn}"] + .assistant-turn .time-spent-collapsible')`;
+      await evaluate(`${fixture}.setProcessTurn(1)`);
+      await until(`${processForTurn(1)}?.querySelector('button[aria-expanded]')`);
+      await evaluate(`${processForTurn(1)}.querySelector('button').click()`);
+      await until(`${processForTurn(1)}.offsetHeight > 960`);
+      assert.equal(await evaluate(dots), 0);
+
+      // The latest process counts at full height even while its disclosure is closed.
+      await evaluate(`${fixture}.setProcessTurn(2)`);
+      await until(`${processForTurn(2)}?.querySelector('button')?.ariaExpanded === 'false' && ${dots} === 2`);
+      await evaluate(`${processForTurn(2)}.querySelector('button').click()`);
+      await until(`${processForTurn(2)}.offsetHeight > 960 && ${dots} === 2`);
+      await evaluate(`${processForTurn(2)}.querySelector('button').click()`);
+      await until(`${processForTurn(2)}.offsetHeight < 100 && ${dots} === 2`);
+      await evaluate(`${fixture}.setCount(3)`);
+      await until(`${turnCount} === 3 && ${dots} === 0`);
+
+      // Streaming past the threshold enables navigation only from the second turn.
+      await evaluate(`${fixture}.setProcessTurn(0); ${fixture}.setCount(1); ${fixture}.setStreamLines(80)`);
+      await until(`${turnCount} === 1 && document.querySelector('.assistant-live-turn')?.offsetHeight > 960 && ${dots} === 0`);
+      await evaluate(`${fixture}.setCount(2); ${fixture}.setStreamLines(1)`);
+      await until(`${turnCount} === 2 && document.querySelector('.assistant-live-turn') && ${dots} === 0`);
+      await evaluate(`${fixture}.setStreamLines(80)`);
+      await until(`${dots} === 2`);
+      await evaluate(`${fixture}.setStreamLines(0)`);
+      await until(`${turnCount} === 2 && ${dots} === 0`);
+
       const row = turn => `document.querySelector('[data-chat-turn-row="u${turn}"]')`;
       const dot = index => `document.querySelector('.turn-nav-item[data-turn-index="${index}"]')`;
       const active = index => `${dot(index)}?.dataset.active === 'true'`;

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   TURN_NAV_HIDE_PX,
-  TURN_NAV_MIN_TURNS,
   TURN_NAV_REVEAL_PX,
   buildTurnNavItems,
   findActiveTurnIndex,
@@ -69,7 +68,6 @@ describe("turn-nav", () => {
     assert.equal(items[1]?.replyPreview, null);
     assert.equal(items[2]?.prompt, "助手消息");
     assert.equal(items[2]?.timestamp, 4000);
-    assert.equal(TURN_NAV_MIN_TURNS, 4);
   });
 
   it("finds active turn index across top, middle, and bottom scroll positions", () => {

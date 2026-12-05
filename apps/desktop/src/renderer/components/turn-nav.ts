@@ -2,9 +2,6 @@ import { tr } from "../locale";
 import type { UiMessage } from "../hooks/useSession";
 import { selectFinalReplies } from "./final-replies";
 
-/** 至少达到这个轮次才在左侧显示轮次导航点。 */
-export const TURN_NAV_MIN_TURNS = 4;
-
 export const TURN_NAV_ROW_HEIGHT = 14;
 export const TURN_NAV_RAIL_PADDING = 4;
 export const TURN_NAV_WINDOW_THRESHOLD = 64;

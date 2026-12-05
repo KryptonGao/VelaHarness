@@ -58,7 +58,7 @@ const project = {
   listBranches: async () => [],
 } as unknown as ProjectApi;
 
-function makeTurns(count: number): UiMessage[] {
+function makeTurns(count: number, processTurn: number): UiMessage[] {
   const base = Date.now() - count * 120_000;
   const list: UiMessage[] = [];
   for (let i = 1; i <= count; i += 1) {
@@ -79,11 +79,18 @@ function makeTurns(count: number): UiMessage[] {
       timestamp: base + i * 60_000,
       planIds: [],
     });
+    if (i === processTurn) {
+      list.push({
+        id: `process${i}`, role: "assistant", thinking: "",
+        text: "Intermediate findings.\n\n".repeat(80),
+        tools: [{ id: `tool${i}`, name: "read", input: {}, status: "done" }],
+      });
+    }
     list.push({
       id: `a${i}`,
       entryId: `reply-${i}`,
       role: "assistant",
-      text: reply,
+      text: count <= 4 ? "Done." : reply,
       images: [],
       thinking: "",
       tools: [],
@@ -102,7 +109,8 @@ function Fixture() {
   const [count, setCount] = useState(initialCount);
   const [paneWidth, setPaneWidth] = useState<number | null>(null);
   const [streamLines, setStreamLines] = useState(0);
-  const history = useMemo(() => makeTurns(count), [count]);
+  const [processTurn, setProcessTurn] = useState(0);
+  const history = useMemo(() => makeTurns(count, processTurn), [count, processTurn]);
   const messages = useMemo(() => {
     if (!streamLines) return history;
     const tail = history.at(-1)!;
@@ -111,6 +119,7 @@ function Fixture() {
   (window as unknown as { __turnNavFixture?: unknown }).__turnNavFixture = {
     setCount,
     setPaneWidth,
+    setProcessTurn,
     setStreamLines,
     jumpAcross(nextCount: number, turn: number) {
       searchJumpStore.request({ conversationId: `conv-${nextCount}`, entryId: `reply-${turn}`, toolCallId: null, keywords: [`Searchable reply ${turn}.`] });

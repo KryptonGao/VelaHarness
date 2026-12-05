@@ -98,7 +98,8 @@ import { TurnNav } from "./TurnNav";
 import { useSearchJumpScroll } from "./useSearchJumpScroll";
 import { searchJumpLifetimeMs, useSearchJump } from "./search-jump";
 import { useChatTurnWindow } from "./useChatTurnWindow";
-import { TURN_NAV_MIN_TURNS, buildTurnNavItems, findActiveTurnIndex } from "./turn-nav";
+import { useTurnNavLayout } from "./useTurnNavLayout";
+import { buildTurnNavItems, findActiveTurnIndex } from "./turn-nav";
 import { ImageViewer, type ImageViewerRequest } from "./ImageViewer";
 import { showToast } from "../toast";
 import { localizeError, tr, trf, activeIntlLocale } from "../locale";
@@ -908,8 +909,10 @@ export function ChatView({
     : rightCollapsed ? tr("展开右侧面板", "Expand right panel") : tr("收起右侧面板", "Collapse right panel");
   const { agents: roster, openAgent } = useAgentWorkspace();
   const subagents = useMemo(() => roster.filter((agent) => agent.kind !== "root"), [roster]);
-  const turnNavItems = useMemo(() => (turns.length >= TURN_NAV_MIN_TURNS ? buildTurnNavItems(turns) : []), [turns]);
-  const showTurnNav = !floatingChat && view === "chat" && !homeLayout && turnNavItems.length >= TURN_NAV_MIN_TURNS;
+  const { visible: showTurnNav, measureLatestProcess, latestProcessRef } = useTurnNavLayout(
+    scrollerRef, messageSurfaceRef, messageSurfaceKey, turns.length, !floatingChat && view === "chat" && !homeLayout,
+  );
+  const turnNavItems = useMemo(() => showTurnNav ? buildTurnNavItems(turns) : [], [showTurnNav, turns]);
 
   const computeActiveTurn = useCallback(() => {
     if (!showTurnNav || jumpLockRef.current) return;
@@ -1300,6 +1303,8 @@ export function ChatView({
                 {canCollapse && finalReply && lastAssistant ? (
                   <CompletedAssistantTurn
                     key={lastAssistant.id}
+                    measureProcess={isCurrentTurn && measureLatestProcess}
+                    processContentRef={isCurrentTurn ? latestProcessRef : undefined}
                     turnId={!turn.user ? turn.id : undefined}
                     messages={turn.assistants}
                     finalReplies={finalReplies}
@@ -1988,6 +1993,8 @@ const CompletedAssistantTurn = memo(function CompletedAssistantTurn({
   distillDisabled,
   acceptance,
   onOpenAcceptance,
+  measureProcess,
+  processContentRef,
   deferred,
 }: {
   turnId?: string;
@@ -2010,6 +2017,8 @@ const CompletedAssistantTurn = memo(function CompletedAssistantTurn({
   distillDisabled?: boolean;
   acceptance: AcceptanceRequest | null;
   onOpenAcceptance?: (request: AcceptanceRequest) => void;
+  measureProcess: boolean;
+  processContentRef?: (node: HTMLDivElement | null) => void;
   deferred: boolean;
 }) {
   const thinkingGroupMode = useThinkingGroupMode();
@@ -2058,41 +2067,43 @@ const CompletedAssistantTurn = memo(function CompletedAssistantTurn({
         )}
         <div id={processId} className="time-spent-body" aria-hidden={!expanded} inert={!expanded}>
           <div className="time-spent-body-inner">
-            <LazyMount open={expanded}>{() => <>
-            {toolFold === "position" || (groupsByReply(thinkingGroupMode) && messages.some(supportsThinkingGroups)) ? (
-              <article className="assistant-block assistant-turn-process-item">
-                <ToolSequence
-                  messages={visibleMessages}
-                  includeText={(message) => !isFinalReply(message)}
-                  includeTool={(tool, message) => !(tool.name === visualToolName && isFinalReply(message))}
-                  toolDisplay={toolDisplay ?? "card"}
-                  getQuestion={getQuestion}
-                  onReplyQuestion={onReplyQuestion}
-                />
-              </article>
-            ) : (
-              attachFollowerTools(visibleMessages).map(({ message }) => (
-                <article className="assistant-block assistant-turn-process-item" key={message.id}>
-                  <AssistantMessageContent
-                    message={message}
-                    thinkingActive={false}
-                    thinkingDisclosure
-                    showTools
-                    showVisualTools={!isFinalReply(message)}
-                    showText={!isFinalReply(message)}
-                    changes={null}
-                    onOpenChanges={onOpenChanges}
-                    onReviewTurn={onReviewTurn}
-                    canManageChanges={canManageChanges}
+            <div className="turn-process-content" ref={hasProcess ? processContentRef : undefined}>
+              <LazyMount open={expanded || measureProcess}>{() => <>
+              {toolFold === "position" || (groupsByReply(thinkingGroupMode) && messages.some(supportsThinkingGroups)) ? (
+                <article className="assistant-block assistant-turn-process-item">
+                  <ToolSequence
+                    messages={visibleMessages}
+                    includeText={(message) => !isFinalReply(message)}
+                    includeTool={(tool, message) => !(tool.name === visualToolName && isFinalReply(message))}
+                    toolDisplay={toolDisplay ?? "card"}
                     getQuestion={getQuestion}
                     onReplyQuestion={onReplyQuestion}
-                    toolDisplay={toolDisplay}
-                    toolFold={toolFold}
                   />
                 </article>
-              ))
-            )}
-            </>}</LazyMount>
+              ) : (
+                attachFollowerTools(visibleMessages).map(({ message }) => (
+                  <article className="assistant-block assistant-turn-process-item" key={message.id}>
+                    <AssistantMessageContent
+                      message={message}
+                      thinkingActive={false}
+                      thinkingDisclosure
+                      showTools
+                      showVisualTools={!isFinalReply(message)}
+                      showText={!isFinalReply(message)}
+                      changes={null}
+                      onOpenChanges={onOpenChanges}
+                      onReviewTurn={onReviewTurn}
+                      canManageChanges={canManageChanges}
+                      getQuestion={getQuestion}
+                      onReplyQuestion={onReplyQuestion}
+                      toolDisplay={toolDisplay}
+                      toolFold={toolFold}
+                    />
+                  </article>
+                ))
+              )}
+              </>}</LazyMount>
+            </div>
           </div>
         </div>
       </div>

@@ -466,6 +466,7 @@
 /* 与工具调用的展开箭头一致:12px、次要色、展开后转 90° 朝下。 */
 .thinking-prose-toggle svg { transition: transform var(--transition-smooth); }
 .thinking-prose-toggle.expanded svg { transform: rotate(90deg); }
+.turn-process-content { display: flow-root; }
 .assistant-turn-process-item {
   --process-block-gap: 8px;
   margin: 6px 0 8px;
