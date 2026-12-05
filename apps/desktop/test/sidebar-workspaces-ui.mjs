@@ -334,35 +334,54 @@ if (!process.versions.electron) {
       type, ...position, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1,
     });
     const key = (key, code, modifiers = 0) => win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key, code, modifiers });
-    const drag = async (source, destination, placement, cancel = false) => {
-      const start = await pointAt(workspaceHeader(source));
-      const end = await pointAt(workspaceHeader(destination), placement === 'after' ? 0.75 : 0.25);
-      const before = await evaluate(workspaceOrder);
+    const workspaceDragUI = '[data-workspace-dragging], [data-workspace-drop], [data-workspace-destination]';
+    const startWorkspaceDrag = async source => {
+      const start = await pointAt(`${workspaceHeader(source)}.querySelector('.session-group-name')`);
       await movePointer(start);
       await mouse('mousePressed', start);
-      await mouse('mouseMoved', end);
+      await mouse('mouseMoved', { ...start, x: start.x + 8 });
       await until(`${workspaceRow(source)}.hasAttribute('data-workspace-dragging')`);
+      await settle();
+    };
+    const finishWorkspaceDrag = async (source, release) => {
+      await mouse('mouseReleased', release);
+      await until(`!document.querySelector('${workspaceDragUI}')`);
+      assert.equal(await evaluate(`${workspaceHeader(source)}.ariaExpanded`), 'true', 'Dragging must not fold the source');
+    };
+    const drag = async (source, destination, placement, cancel) => {
+      const before = await evaluate(workspaceOrder);
       const target = workspaceRow(destination);
+      const sameSection = await evaluate(`${workspaceRow(source)}.dataset.workspaceSection === ${target}.dataset.workspaceSection`);
+      await startWorkspaceDrag(source);
+      const end = await pointAt(workspaceHeader(destination), placement === 'after' ? 0.75 : 0.25);
+      await mouse('mouseMoved', end);
       const marker = `${target}.querySelector('[data-workspace-drop]')`;
-      assert.equal(await evaluate(`${marker}?.dataset.workspaceDrop ?? null`), placement);
+      await until(`${marker}?.dataset.workspaceDrop === ${JSON.stringify(placement)}`);
       let release = end;
       if (placement === 'after') {
         assert.ok(await evaluate(`${marker}.getBoundingClientRect().top >= ${target}.querySelector('.session-group-content').getBoundingClientRect().bottom`),
           'The insertion line sits below the entire workspace, including its visible chats');
-        if (process.env.VELA_SIDEBAR_DROP_SCREENSHOT && await evaluate(`${target}.dataset.workspaceSection === 'pinned'`)) {
+        if (sameSection && process.env.VELA_SIDEBAR_DROP_SCREENSHOT && await evaluate(`${target}.dataset.workspaceSection === 'pinned'`)) {
           writeFileSync(process.env.VELA_SIDEBAR_DROP_SCREENSHOT, (await win.webContents.capturePage()).toPNG());
         }
-        release = await pointAt(marker);
-        await mouse('mouseMoved', release);
-        await until(`${marker}?.dataset.workspaceDrop === 'after'`);
-      } else if (placement === 'before') {
+        if (sameSection) {
+          release = await pointAt(marker);
+          await mouse('mouseMoved', release);
+          await until(`${marker}?.dataset.workspaceDrop === 'after'`);
+        }
+      } else {
         assert.equal(await evaluate(`${marker}.getBoundingClientRect().top === ${target}.getBoundingClientRect().top`), true);
       }
       assert.equal(await evaluate(workspaceOrder), before);
-      if (cancel) await key('Escape', 'Escape');
-      await mouse('mouseReleased', release);
-      await until(`!document.querySelector('[data-workspace-dragging]')`);
-      assert.equal(await evaluate(`${workspaceHeader(source)}.ariaExpanded`), 'true', 'Dragging must not fold the source');
+      if (cancel === 'escape') {
+        await key('Escape', 'Escape');
+        await until(`!document.querySelector('${workspaceDragUI}')`);
+      } else if (cancel === 'outside') {
+        release = { x: 700, y: 700 };
+        await mouse('mouseMoved', release);
+        await until("!document.querySelector('[data-workspace-drop], [data-workspace-destination]')");
+      }
+      await finishWorkspaceDrag(source, release);
     };
     await loadChats([atlas, birch]);
     await expectOrder('Birch,Atlas');
@@ -374,11 +393,11 @@ if (!process.versions.electron) {
     await expectOrder('Birch,Atlas,Cedar');
     await evaluate(`${workspaceHeader('Atlas')}.click()`);
     await until(`${workspaceRow('Atlas')}.querySelector('.session-group-content').getBoundingClientRect().height === 0`);
-    await drag('Birch', 'Atlas', 'after', true);
+    await drag('Birch', 'Atlas', 'after', 'escape');
     await evaluate(`${workspaceHeader('Atlas')}.click()`);
     await drag('Atlas', 'Birch', 'before');
     await expectOrder('Atlas,Birch,Cedar');
-    await drag('Cedar', 'Atlas', 'before', true);
+    await drag('Cedar', 'Atlas', 'before', 'escape');
     await expectOrder('Atlas,Birch,Cedar');
 
     await win.loadFile(join(process.env.VELA_SIDEBAR_TEMP, 'index.html'));
@@ -402,9 +421,8 @@ if (!process.versions.electron) {
     };
     await pin('Cedar');
     await expectOrder('Cedar,Dogwood,Atlas,Birch');
-    await drag('Birch', 'Cedar', null);
-    await expectOrder('Cedar,Dogwood,Atlas,Birch');
-    await pin('Birch');
+    await drag('Birch', 'Cedar', 'before');
+    await until(`${workspaceRow('Birch')}.dataset.workspaceSection === 'pinned'`);
     await expectOrder('Birch,Cedar,Dogwood,Atlas');
     await drag('Birch', 'Cedar', 'after');
     await expectOrder('Cedar,Birch,Dogwood,Atlas');
@@ -419,6 +437,216 @@ if (!process.versions.electron) {
     await mouse('mouseReleased', buttonPoint);
     await expectOrder('Cedar,Birch,Dogwood,Atlas');
     console.log('Passed sidebar workspace checks: folders, overflow, focus, live updates, locales, motion, hover cards, pinning, creation order, drag and keyboard reordering, cancellation, reload persistence.');
+
+    await evaluate('localStorage.clear()');
+    const reloadSectionFixture = async (items = [atlas, birch, cedar, dogwood]) => {
+      await win.loadFile(join(process.env.VELA_SIDEBAR_TEMP, 'index.html'));
+      await until(`typeof window.setChats === 'function' && document.querySelector('.session-group-row')`);
+      await loadChats(items);
+      await until(workspaceRow(items.at(-1).id));
+    };
+    await reloadSectionFixture();
+    const sectionSelector = 'section[data-sidebar-section]';
+    const section = label => `document.querySelector(${JSON.stringify(sectionSelector +
+      (label === 'pinned' || label === 'other' ? `[data-sidebar-section="${label}"]` : `[aria-label="${label}"]`))})`;
+    const sectionTitle = label => `${section(label)}.querySelector('.sidebar-section-toggle')`;
+    const sectionOrder = `[...document.querySelectorAll('${sectionSelector}')]
+      .filter(node => node.querySelector('.sidebar-section-toggle')?.getClientRects().length)
+      .map(node => ['pinned', 'other'].includes(node.dataset.sidebarSection) ? node.dataset.sidebarSection : node.ariaLabel).join(',')`;
+    const expectSections = names => until(`(${sectionOrder}) === ${JSON.stringify(names)}`);
+    const expectSection = (name, label) => until(`${section(label)} && ${workspaceRow(name)}?.closest('${sectionSelector}') === ${section(label)}`);
+    const control = (name, selector) => `${workspaceRow(name)}?.querySelector(${JSON.stringify(`.workspace-hover-card:popover-open ${selector}`)})`;
+    const picker = name => control(name, 'select.workspace-hover-card-section-select');
+    const newButton = name => control(name, 'button.workspace-hover-card-section-new');
+    const sectionName = name => control(name, 'input.workspace-hover-card-section-name');
+    const createButton = name => control(name, 'button.workspace-hover-card-section-create');
+    const sectionError = name => control(name, '.workspace-hover-card-section-error');
+    const openSectionForm = async (name, value) => {
+      await movePointer(await pointAt(workspaceHeader(name)));
+      await until(newButton(name));
+      await evaluate(`${newButton(name)}.click()`);
+      await until(`${sectionName(name)} === document.activeElement`);
+      await win.webContents.debugger.sendCommand('Input.insertText', { text: value });
+      await until(`${sectionName(name)}?.value === ${JSON.stringify(value)}`);
+    };
+    const selectSection = async (name, sectionId) => {
+      await movePointer(await pointAt(workspaceHeader(name)));
+      await until(`${picker(name)}?.querySelector(${JSON.stringify(`option[value="${sectionId}"]`)})`);
+      await evaluate(`(() => {
+        const select = ${picker(name)};
+        select.value = ${JSON.stringify(sectionId)};
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+    };
+
+    await openSectionForm('Atlas', ' iOS ');
+    await evaluate(`${createButton('Atlas')}.click()`);
+    await expectSection('Atlas', 'iOS');
+    await expectSection('Birch', 'other');
+    await openSectionForm('Birch', ' IOS ');
+    await evaluate(`${createButton('Birch')}.click()`);
+    await until(`${sectionError('Birch')}?.getAttribute('role') === 'alert' && ${sectionName('Birch')} === document.activeElement`);
+    await expectSection('Birch', 'other');
+    await expectSections('iOS,other');
+    await key('Escape', 'Escape');
+    await until(`!(${sectionName('Birch')}) && ${newButton('Birch')} === document.activeElement`);
+    await openSectionForm('Birch', 'Android');
+    await evaluate(`${createButton('Birch')}.click()`);
+    await expectSection('Birch', 'Android');
+    await expectSections('iOS,Android,other');
+
+    const iosId = await evaluate(`${section('iOS')}.dataset.sidebarSection`);
+    await selectSection('Cedar', iosId);
+    await expectSection('Cedar', 'iOS');
+    await selectSection('Cedar', 'other');
+    await expectSection('Cedar', 'other');
+    await expectSection('Dogwood', 'other');
+    await pin('Atlas');
+    await expectSection('Atlas', 'pinned');
+    await expectSections('pinned,iOS,Android,other');
+
+    await settle();
+    const sectionStart = await pointAt(sectionTitle('other'));
+    await movePointer(sectionStart);
+    await until(`${sectionTitle('other')}.matches(':hover')`);
+    assert.equal(await evaluate(`${section('other')}.querySelectorAll('.sidebar-section-heading button').length`), 1,
+      'Hovering the section title offers no reorder buttons');
+    await mouse('mousePressed', sectionStart);
+    await mouse('mouseMoved', { ...sectionStart, x: sectionStart.x + 8 });
+    await until(`${section('other')}.hasAttribute('data-section-dragging')`);
+    await settle();
+    const sectionEnd = await pointAt(sectionTitle('Android'), 0.25);
+    await mouse('mouseMoved', sectionEnd);
+    await until(`${section('Android')}.querySelector('[data-section-drop="before"]')`);
+    assert.equal(await evaluate(`!!document.querySelector('${workspaceDragUI}')`), false, 'Dragging a section does not target workspaces');
+    await expectSections('pinned,iOS,Android,other');
+    await mouse('mouseReleased', sectionEnd);
+    await until(`!document.querySelector('[data-section-drop]')`);
+    await expectSections('pinned,iOS,other,Android');
+    assert.equal(await evaluate(`${sectionTitle('other')}.ariaExpanded`), 'true', 'Dragging a section leaves it open');
+
+    const otherTitle = sectionTitle('other');
+    const togglePoint = await pointAt(otherTitle);
+    await movePointer(togglePoint);
+    await mouse('mousePressed', togglePoint);
+    await mouse('mouseReleased', togglePoint);
+    await until(`${otherTitle}.ariaExpanded === 'false'`);
+    await evaluate(`${otherTitle}.focus()`);
+    await key('ArrowDown', 'ArrowDown', 8);
+    await expectSections('pinned,iOS,other,Android');
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Space' });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Space' });
+    await until(`${otherTitle}.ariaExpanded === 'true'`);
+
+    const unpin = async name => {
+      await movePointer(await pointAt(workspaceHeader(name)));
+      const button = control(name, 'button.workspace-hover-card-pin[aria-pressed="true"]');
+      await until(button);
+      await evaluate(`${button}.click()`);
+    };
+    await unpin('Atlas');
+    await expectSection('Atlas', 'iOS');
+    await pin('Cedar');
+    await expectSections('pinned,iOS,other,Android');
+
+    await reloadSectionFixture();
+    await expectSections('pinned,iOS,other,Android');
+    await expectSection('Atlas', 'iOS');
+    await expectSection('Birch', 'Android');
+    await expectSection('Cedar', 'pinned');
+    await expectSection('Dogwood', 'other');
+    const sectionsScreenshot = process.env.VELA_SIDEBAR_SECTIONS_SCREENSHOT;
+    if (sectionsScreenshot) {
+      await settle();
+      writeFileSync(sectionsScreenshot, (await win.webContents.capturePage()).toPNG());
+    }
+    console.log('Passed sidebar custom section checks: creation, duplicate and Escape, assignment, pin return, drag-only section ordering, title disclosure, reload persistence.');
+
+    const expectSectionWorkspaces = (label, names) => until(`${section(label)} &&
+      [...${section(label)}.querySelectorAll('[data-workspace-cwd]')]
+        .map(row => row.querySelector('.session-group-name').textContent).join(',') === ${JSON.stringify(names)}`);
+    const dragToSection = async (source, destination) => {
+      await startWorkspaceDrag(source);
+      const end = await pointAt(sectionTitle(destination));
+      await mouse('mouseMoved', end);
+      await until(`${section(destination)}.hasAttribute('data-workspace-destination')`);
+      assert.equal(await evaluate("!!document.querySelector('[data-workspace-drop], [data-section-dragging], [data-section-drop]')"), false,
+        'A workspace over a section title only marks the section as a destination');
+      await finishWorkspaceDrag(source, end);
+    };
+    const storedPlacement = () => evaluate("['vela.workspaceSections', 'vela.workspaceOrder', 'vela.pinnedWorkspaces'].map(key => localStorage.getItem(key))");
+    const savedPlacement = await storedPlacement();
+    for (const cancel of ['escape', 'outside']) {
+      await drag('Birch', 'Atlas', 'before', cancel);
+      await expectOrder('Cedar,Atlas,Dogwood,Birch');
+      await expectSection('Birch', 'Android');
+      assert.deepEqual(await storedPlacement(), savedPlacement, `${cancel} leaves stored workspace placement unchanged`);
+    }
+
+    await drag('Birch', 'Atlas', 'after');
+    await expectSectionWorkspaces('iOS', 'Atlas,Birch');
+    await expectSectionWorkspaces('Android', '');
+    await dragToSection('Birch', 'Android');
+    await expectSectionWorkspaces('Android', 'Birch');
+
+    await drag('Atlas', 'Cedar', 'before');
+    await expectSectionWorkspaces('pinned', 'Atlas,Cedar');
+    await unpin('Atlas');
+    await expectSection('Atlas', 'iOS');
+    await drag('Cedar', 'Dogwood', 'before');
+    await expectSectionWorkspaces('other', 'Cedar,Dogwood');
+    await drag('Dogwood', 'Atlas', 'before');
+    await expectSectionWorkspaces('iOS', 'Dogwood,Atlas');
+
+    const androidTitle = sectionTitle('Android');
+    await evaluate(`${androidTitle}.click()`);
+    await until(`${androidTitle}.ariaExpanded === 'false'`);
+    await dragToSection('Atlas', 'Android');
+    await expectSectionWorkspaces('Android', 'Atlas,Birch');
+    assert.equal(await evaluate(`${androidTitle}.ariaExpanded`), 'false', 'Dropping into a collapsed section leaves it closed');
+    await expectSections('iOS,other,Android');
+
+    await reloadSectionFixture();
+    await expectSections('iOS,other,Android');
+    await expectSectionWorkspaces('iOS', 'Dogwood');
+    await expectSectionWorkspaces('other', 'Cedar');
+    await expectSectionWorkspaces('Android', 'Atlas,Birch');
+    assert.equal(await evaluate(`${androidTitle}.ariaExpanded`), 'false', 'The section remains collapsed after reloading');
+    console.log('Passed sidebar cross-section drag checks: row insertion, empty and collapsed titles, pin and unpin, canceled drops, reload persistence.');
+
+    await evaluate('localStorage.clear()');
+    await reloadSectionFixture([atlas]);
+    await expectSection('Atlas', 'other');
+    const emptyTarget = '.sidebar-empty-section-target';
+    const atlasHeader = workspaceHeader('Atlas');
+    const atlasBounds = `${atlasHeader}.closest('.session-group-row').getBoundingClientRect().toJSON()`;
+    const atlasChats = `${workspaceRow('Atlas')}.querySelector('.session-group-content')`;
+    for (const [source, destination] of [['other', 'pinned'], ['pinned', 'other']]) {
+      assert.equal(await evaluate(`!${section(destination)} && !document.querySelector('${emptyTarget}')`), true,
+        `Empty ${destination} stays hidden before dragging`);
+      const before = await evaluate(atlasBounds);
+      await startWorkspaceDrag('Atlas');
+      const target = `document.querySelector('${emptyTarget}[data-sidebar-section="${destination}"]')`;
+      await until(`${target}?.getClientRects().length`);
+      assert.equal(await evaluate(`${target}.hasAttribute('data-workspace-destination')`), false);
+      const end = await pointAt(target);
+      assert.ok(end.y > before.bottom, 'The temporary target appears below the workspace');
+      await mouse('mouseMoved', end);
+      await until(`${target}.hasAttribute('data-workspace-destination')`);
+      assert.deepEqual(await evaluate(atlasBounds), before, 'The temporary target does not shift the workspace row');
+      await finishWorkspaceDrag('Atlas', end);
+      await expectSection('Atlas', destination);
+      assert.equal(await evaluate(`!${section(source)} && !document.querySelector('${emptyTarget}')`), true,
+        'Releasing hides the temporary target and the newly empty section');
+      for (const expanded of [false, true]) {
+        const point = await pointAt(atlasHeader);
+        await movePointer(point);
+        await mouse('mousePressed', point);
+        await mouse('mouseReleased', point);
+        await until(`${atlasHeader}.ariaExpanded === '${expanded}' && ${atlasChats}.inert === ${!expanded} && !document.querySelector('${emptyTarget}')`);
+      }
+    }
+    console.log('Passed sidebar temporary drop target checks: round trip between empty built-in sections, hover markers, stable layout, normal row clicks.');
     app.exit(0);
   } catch (error) { console.error(error); app.exit(1); }
   });

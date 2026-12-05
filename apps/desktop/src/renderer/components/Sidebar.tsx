@@ -2,7 +2,7 @@ import { displayConversationTitle } from "./conversation-title";
 import { overlapsForConversation, type ConversationSearchHit, type ConversationSummary, type WorkspaceRecent } from "@vela/shared";
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { composerDrafts } from "./composer/composer-drafts";
-import { isBoolean, isBooleanRecord, useStoredState } from "../hooks/useStoredState";
+import { isBooleanRecord, useStoredState } from "../hooks/useStoredState";
 import { modKeyLabel } from "../platform";
 import { tr, trf, useAppLocale } from "../locale";
 import type { SidebarResize } from "../hooks/useSidebarResize";
@@ -23,10 +23,12 @@ import { ConversationSearchDialog } from "./ConversationSearchDialog";
 import { ConflictContext } from "./conflict-context";
 import { useSidebarItems } from "../hooks/useSidebarItems";
 import { useWorkspaceGroupOrder } from "../hooks/useWorkspaceGroupOrder";
-import { useSidebarWorkspaceDrag, type WorkspaceSection } from "../hooks/useSidebarWorkspaceDrag";
+import { useSidebarWorkspaceDrag } from "../hooks/useSidebarWorkspaceDrag";
+import { useWorkspaceSections } from "../hooks/useWorkspaceSections";
+import { SidebarWorkspaceSection } from "./SidebarWorkspaceSection";
 import type { WorkspacePlacement } from "./workspace-group-order";
 import { conversationWorkspace, findWorkspace, workspaceTitle } from "./workspace-names";
-import { WorkspaceHoverCard } from "./WorkspaceHoverCard";
+import { WorkspaceHoverCard, type WorkspaceSectionPickerProps } from "./WorkspaceHoverCard";
 import { Icon } from "./icons";
 
 interface SidebarProps {
@@ -110,6 +112,7 @@ export function Sidebar({
   );
   const sidebarRef = useRef<HTMLElement>(null);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
+  const emptySectionArea = useRef<HTMLElement>(null);
   useEffect(() => {
     const scroller = scrollAreaRef.current;
     if (!scroller) return;
@@ -187,22 +190,25 @@ export function Sidebar({
     "vela.collapsedWorkspaces", {}, isBooleanRecord,
   );
   const [expandedWorkspaces, setExpandedWorkspaces] = useState<Record<string, boolean>>({});
-  const [pinnedWorkspaces, setPinnedWorkspaces] = useStoredState<Record<string, boolean>>(
-    "vela.pinnedWorkspaces", {}, isBooleanRecord,
-  );
-  const [pinnedSectionCollapsed, setPinnedSectionCollapsed] = useStoredState<boolean>(
-    "vela.pinnedWorkspacesCollapsed", false, isBoolean,
-  );
-  const pinnedGroups = useMemo(() => orderedGroups.filter(group => pinnedWorkspaces[group.cwd]), [orderedGroups, pinnedWorkspaces]);
-  const otherGroups = useMemo(() => orderedGroups.filter(group => !pinnedWorkspaces[group.cwd]), [orderedGroups, pinnedWorkspaces]);
-  // 置顶/取消置顶时工作区在两个列表之间移动:它在原列表里立即消失、在新列表里直接出现,避免短暂地同时显示两份。
+  const sections = useWorkspaceSections(orderedGroups);
   const movedWorkspaces = useRef(new Set<string>());
-  useEffect(() => { movedWorkspaces.current.clear(); }, [pinnedWorkspaces, orderedGroups]);
+  const workspaceFocus = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    movedWorkspaces.current.clear();
+    const cwd = workspaceFocus.current;
+    if (cwd === null) return;
+    workspaceFocus.current = null;
+    const row = scrollAreaRef.current?.querySelector<HTMLElement>(`[data-workspace-cwd="${CSS.escape(cwd)}"]`);
+    const button = row?.closest("[inert]") ? row.closest("[data-sidebar-section]")?.querySelector<HTMLButtonElement>(".sidebar-section-toggle")
+      : row?.querySelector<HTMLButtonElement>(".session-group-header");
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [sections.groupsBySection]);
   const [moveAnnouncement, setMoveAnnouncement] = useState("");
-  const moveWithinSection = (sourceCwd: string, targetCwd: string, placement: WorkspacePlacement, instant = false) => {
-    const pinned = Boolean(pinnedWorkspaces[sourceCwd]);
-    if (collapsed || view !== "workspaces" || searchOpen || (pinned && pinnedSectionCollapsed) || sourceCwd === targetCwd) return false;
-    const section = pinned ? pinnedGroups : otherGroups;
+  const moveWithinSection = (sectionId: string, sourceCwd: string, targetCwd: string, placement: WorkspacePlacement, instant = false) => {
+    if (collapsed || view !== "workspaces" || searchOpen || sections.isCollapsed(sectionId) || sourceCwd === targetCwd) return false;
+    const section = sections.groupsBySection.get(sectionId);
+    if (!section) return false;
     const sourceIndex = section.findIndex(group => group.cwd === sourceCwd);
     const targetIndex = section.findIndex(group => group.cwd === targetCwd);
     if (sourceIndex < 0 || targetIndex < 0) return false;
@@ -213,17 +219,38 @@ export function Sidebar({
     setMoveAnnouncement(trf("{0} 已移到第 {1} 位", "{0} moved to position {1}", workspaceTitle(workspaces, sourceCwd), destination + 1));
     return true;
   };
-  const drag = useSidebarWorkspaceDrag(scrollAreaRef, moveWithinSection);
-  useLayoutEffect(() => drag.cancel, [drag.cancel, collapsed, view, searchOpen, pinnedWorkspaces, pinnedSectionCollapsed]);
-  const togglePinnedWorkspace = (cwd: string) => {
-    movedWorkspaces.current.add(cwd);
-    setPinnedWorkspaces(current => {
-      const next = { ...current };
-      if (next[cwd]) delete next[cwd];
-      else next[cwd] = true;
-      return next;
-    });
+  const reorderSection = (source: string, target: string, placement: WorkspacePlacement) => {
+    const position = sections.moveSection(source, target, placement);
+    if (position !== null) setMoveAnnouncement(trf("{0} 已移到第 {1} 位", "{0} moved to position {1}", sections.options.find(option => option.id === source)!.label, position));
   };
+  const placeWorkspace = (cwd: string, sectionId: string, newName?: string) => {
+    if (!sections.placeWorkspace(cwd, sectionId, newName)) return false;
+    movedWorkspaces.current.add(cwd);
+    if (document.activeElement?.closest(".workspace-hover-card") && document.activeElement.matches(":focus-visible")) workspaceFocus.current = cwd;
+    const label = newName ?? sections.options.find(option => option.id === sectionId)!.label;
+    setMoveAnnouncement(trf("{0} 已移至「{1}」", "{0} moved to {1}", workspaceTitle(workspaces, cwd), label));
+    return true;
+  };
+  const drag = useSidebarWorkspaceDrag(scrollAreaRef, emptySectionArea, (source, { section, cwd, placement }) => {
+    if (collapsed || view !== "workspaces" || searchOpen) return;
+    if (source.kind === "section") {
+      reorderSection(source.id, section, placement);
+    } else if (source.section === section) {
+      if (cwd !== undefined) moveWithinSection(section, source.id, cwd, placement);
+    } else {
+      const destination = sections.groupsBySection.get(section);
+      if (!destination || !sections.groupsBySection.get(source.section)?.some(group => group.cwd === source.id)) return;
+      if (cwd !== undefined && (sections.isCollapsed(section) || !destination.some(group => group.cwd === cwd))) return;
+      const anchor = cwd ?? destination[0]?.cwd;
+      if (placeWorkspace(source.id, section) && anchor !== undefined) moveWorkspace(source.id, anchor, placement);
+    }
+  });
+  useLayoutEffect(() => drag.cancel, [drag.cancel, collapsed, view, searchOpen, sections.order, sections.collapsed, sections.pinnedCollapsed]);
+  const workspaceDrag = drag.preview?.source.kind === "workspace" ? drag.preview : null;
+  const workspaceDrop = workspaceDrag?.target;
+  const sectionDestination = workspaceDrop && workspaceDrop.cwd === undefined ? workspaceDrop.section : undefined;
+  const isHiddenSection = (id: string) => (id === "pinned" || !sections.hasCustom) && !sections.groupsBySection.get(id)?.length;
+  const emptyDestination = workspaceDrag && sections.options.find(({ id }) => isHiddenSection(id));
   const activeConversationItem = allConversations.find(
     (item) => item.id === activeConversationId && item.archivedAt === null,
   );
@@ -237,12 +264,11 @@ export function Sidebar({
     );
   }, [activeWorkspace]);
 
-  const renderGroup = (group: (typeof groups)[number], section: WorkspaceSection) => {
-    const sectionGroups = section === "pinned" ? pinnedGroups : otherGroups;
+  const renderGroup = (group: (typeof groups)[number], section: string) => {
+    const sectionGroups = sections.groupsBySection.get(section)!;
     const index = sectionGroups.findIndex(item => item.cwd === group.cwd);
     const previous = index > 0 ? sectionGroups[index - 1] : undefined;
     const next = index >= 0 ? sectionGroups[index + 1] : undefined;
-    const drop = drag.preview?.target;
     const isCollapsed = Boolean(collapsedWorkspaces[group.cwd]);
     const groupName = workspaceTitle(workspaces, group.cwd);
     const isExpanded = Boolean(expandedWorkspaces[group.cwd]);
@@ -262,21 +288,23 @@ export function Sidebar({
     const listId = `${searchId}-workspace-${encodeURIComponent(group.cwd)}`;
     return (
       <div className={`session-group${isCollapsed ? " collapsed" : ""}`} key={group.cwd}
-        data-workspace-cwd={group.cwd} data-workspace-section={section} data-workspace-dragging={drag.preview?.sourceCwd === group.cwd || undefined}>
+        data-workspace-cwd={group.cwd} data-workspace-section={section} data-workspace-dragging={workspaceDrag?.source.id === group.cwd || undefined}>
         <WorkspaceGroupRow
           cwd={group.cwd} name={groupName} folders={findWorkspace(workspaces, group.cwd)?.folders ?? []}
           chatCount={group.conversations.length} collapsed={isCollapsed} listId={listId}
-          section={section} sorting={drag.preview !== null}
-          onDragStart={previous || next ? event => drag.start(event, group.cwd, section) : undefined}
-          onMoveUp={previous ? () => moveWithinSection(group.cwd, previous.cwd, "before", true) : undefined}
-          onMoveDown={next ? () => moveWithinSection(group.cwd, next.cwd, "after", true) : undefined}
+          sorting={drag.preview !== null}
+          sectionPicker={{ sectionId: section, sectionOptions: sections.options, onSelectSection: id => placeWorkspace(group.cwd, id),
+            onCreateSection: name => placeWorkspace(group.cwd, crypto.randomUUID(), name) }}
+          onDragStart={event => drag.start(event, { kind: "workspace", id: group.cwd, section })}
+          onMoveUp={previous ? () => moveWithinSection(section, group.cwd, previous.cwd, "before", true) : undefined}
+          onMoveDown={next ? () => moveWithinSection(section, group.cwd, next.cwd, "after", true) : undefined}
           onToggleCollapsed={() => {
             setCollapsedWorkspaces((current) => ({ ...current, [group.cwd]: !isCollapsed }));
             if (!isCollapsed) {
               setExpandedWorkspaces(current => ({ ...current, [group.cwd]: false }));
             }
           }}
-          onTogglePin={() => togglePinnedWorkspace(group.cwd)}
+          onTogglePin={() => placeWorkspace(group.cwd, section === "pinned" ? sections.homeSection(group.cwd) : "pinned")}
           onEdit={onEditWorkspace ? () => onEditWorkspace(group.cwd) : undefined}
           overviewOpen={overviewWorkspace === group.cwd}
           onOpenOverview={onOpenWorkspaceOverview ? () => onOpenWorkspaceOverview(group.cwd) : undefined}
@@ -296,7 +324,7 @@ export function Sidebar({
             </button> : null}
           </div>
         </div>
-        {drop?.cwd === group.cwd ? <span data-workspace-drop={drop.placement} aria-hidden="true" /> : null}
+        {workspaceDrop?.cwd === group.cwd ? <span data-workspace-drop={workspaceDrop.placement} aria-hidden="true" /> : null}
       </div>
     );
   };
@@ -378,26 +406,23 @@ export function Sidebar({
           )}</MotionList>
           {activityGroups.length === 0 ? <div className="sidebar-empty-hint" role="status">{tr("最近 5 天没有活跃会话", "No active chats in the last 5 days")}</div> : null}
         </div> : <>
-          {pinnedGroups.length > 0 ? <section className="sidebar-pinned-workspaces" aria-label={tr("置顶", "Pinned")}>
-            <button className="sidebar-section-title sidebar-section-toggle" type="button"
-              aria-expanded={!pinnedSectionCollapsed} aria-controls={`${searchId}-pinned`}
-              onClick={() => setPinnedSectionCollapsed(current => !current)}>
-              <span>{tr("置顶", "Pinned")}</span>
-              <span className={`sidebar-section-chevron${pinnedSectionCollapsed ? " collapsed" : ""}`} aria-hidden="true"><Icon name="chevron-down" size={12} /></span>
-            </button>
-            <div id={`${searchId}-pinned`} className={`session-group-content${pinnedSectionCollapsed ? "" : " is-open"}`}
-              inert={pinnedSectionCollapsed} aria-hidden={pinnedSectionCollapsed || undefined}>
-              <div className="session-group-content-inner">
-                <MotionList className="session-groups" items={pinnedGroups} keyOf={(group) => group.cwd} instantKeys={movedWorkspaces.current}>
-                  {group => renderGroup(group, "pinned")}
-                </MotionList>
-              </div>
-            </div>
-          </section> : null}
-          {pinnedGroups.length > 0 && otherGroups.length > 0 ? <div className="sidebar-section-title sidebar-workspaces-title">{tr("工作区", "Workspaces")}</div> : null}
-          <MotionList className="session-groups" items={otherGroups} keyOf={(group) => group.cwd} instantKeys={movedWorkspaces.current}>
-            {group => renderGroup(group, "other")}
-          </MotionList>
+          {sections.options.map(({ id, label }) => {
+            const sectionGroups = sections.groupsBySection.get(id)!;
+            const pinned = id === "pinned";
+            if (isHiddenSection(id)) return null;
+            const sortable = !pinned && sections.hasCustom;
+            const sectionDrag = drag.preview?.source.kind === "section" ? drag.preview : null;
+            return <SidebarWorkspaceSection key={id} id={id} label={label}
+              showTitle={pinned || sections.hasCustom || Boolean(sections.groupsBySection.get("pinned")?.length)}
+              collapsed={sections.isCollapsed(id)} onToggle={pinned || sortable ? () => sections.toggleCollapsed(id) : undefined}
+              onDragStart={sortable ? event => drag.start(event, { kind: "section", id }) : undefined}
+              dragging={sectionDrag?.source.id === id} workspaceDestination={sectionDestination === id}
+              drop={sectionDrag?.target?.section === id ? sectionDrag.target.placement : undefined}>
+              <MotionList className="session-groups" items={sectionGroups} keyOf={group => group.cwd} instantKeys={movedWorkspaces.current}>
+                {group => renderGroup(group, id)}
+              </MotionList>
+            </SidebarWorkspaceSection>;
+          })}
           {recentConversations.length > 0 ? (
             <section className="sidebar-recent-chats" aria-label={tr("最近", "Recent")}>
               <div className="sidebar-section-title">{tr("最近", "Recent")}</div>
@@ -412,6 +437,11 @@ export function Sidebar({
         </>}
       </div>
 
+      {emptyDestination ? <section ref={emptySectionArea} className="sidebar-empty-section-target" aria-label={emptyDestination.label}
+        data-sidebar-section={emptyDestination.id} data-workspace-destination={sectionDestination === emptyDestination.id || undefined}>
+        <Icon name={emptyDestination.id === "pinned" ? "pin" : "folder"} size={14} />
+        <span>{emptyDestination.label}</span>
+      </section> : null}
       <div className="visually-hidden" role="status">{moveAnnouncement}</div>
       {!railMode ? <div className="sidebar-left-footer">
         <button
@@ -463,11 +493,11 @@ function activityReasonLabel(reason: ActivityReason, conversation: ConversationS
   }
 }
 
-function WorkspaceGroupRow({ cwd, name, folders, chatCount, collapsed, listId, section, overviewOpen, sorting,
+function WorkspaceGroupRow({ cwd, name, folders, chatCount, collapsed, listId, sectionPicker, overviewOpen, sorting,
   onDragStart, onMoveUp, onMoveDown, onToggleCollapsed, onTogglePin, onEdit, onOpenOverview, onOpenVersionControl, onNewChat }: {
-  cwd: string; name: string; folders: readonly string[]; chatCount: number; collapsed: boolean; listId: string; section: WorkspaceSection;
+  cwd: string; name: string; folders: readonly string[]; chatCount: number; collapsed: boolean; listId: string; sectionPicker: WorkspaceSectionPickerProps;
   overviewOpen: boolean; sorting: boolean;
-  onDragStart?: React.PointerEventHandler<HTMLButtonElement>; onMoveUp?: () => boolean; onMoveDown?: () => boolean;
+  onDragStart: React.PointerEventHandler<HTMLButtonElement>; onMoveUp?: () => boolean; onMoveDown?: () => boolean;
   onToggleCollapsed: () => void; onTogglePin: () => void; onEdit?: () => void; onOpenOverview?: () => void; onOpenVersionControl?: () => void; onNewChat: () => void;
 }) {
   const rowRef = useRef<HTMLDivElement>(null);
@@ -504,8 +534,8 @@ function WorkspaceGroupRow({ cwd, name, folders, chatCount, collapsed, listId, s
         if (!sorting && (pending.current === false || (!cardOpen && pending.current === null))) schedule(true, cardOpen ? 0 : cardOpenDelayMs);
       }}
       onMouseLeave={() => { if (!rowRef.current?.contains(document.activeElement) || !document.activeElement?.matches(":focus-visible")) schedule(false, cardCloseDelayMs); }}
-      onFocus={event => { if (!sorting && event.target.matches(":focus-visible")) schedule(true, 0); }}
-      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) schedule(false, 0); }}
+      onFocus={event => { if (!sorting && (event.target.matches(":focus-visible") || event.target.closest(".workspace-hover-card"))) schedule(true, 0); }}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) schedule(false, cardCloseDelayMs); }}
       onKeyDown={event => {
         if (event.key !== "Escape" || !cardOpen) return;
         event.stopPropagation();
@@ -519,12 +549,12 @@ function WorkspaceGroupRow({ cwd, name, folders, chatCount, collapsed, listId, s
         <Icon name={collapsed ? "folder" : "folder-open"} size={16} />
       </button> : null}
       <button ref={headerRef} className={`session-group-header${onOpenOverview ? " has-overview" : ""}`} type="button"
-        aria-expanded={!collapsed} aria-controls={listId} data-workspace-sortable={Boolean(onDragStart) || undefined}
-        aria-keyshortcuts={onDragStart ? "Shift+ArrowUp Shift+ArrowDown" : undefined}
-        onPointerDown={onDragStart} onDragStart={onDragStart ? event => event.preventDefault() : undefined}
-        onContextMenu={onDragStart ? event => { event.preventDefault(); if (!sorting) schedule(true, 0); } : undefined}
+        aria-expanded={!collapsed} aria-controls={listId} data-workspace-sortable
+        aria-keyshortcuts={onMoveUp || onMoveDown ? "Shift+ArrowUp Shift+ArrowDown" : undefined}
+        onPointerDown={onDragStart} onDragStart={event => event.preventDefault()}
+        onContextMenu={event => { event.preventDefault(); if (!sorting) schedule(true, 0); }}
         onKeyDown={event => {
-          if (!onDragStart || !event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+          if ((!onMoveUp && !onMoveDown) || !event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
           event.preventDefault();
           event.stopPropagation();
           move(event.key === "ArrowUp" ? onMoveUp : onMoveDown, true);
@@ -553,7 +583,7 @@ function WorkspaceGroupRow({ cwd, name, folders, chatCount, collapsed, listId, s
         <Icon name="compose" size={14} />
       </button>
       {cardOpen && !sorting ? <WorkspaceHoverCard anchor={rowRef} name={name} cwd={cwd} folders={folders.filter(folder => folder !== cwd)}
-        chatCount={chatCount} pinned={section === "pinned"} onTogglePin={onTogglePin}
+        {...sectionPicker} chatCount={chatCount} pinned={sectionPicker.sectionId === "pinned"} onTogglePin={onTogglePin}
         onMoveUp={onMoveUp ? keyboard => move(onMoveUp, keyboard) : undefined}
         onMoveDown={onMoveDown ? keyboard => move(onMoveDown, keyboard) : undefined}
         onEdit={onEdit ? () => { schedule(false, 0); onEdit(); } : undefined} /> : null}

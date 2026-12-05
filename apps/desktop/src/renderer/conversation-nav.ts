@@ -2,22 +2,26 @@ import type { ConversationSummary } from "@vela/shared";
 import { groupActiveConversations, searchActiveConversations } from "./components/conversation-search";
 import { activityReason, groupActivityConversations, type ActivityOptions, type SidebarView } from "./components/conversation-activity";
 import { reconcileWorkspaceGroups } from "./components/workspace-group-order";
+import { defaultWorkspaceSections, partitionWorkspaceGroups, type WorkspaceSections } from "./components/workspace-sections";
 
 /** 按侧边栏当前视图里从上到下的顺序排列聊天,键盘切换聊天时按这个顺序走。 */
 export function sidebarConversationOrder(
   conversations: readonly ConversationSummary[],
   view: SidebarView,
-  options: ActivityOptions & { workspaceOrder?: readonly string[]; pinnedWorkspaces?: Readonly<Record<string, boolean>> },
+  options: ActivityOptions & {
+    workspaceOrder?: readonly string[];
+    workspaceSections?: WorkspaceSections;
+    pinnedWorkspaces?: Readonly<Record<string, boolean>>;
+  },
   untitledLabel: string,
   now = Date.now(),
 ): ConversationSummary[] {
   const list = [...conversations];
   if (view === "activity") return groupActivityConversations(list, options, now).flatMap(group => group.conversations);
   const { orderedGroups } = reconcileWorkspaceGroups(groupActiveConversations(list, "", untitledLabel), options.workspaceOrder ?? []);
-  const pinned = orderedGroups.filter(group => options.pinnedWorkspaces?.[group.cwd]);
-  const other = orderedGroups.filter(group => !options.pinnedWorkspaces?.[group.cwd]);
+  const sections = partitionWorkspaceGroups(orderedGroups, options.workspaceSections ?? defaultWorkspaceSections, options.pinnedWorkspaces ?? {});
   const standalone = searchActiveConversations(list, "", untitledLabel).filter(conversation => conversation.hasWorkspace === false);
-  return [...pinned, ...other].flatMap(group => group.conversations).concat(standalone);
+  return [...sections.values()].flatMap(groups => groups.flatMap(group => group.conversations)).concat(standalone);
 }
 
 /** 当前聊天前/后一个;走到头时绕回另一端。当前聊天不在列表里(新对话)时,从头/尾开始。 */

@@ -75,6 +75,7 @@ import { actionForEvent, acceleratorMap, isShortcutRecording, resolveBindings, u
 import { adjacentConversation, nextAttentionConversation, sidebarConversationOrder } from "./conversation-nav";
 import { isSidebarView } from "./components/conversation-activity";
 import { isWorkspaceOrder, workspaceOrderKey } from "./components/workspace-group-order";
+import { defaultWorkspaceSections, isWorkspaceSections, workspaceSectionsKey } from "./components/workspace-sections";
 import { useProject } from "./hooks/useProject";
 import { usePrInboxBackgroundRefresh } from "./hooks/usePrInboxCache";
 import { useSidebarItems } from "./hooks/useSidebarItems";
@@ -1063,6 +1064,7 @@ export function App() {
       priorityConversations: readStoredState<Record<string, boolean>>("vela.priorityConversations", {}, isBooleanRecord),
       waitingConversationIds: session.waitingConversationIds,
       workspaceOrder: readStoredState(workspaceOrderKey, [], isWorkspaceOrder),
+      workspaceSections: readStoredState(workspaceSectionsKey, defaultWorkspaceSections, isWorkspaceSections),
       pinnedWorkspaces: readStoredState("vela.pinnedWorkspaces", {}, isBooleanRecord),
     },
     tr("新对话", "New chat"),

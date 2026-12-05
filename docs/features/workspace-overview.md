@@ -2,6 +2,14 @@
 
 点击侧边栏里工作区名称左侧的文件夹图标，主区域会换成这个工作区的总览页（点名称仍是折叠或展开该工作区的对话列表）。总览属于主页：侧边栏保持可见，用「上一页 / 下一页」可以在对话和总览之间来回。设计稿见 [design/workspace-overview.html](../design/workspace-overview.html)。
 
+## Sidebar sections
+
+In Workspaces view, drag a workspace name onto another section’s title to move it to the top of that section, even if the section is empty or collapsed. Drop on another workspace instead to insert at the indicated position. If **Pinned** or the default **Workspaces** section is hidden because it is empty, a temporary drop target appears at the bottom of the sidebar. Press `Esc` before releasing to cancel.
+
+You can also hover over a workspace name or focus it with the keyboard to open its card. Use **Section** to move the workspace, or choose **+** beside the selector to create a section and move the workspace there immediately. Choose **Workspaces** to return it to the default section.
+
+**Pinned** stays first. Pinning temporarily takes a workspace out of its section; unpinning returns it there. Drag a section title to reorder the sections below Pinned. Click the title to collapse or expand it. The default Workspaces section can sit between custom sections. Assignments and order are saved across restarts and do not change Activity view.
+
 ## 内容
 
 | 区块 | 内容 | 何时显示 |

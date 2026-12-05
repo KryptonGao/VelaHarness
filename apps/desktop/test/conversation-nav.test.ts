@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ConversationSummary } from "@vela/shared";
 import { adjacentConversation, nextAttentionConversation, sidebarConversationOrder } from "../src/renderer/conversation-nav.ts";
+import { moveWorkspaceSection } from "../src/renderer/components/workspace-sections.ts";
 
 function chat(id: string, patch: Partial<ConversationSummary> = {}): ConversationSummary {
   return { id, title: id, cwd: "/work/a", updatedAt: 1000, archivedAt: null, messageCount: 2, status: "idle", hasWorkspace: true, ...patch } as ConversationSummary;
@@ -56,5 +57,37 @@ describe("keyboard chat navigation", () => {
     const options = { workspaceOrder: ["/beta", "/gamma", "/alpha"], pinnedWorkspaces: { "/alpha": true, "/gamma": true } };
     assert.deepEqual(sidebarConversationOrder(list, "workspaces", options, "New chat").map(item => item.id), ["gamma", "alpha", "beta", "loose"]);
     assert.deepEqual(sidebarConversationOrder(list, "activity", options, "New chat", 2000), sidebarConversationOrder(list, "activity", {}, "New chat", 2000));
+  });
+
+  it("follows custom section order for chat and attention navigation but leaves activity view unchanged", () => {
+    const list = [
+      chat("red-old", { cwd: "/red", updatedAt: 10, status: "error" }),
+      chat("red-new", { cwd: "/red", updatedAt: 80 }),
+      chat("blue", { cwd: "/blue", status: "error" }),
+      chat("pin", { cwd: "/pin" }),
+      chat("other", { cwd: "/other" }),
+      chat("stale", { cwd: "/stale" }),
+      chat("loose", { hasWorkspace: false }),
+    ];
+    const workspaceSections = {
+      order: ["red", "empty", "other", "blue"],
+      names: { red: "Red", blue: "Blue", empty: "Empty" },
+      assignments: { "/red": "red", "/blue": "blue", "/pin": "blue", "/stale": "gone" },
+    };
+    const options = {
+      workspaceOrder: ["/blue", "/stale", "/red", "/pin", "/other"],
+      pinnedWorkspaces: { "/pin": true },
+      workspaceSections,
+    };
+    const original = sidebarConversationOrder(list, "workspaces", options, "New chat");
+    assert.deepEqual(original.map(item => item.id), ["pin", "red-new", "red-old", "stale", "other", "blue", "loose"]);
+    assert.equal(nextAttentionConversation(original, "pin", {})?.id, "red-old");
+
+    const movedOptions = { ...options, workspaceSections: moveWorkspaceSection(workspaceSections, "blue", "red", "before") };
+    const moved = sidebarConversationOrder(list, "workspaces", movedOptions, "New chat");
+    assert.deepEqual(moved.map(item => item.id), ["pin", "blue", "red-new", "red-old", "stale", "other", "loose"]);
+    assert.equal(adjacentConversation(moved, "pin", 1)?.id, "blue");
+    assert.equal(nextAttentionConversation(moved, "pin", {})?.id, "blue");
+    assert.deepEqual(sidebarConversationOrder(list, "activity", movedOptions, "New chat", 2000), sidebarConversationOrder(list, "activity", {}, "New chat", 2000));
   });
 });
