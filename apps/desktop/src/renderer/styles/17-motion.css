@@ -508,14 +508,24 @@
 @keyframes markdown-tail-in { from { opacity: 0; } }
 /* 流式文字:每一批新追加的文字各自出现。行内元素不能做 transform,弹起用相对定位的 top 实现。 */
 /* 正式回复(含思考总结)和思考内容各有淡入、弹跳两个开关,由根节点的 data-*-fade / data-*-pop 切换;默认都开。 */
+/* Paint the short fade in the text layer to avoid a compositor layer per batch. */
+@property --md-fresh-opacity {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 1;
+}
 .fade-reply .md-fresh,
-.fade-thinking .md-fresh { position: relative; animation: md-fresh-pop 520ms ease-out backwards; }
+.fade-thinking .md-fresh {
+  position: relative;
+  opacity: var(--md-fresh-opacity);
+  animation: md-fresh-pop 520ms ease-out backwards;
+}
 @keyframes md-fresh-pop {
-  0% { opacity: 0; top: 5px; filter: blur(1px); }
-  55% { opacity: 1; top: -2px; filter: blur(0); }
+  0% { --md-fresh-opacity: 0; top: 5px; }
+  55% { --md-fresh-opacity: 1; top: -2px; }
   100% { top: 0; }
 }
-@keyframes md-fresh-soft { from { opacity: 0; filter: blur(0.8px); } }
+@keyframes md-fresh-soft { from { --md-fresh-opacity: 0; } }
 @keyframes md-fresh-bounce {
   0% { top: 5px; }
   55% { top: -2px; }
