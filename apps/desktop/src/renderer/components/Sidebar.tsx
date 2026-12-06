@@ -610,7 +610,7 @@ function ConversationRow({ conversation, active, activity, reason, locale, today
     hour: "2-digit", minute: "2-digit", hour12: false,
   });
   return <div className={`subchat-row${activity ? " activity-row" : ""}${onRename ? " has-rename" : ""}`}>
-    <button className={`subchat-item${active ? " active" : ""}`} type="button"
+    <button className={`subchat-item${active ? " active" : ""}`} type="button" data-conversation-id={conversation.id}
       title={activity ? [title, workspaceLabel ? conversation.cwd : "", worktreeLabel, `${statusLabel} · ${updatedAt.toLocaleString(locale)}`].filter(Boolean).join("\n") : title}
       aria-label={[title, draftLocation && draftHint, activity && workspaceLabel, worktreeLabel, activity && statusLabel, conflictLabel].filter(Boolean).join(", ")}
       aria-current={active ? "page" : undefined} onClick={() => onSelect(conversation.id)}>

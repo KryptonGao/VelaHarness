@@ -328,7 +328,7 @@ if (!process.versions.electron) {
       const image = {type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/6xkAAAAASUVORK5CYII='};
       const pickedFile = {kind: 'file', name: 'build.log', path: logPath, image: null};
       const pickedImage = {kind: 'image', name: 'a.png', path: '/tmp/a.png', image};
-      const sidebarChat = id => `.subchat-row:has([data-conversation-id="${id}"]) .subchat-item`;
+      const sidebarChat = id => `.subchat-item[data-conversation-id="${id}"]`;
       const mainBadge = `document.querySelector('${sidebarChat("main-chat")} .subchat-draft')`;
       await evaluate(`window.vela.pickAttachments = async () => [${JSON.stringify(pickedImage)}]; void 0`);
       await click('.attach-btn'); await click('.attach-menu-row');

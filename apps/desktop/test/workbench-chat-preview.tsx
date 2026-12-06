@@ -25,6 +25,7 @@ if (params.has("titlebar")) {
   localStorage.setItem("vela.environmentCollapsed", "true");
 }
 const cwd = "/projects/VelaHarness";
+const fixtureStartedAt = Date.now();
 const events = new Set<(event: AgentStreamEvent) => void>();
 const questions = new Set<(event: AskUserQuestionEvent) => void>();
 const sessions = new Map<string, SessionSnapshot>();
@@ -43,7 +44,7 @@ messages.set(active, [
 if (params.has("microApp")) messages.get(active)![1].text = ["```vela-app", '{"op":"app","id":"timer","title":"计时器","version":1,"icon":"clock"}', '<input id="note" value="initial">', "```"].join("\n");
 const state = (id = active): AppState => structuredClone({ activeConversationId: id, session: sessions.get(id)!, agents: [],
   conversations: [...sessions.values()].map(session => ({ id: session.id!, title: session.title, status: session.status, cwd,
-    hasWorkspace: true, messageCount: messages.get(session.id!)?.length ?? 0, createdAt: 1, updatedAt: 2, archivedAt: null })),
+    hasWorkspace: true, messageCount: messages.get(session.id!)?.length ?? 0, createdAt: fixtureStartedAt, updatedAt: fixtureStartedAt, archivedAt: null })),
   context: { messageCount: messages.get(id)?.length ?? 0, toolCallCount: 0, turnCount: 0, stepCount: 0, tokens: 0, contextWindow: 100000,
     percent: 0, segments: { system: 0, tools: 0, rules: 0, skills: 0, conversation: 0 }, sessionTokens: null, cacheHitRate: null, outputSpeed: null },
 });
