@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import fs, { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import type { Worker } from "node:worker_threads";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -303,6 +305,88 @@ function usageRuntime(traces: ConversationTraces, ids: string[]) {
   }) as AgentRuntime;
   return { runtime, usageCache };
 }
+
+describe("cold trace reads", () => {
+  it("indexes a large log off the calling thread, shares its recorder, and pages in UTF-8 details", async t => {
+    const { traces, agentDir, historyReads } = fixture(t, 1);
+    const id = "large";
+    const file = traces.file(id);
+    const content = "远洋🎐".repeat(850_000);
+    const row = (sequence: number, body: string) => JSON.stringify({ type: "node", value: {
+      node: { id: "node-" + sequence, sequence, turn: 1, version: sequence, status: "Completed", summary: "code" },
+      content: body, contextId: null,
+    } });
+    mkdirSync(join(agentDir, "traces"));
+    writeFileSync(file, [row(2, "older"), row(1, content), "damaged", row(2, "latest")].join("\n"));
+    const { runtime } = usageRuntime(traces, [id]);
+    const openSync = fs.openSync;
+    const stub = t.mock.method(fs, "openSync", (...args: Parameters<typeof openSync>) => {
+      assert.notEqual(args[0], file, "cold snapshot opened the trace on the calling thread");
+      return openSync(...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      const pending = runtime.getTrace(id);
+      assert.equal(runtime.isTraceLoaded(id), true);
+      const lease = await traces.acquireAsync(id);
+      try {
+        const snapshot = await pending;
+        assert.deepEqual(snapshot.nodes.map(node => node.sequence), [1, 2]);
+        assert.match(snapshot.warning ?? "", /无法读取/);
+        assert.notEqual(snapshot.nodes[0]?.summary, "code");
+        assert.equal(historyReads(), 0);
+        assert.equal(traces.get(id), lease.recorder);
+        assert.deepEqual(await runtime.getTrace(id), snapshot);
+      } finally { lease.release(); }
+    } finally { stub.mock.restore(); syncBuiltinESMExports(); }
+    assert.equal((await runtime.getTraceDetails(id, "node-1"))?.content, content);
+    assert.equal((await runtime.getTraceDetails(id, "node-2"))?.content, "latest");
+  });
+
+  it("keeps a writer authoritative across cold reads and cache churn, including at a zero limit", async t => {
+    const { traces } = fixture(t, 0);
+    const id = "concurrent";
+    traces.withRecorder(id, recorder => recorder.handle(user("large".repeat(100_000))));
+    const started = once(process, "worker");
+    const opening = traces.acquireAsync(id);
+    await started;
+    const live = traces.acquire(id);
+    live.recorder.recordSummary(summary);
+    live.release();
+    traces.withRecorder("other", () => {});
+    const reader = await opening;
+    try {
+      assert.equal(reader.recorder, live.recorder);
+      assert.equal(reader.recorder.snapshot().summaries.length, 1);
+    } finally { reader.release(); }
+    assert.equal(traces.inUse(id), false);
+  });
+
+  it("discards an index if the file changed before publication and can retry", async t => {
+    const { traces } = fixture(t, 0);
+    const id = "replaced";
+    traces.withRecorder(id, recorder => recorder.handle(user("large".repeat(100_000))));
+    const started = once(process, "worker");
+    const pending = traces.acquireAsync(id);
+    const [worker] = await started as [Worker];
+    worker.prependOnceListener("message", () => writeFileSync(traces.file(id), JSON.stringify({
+      type: "reset", value: { version: 42, turn: 0, sequence: 0 },
+    })));
+    await assert.rejects(pending, /changed while indexed/);
+    assert.equal(traces.inUse(id), false);
+    const lease = await traces.acquireAsync(id);
+    try { assert.equal(lease.recorder.snapshot().version, 42); }
+    finally { lease.release(); }
+  });
+
+  it("does not publish a recorder after shutdown", async t => {
+    const { traces } = fixture(t, 0);
+    const pending = traces.acquireAsync("closing");
+    traces.dispose();
+    await assert.rejects(pending, /closed/);
+    assert.equal(traces.inUse("closing"), false);
+  });
+});
 
 describe("runtime trace usage", () => {
   it("uses node-free live usage and preserves model names on both live and cold paths", async t => {

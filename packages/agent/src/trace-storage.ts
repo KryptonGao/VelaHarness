@@ -61,10 +61,26 @@ export function parseTraceRecord(line: string): RecordEntry | null {
   throw new Error("Invalid trace record");
 }
 
-export interface TraceSpan {
-  log: TraceLog;
+interface TraceRange {
   offset: number;
   length: number;
+}
+export interface TraceSpan extends TraceRange {
+  log: TraceLog;
+}
+
+/** Structured-cloneable index. Raw payloads stay in the JSONL, including on a worker scan. */
+export interface TraceFileIndex {
+  source: Pick<Stats, "dev" | "ino" | "size" | "mtimeMs"> | null;
+  nodes: Map<string, { meta: Pick<StoredNode, "node" | "contextId">; range: TraceRange }>;
+  requests: Map<string, { meta: Pick<StoredRequest, "request">; range: TraceRange }>;
+  contexts: Map<string, TraceRange>;
+  summaries: Map<string, TraceSummaryRequest>;
+  agentRequests: Map<string, TraceAgentRequest>;
+  reset?: Extract<RecordEntry, { type: "reset" }>["value"];
+  opaque: TraceRange[];
+  damaged: boolean;
+  error: string | null;
 }
 export type TraceWrite = {
   data: RecordEntry | TraceSpan;
@@ -90,41 +106,52 @@ function writeExactly(fd: number, buffer: Buffer): void {
   }
 }
 
-/** The existing JSONL stays authoritative; indexes address records by UTF-8 byte offset. */
-export class TraceLog {
-  private identity: { dev: number; ino: number } | null = null;
-  private indexedEnd = 0;
-  private scanComplete = false;
-  private opaque: TraceSpan[] = [];
-
-  constructor(private readonly file: string) {}
-
-  scan(onRecord: (record: RecordEntry, span: TraceSpan) => void, onDamage: () => void): void {
+export function scanTraceIndex(file: string): TraceFileIndex {
+  const index: TraceFileIndex = {
+    source: null, nodes: new Map(), requests: new Map(), contexts: new Map(),
+    summaries: new Map(), agentRequests: new Map(), opaque: [], damaged: false, error: null,
+  };
+  try {
     let fd: number;
-    try { fd = openSync(this.file, constants.O_RDONLY | constants.O_NONBLOCK); }
-    catch (error) { if (missing(error)) return; throw error; }
+    try { fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK); }
+    catch (error) { if (missing(error)) return index; throw error; }
     try {
       const info = fstatSync(fd);
       if (!info.isFile()) throw new Error("Not a trace file");
-      this.identity = { dev: info.dev, ino: info.ino };
-      this.indexedEnd = info.size;
-      const buffer = Buffer.allocUnsafe(chunkSize);
+      index.source = { dev: info.dev, ino: info.ino, size: info.size, mtimeMs: info.mtimeMs };
+      // A wider sequential read keeps typical payloads within one buffer and avoids reassembling them.
+      const buffer = Buffer.allocUnsafe(Math.min(info.size, 8 << 20));
       let parts: Buffer[] = [];
       let offset = 0;
       const visit = (tail: Buffer, end: number) => {
-        const span = { log: this, offset, length: end - offset };
-        const line = (parts.length ? Buffer.concat([...parts, tail], span.length) : tail).toString("utf8");
+        const range = { offset, length: end - offset };
+        const line = (parts.length ? Buffer.concat([...parts, tail], range.length) : tail).toString("utf8");
         parts = [];
         offset = end + 1;
         if (!line.trim()) return;
         let record: RecordEntry | null;
         try { record = parseTraceRecord(line); }
-        catch { onDamage(); record = null; }
-        if (record) onRecord(record, span);
-        else this.opaque.push(span);
+        catch { index.damaged = true; record = null; }
+        switch (record?.type) {
+          case "node": {
+            const { node, contextId } = record.value;
+            index.nodes.set(node.id, { meta: { node, contextId }, range });
+            break;
+          }
+          case "request": {
+            const { request } = record.value;
+            index.requests.set(request.id, { meta: { request }, range });
+            break;
+          }
+          case "context": index.contexts.set(record.value.id, range); break;
+          case "summary": index.summaries.set(record.value.id, record.value); break;
+          case "agentRequest": index.agentRequests.set(record.value.id, record.value); break;
+          case "reset": index.reset = record.value; break;
+          default: index.opaque.push(range);
+        }
       };
       for (let position = 0; position < info.size;) {
-        const length = Math.min(chunkSize, info.size - position);
+        const length = Math.min(buffer.length, info.size - position);
         readExactly(fd, buffer, length, position);
         const chunk = buffer.subarray(0, length);
         let start = 0;
@@ -136,8 +163,23 @@ export class TraceLog {
         position += length;
       }
       if (parts.length) visit(Buffer.alloc(0), info.size);
-      this.scanComplete = true;
     } finally { closeSync(fd); }
+  } catch (error) { index.error = String(error); }
+  return index;
+}
+
+/** The existing JSONL stays authoritative; indexes address records by UTF-8 byte offset. */
+export class TraceLog {
+  private identity: { dev: number; ino: number } | null;
+  private indexedEnd: number;
+  private scanComplete: boolean;
+  private opaque: TraceRange[];
+
+  constructor(private readonly file: string, index: TraceFileIndex) {
+    this.identity = index.source;
+    this.indexedEnd = index.source?.size ?? 0;
+    this.scanComplete = index.error === null;
+    this.opaque = index.opaque;
   }
 
   private checkFile(info: Stats, writing = false): void {
@@ -189,7 +231,7 @@ export class TraceLog {
           this.indexedEnd = fstatSync(fd).size;
           const length = this.indexedEnd - offset;
           if (length === bytes.length - 1) commit?.({ log: this, offset, length });
-          else if (length > 0) this.opaque.push({ log: this, offset, length });
+          else if (length > 0) this.opaque.push({ offset, length });
           throw error;
         }
         commit?.({ log: this, offset, length: bytes.length - 1 });
@@ -213,7 +255,7 @@ export class TraceLog {
     const fd = openSync(temp, "wx", 0o600);
     const sources = new Map<TraceLog, number>();
     const commits: (() => void)[] = [];
-    const opaque: TraceSpan[] = [];
+    const opaque: TraceRange[] = [];
     const buffer = Buffer.allocUnsafe(chunkSize);
     let offset = 0;
     let renamed = false;
@@ -246,7 +288,7 @@ export class TraceLog {
           offset += length + 1;
         };
         for (const entry of records) write(entry);
-        for (const span of this.opaque) write({ data: span, commit: next => opaque.push(next) });
+        for (const range of this.opaque) write({ data: { ...range, log: this }, commit: next => opaque.push(next) });
         fsyncSync(fd);
         info = fstatSync(fd);
       } finally {

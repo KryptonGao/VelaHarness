@@ -66,7 +66,7 @@ describe("lifecycle hooks in the real runtime", () => {
     const records = f.runtime.getHooksCatalog({ cwd: f.cwd }).history;
     assert.deepEqual(records.map(r => r.event), ["SessionStart", "PreToolUse", "PostToolUse", "Stop"]);
     assert.ok(records.every(r => r.status === "allowed"));
-    const trace = f.runtime.getTrace(f.id);
+    const trace = await f.runtime.getTrace(f.id);
     assert.ok(trace.nodes.some(n => n.kind === "state" && n.summary.includes("Hook")));
     f.script(["Again."]); await f.runtime.prompt(f.id, "again");
     assert.equal(f.runtime.getHooksCatalog({ cwd: f.cwd }).history.filter(r => r.event === "SessionStart").length, 1);

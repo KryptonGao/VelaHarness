@@ -230,7 +230,7 @@ describe("AgentRuntime MCP integration", () => {
     assert.equal(approval.request.mcp?.server, "fixture");
     assert.equal(approval.request.mcp?.tool, "read-data");
     assert.match(approval.request.mcp?.description ?? "", /Read fixture data/);
-    const trace = f.runtime.getTrace(f.id);
+    const trace = await f.runtime.getTrace(f.id);
     assert.ok(trace.requests.length > 0, "assert redaction on actual captured model requests");
     const messages = f.runtime.getMessages(f.id);
     assert.ok(messages.some(message => message.tools?.some(tool => tool.name === info.registeredName)), "assert redaction on a restored MCP tool activity");
@@ -245,7 +245,7 @@ describe("AgentRuntime MCP integration", () => {
     f.decision(true);
     assert.equal((await f.invoke("read-data")).isError, false);
     assert.equal(await f.executions(), 1);
-    const toolNodes = f.runtime.getTrace(f.id).nodes.filter(node => node.toolName === info.registeredName);
+    const toolNodes = (await f.runtime.getTrace(f.id)).nodes.filter(node => node.toolName === info.registeredName);
     assert.ok(toolNodes.length >= 2, "tool call and result nodes must both carry the registered name");
     for (const node of toolNodes) assert.deepEqual(node.mcp, { server: "fixture", tool: "read-data" });
     assert.equal(riskInputs.length, 2, "runtime must re-evaluate identical MCP calls");

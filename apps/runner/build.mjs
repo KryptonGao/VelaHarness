@@ -22,9 +22,16 @@ const alias = {
 };
 const outfile = resolve(root, "out/cli.mjs");
 
+const worker = await build({
+  entryPoints: [resolve(repo, "packages/agent/src/trace-index-worker.ts")],
+  bundle: true, platform: "node", format: "esm", target: "node22", write: false,
+});
+const workerUrl = "data:text/javascript;base64," + Buffer.from(worker.outputFiles[0].contents).toString("base64");
+
 await build({
   entryPoints: [resolve(root, "src/cli.ts")],
   outfile,
+  define: { VELA_TRACE_INDEX_WORKER_URL: JSON.stringify(workerUrl) },
   bundle: true,
   platform: "node",
   format: "esm",

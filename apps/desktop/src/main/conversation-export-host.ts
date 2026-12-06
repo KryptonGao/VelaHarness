@@ -48,9 +48,9 @@ export class ConversationExportHost {
     const failureDetails = new Map<string, string>();
     if (options.includeTrace) {
       try {
-        trace = this.runtime.getTrace(id);
+        trace = await this.runtime.getTrace(id);
         for (const node of trace.nodes.filter(item => item.status === "Failed" || item.status === "Interrupted").slice(0, failureDetailLimit)) {
-          const content = this.runtime.getTraceDetails(id, node.id)?.content;
+          const content = (await this.runtime.getTraceDetails(id, node.id))?.content;
           if (content) failureDetails.set(node.id, content);
         }
       } catch (error) {

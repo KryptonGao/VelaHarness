@@ -2,8 +2,33 @@ import type { AgentSession, AgentSessionEvent, SessionManager } from "@earendil-
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import type { Usage } from "@earendil-works/pi-ai";
 import type { TraceUpdate } from "@vela/shared";
+import { statSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
+import { Worker } from "node:worker_threads";
 import { TraceRecorder } from "./trace";
+import type { TraceFileIndex } from "./trace-storage";
+
+// The single-file headless CLI embeds this module as a data URL.
+declare const VELA_TRACE_INDEX_WORKER_URL: string;
+
+function scanInWorker(file: string, signal: AbortSignal): Promise<TraceFileIndex> {
+  signal.throwIfAborted();
+  const modulePath = import.meta.url.endsWith(".ts") ? "./trace-index-worker.ts" : "./trace-index-worker.mjs";
+  const url = typeof VELA_TRACE_INDEX_WORKER_URL === "string"
+    ? new URL(VELA_TRACE_INDEX_WORKER_URL) : new URL(modulePath, import.meta.url);
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(url, { workerData: file });
+    const stop = () => { void worker.terminate(); };
+    signal.addEventListener("abort", stop, { once: true });
+    worker.once("message", resolve);
+    worker.once("error", reject);
+    worker.once("exit", code => {
+      signal.removeEventListener("abort", stop);
+      reject(new Error(`Trace index worker exited before returning an index (${code})`));
+    });
+  });
+}
 
 export interface ConversationTracesOptions {
   agentDir: string;
@@ -18,7 +43,7 @@ interface RecorderEntry {
   leases: number;
 }
 
-interface TraceLease {
+export interface TraceLease {
   recorder: TraceRecorder;
   release: () => void;
 }
@@ -28,6 +53,9 @@ export class ConversationTraces {
   private readonly recorders = new Map<string, RecorderEntry>();
   private readonly cold = new Map<string, RecorderEntry>();
   private readonly coldLimit: number;
+  private readonly opening = new Map<string, { index: Promise<TraceFileIndex | undefined>; readers: number }>();
+  private readonly shutdown = new AbortController();
+  private scanQueue: Promise<void> = Promise.resolve();
   private trimming = false;
   private trimQueued = false;
   private closed = false;
@@ -40,9 +68,47 @@ export class ConversationTraces {
     return join(this.options.agentDir, "traces", `${conversationId}.jsonl`);
   }
 
-  /** 仍由此运行时持有的轨迹不能被磁盘清理移除。 */
   has(conversationId: string): boolean {
     return this.recorders.has(conversationId);
+  }
+
+  /** Disk cleanup must also protect a file that is still being indexed. */
+  inUse(conversationId: string): boolean {
+    return this.has(conversationId) || this.opening.has(conversationId);
+  }
+
+  private async loadIndex(conversationId: string): Promise<TraceFileIndex | undefined> {
+    const file = this.file(conversationId);
+    const info = await stat(file).catch(() => null);
+    // Small logs cost less to open in place than to start a worker.
+    if (!info?.isFile() || info.size <= 256 * 1024) return undefined;
+    // Bound memory use when several conversations open large traces at once.
+    const scan = this.scanQueue.then(() => this.has(conversationId) ? undefined : scanInWorker(file, this.shutdown.signal));
+    this.scanQueue = scan.then(() => {}, () => {});
+    return scan;
+  }
+
+  /** Concurrent readers share a scan. A writer opened during the scan always wins. */
+  async acquireAsync(conversationId: string): Promise<TraceLease> {
+    if (this.closed || this.has(conversationId)) return this.acquire(conversationId);
+    let opening = this.opening.get(conversationId);
+    if (!opening) {
+      opening = { index: this.loadIndex(conversationId), readers: 0 };
+      this.opening.set(conversationId, opening);
+    }
+    opening.readers++;
+    try {
+      const index = await opening.index.catch(error => {
+        if (!this.has(conversationId)) throw error;
+        return undefined;
+      });
+      return this.acquire(conversationId, true, index);
+    } finally {
+      if (--opening.readers === 0) {
+        this.opening.delete(conversationId);
+        this.trimCold();
+      }
+    }
   }
 
   get(conversationId: string): TraceRecorder {
@@ -58,8 +124,8 @@ export class ConversationTraces {
     return entry.recorder;
   }
 
-  acquire(conversationId: string, restoreHistory = true): TraceLease {
-    let entry: RecorderEntry | null = this.pin(conversationId, restoreHistory);
+  acquire(conversationId: string, restoreHistory = true, index?: TraceFileIndex): TraceLease {
+    let entry: RecorderEntry | null = this.pin(conversationId, restoreHistory, index);
     return {
       recorder: entry.recorder,
       release: () => {
@@ -85,7 +151,7 @@ export class ConversationTraces {
     });
   }
 
-  private pin(conversationId: string, restoreHistory: boolean): RecorderEntry {
+  private pin(conversationId: string, restoreHistory: boolean, index?: TraceFileIndex): RecorderEntry {
     if (this.closed) throw new Error("Conversation traces are closed");
     const loaded = this.recorders.get(conversationId);
     if (loaded) {
@@ -93,11 +159,20 @@ export class ConversationTraces {
       this.cold.delete(conversationId);
       return loaded;
     }
+    const file = this.file(conversationId);
+    if (index?.source) {
+      // A cleanup or import may have replaced the file while the worker was scanning it.
+      const current = statSync(file, { throwIfNoEntry: false });
+      const { dev, ino, size, mtimeMs } = index.source;
+      if (!current || current.dev !== dev || current.ino !== ino || current.size !== size || current.mtimeMs !== mtimeMs) {
+        throw new Error("Trace file changed while indexed");
+      }
+    }
     let openingEvents: TraceUpdate[] | null = [];
-    const recorder = new TraceRecorder(conversationId, this.file(conversationId), event => {
+    const recorder = new TraceRecorder(conversationId, file, event => {
       if (openingEvents) openingEvents.push(event);
       else this.options.emit(event);
-    });
+    }, undefined, index);
     const entry = { recorder, leases: 1 };
     this.recorders.set(conversationId, entry);
     const events = openingEvents;
@@ -127,7 +202,7 @@ export class ConversationTraces {
     try {
       for (const [id, entry] of [...this.cold]) {
         if (this.cold.size <= limit) break;
-        if (id === keep || entry.leases > 0) continue;
+        if (id === keep || entry.leases > 0 || this.opening.has(id)) continue;
         if (!entry.recorder.tryEvict(() => entry.leases === 0 && this.recorders.get(id) === entry)) continue;
         this.cold.delete(id);
         this.recorders.delete(id);
@@ -139,6 +214,7 @@ export class ConversationTraces {
 
   dispose(): void {
     this.closed = true;
+    this.shutdown.abort();
     for (const entry of this.recorders.values()) {
       if (entry.leases > 0) entry.recorder.dispose();
     }

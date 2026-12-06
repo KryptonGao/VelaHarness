@@ -394,7 +394,7 @@ describe("released Pi SDK compatibility", () => {
     const result = f.session.messages.find(message => message.role === "toolResult");
     assert.ok(result?.role === "toolResult" && result.isError);
     assert.match(JSON.stringify(result.content), /用户拒绝/);
-    assert.equal(f.runtime.getTrace(f.id).requests.length, 3);
+    assert.equal((await f.runtime.getTrace(f.id)).requests.length, 3);
     assert.deepEqual(f.runtime.getSnapshot().pendingInstructions, []);
   });
 

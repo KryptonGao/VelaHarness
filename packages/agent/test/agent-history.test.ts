@@ -250,7 +250,7 @@ describe("子代理历史恢复", () => {
         assert.ok(!transcript.some(message => message.tools.some(tool => tool.name === runningSummaryToolName)));
       }
       assert.ok(!child.steps.some(step => step.name === runningSummaryToolName));
-      const requests = restarted.getTrace(id).agentRequests ?? [];
+      const requests = (await restarted.getTrace(id)).agentRequests ?? [];
       assert.ok(requests.some(r => r.agentId === child.id && restored.some(m => m.sourceTimestamp === r.startedAt)));
       assert.deepEqual(restored.filter(message => message.role === "user").map(message => [message.inputSender, message.rootToolCallId]), [
         ["/root", dispatch.toolCallId], ["user", undefined],

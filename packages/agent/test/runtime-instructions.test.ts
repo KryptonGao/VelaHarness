@@ -114,12 +114,13 @@ async function fixture(t: TestContext) {
       driving: boolean;
       snapshot: { pendingInstructions: Array<{ id: string; mode: string; text: string }> };
     }>;
-    attachEntry: (entry: unknown, session: AgentSession, manager: unknown) => void;
+    traces: import("../src/runtime-tracing.ts").ConversationTraces;
+    attachEntry: (entry: unknown, session: AgentSession, manager: unknown, lease: import("../src/runtime-tracing.ts").TraceLease) => void;
   };
   const entry = internals.conversations.get(id)!;
   const session = new FakeSession();
   session.sessionFile = "fake-session.jsonl";
-  internals.attachEntry(entry, session.asSession(), entry.sessionManager);
+  internals.attachEntry(entry, session.asSession(), entry.sessionManager, internals.traces.acquire(id));
   const events: RuntimeEvent[] = [];
   const unsubscribe = runtime.subscribe((event) => events.push(event));
   t.after(unsubscribe);

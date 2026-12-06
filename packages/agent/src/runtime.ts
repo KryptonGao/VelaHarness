@@ -20,7 +20,7 @@ import { TurnCheckpoints, changedPaths, sharedDirectory, type TurnCheckpoint } f
 import { checkpointUsage, cleanCheckpoints, defaultCheckpointPolicy, deleteAllCheckpoints } from "./checkpoint-storage";
 import { CheckpointSettingsStore } from "./checkpoint-settings";
 import type { TraceRecorder } from "./trace";
-import { ConversationTraces, subscribeTracedSession } from "./runtime-tracing";
+import { ConversationTraces, subscribeTracedSession, type TraceLease } from "./runtime-tracing";
 import { RootAsyncCompaction } from "./async-compaction-extension";
 import type { AsyncCompactionJob, AsyncCompactionSettlement } from "./async-compaction";
 import type { AsyncCompactionStreamEvent } from "@vela/shared";
@@ -1581,7 +1581,7 @@ export class AgentRuntime {
 
   /** True while this conversation's trace is held in memory and may still be written to its file. */
   isTraceLoaded(conversationId: string): boolean {
-    return this.traces.has(conversationId);
+    return this.traces.inUse(conversationId);
   }
 
   /** Disk used by file checkpoints. */
@@ -2365,9 +2365,17 @@ export class AgentRuntime {
     return this.traces.get(conversationId);
   }
 
+  private async readTrace<T>(conversationId: string, read: (recorder: TraceRecorder) => T): Promise<T> {
+    const conversation = this.requireConversation(conversationId);
+    const lease = await this.traces.acquireAsync(conversationId);
+    try {
+      if (this.conversations.get(conversationId) !== conversation) throw new Error("对话不存在或已结束");
+      return read(lease.recorder);
+    } finally { lease.release(); }
+  }
+
   getTrace(conversationId: string) {
-    if (!this.conversations.has(conversationId)) throw new Error("对话不存在或已结束");
-    return this.redactTraceForConversation(conversationId, this.trace(conversationId).snapshot());
+    return this.readTrace(conversationId, recorder => this.redactTraceForConversation(conversationId, recorder.snapshot()));
   }
 
   /**
@@ -2420,8 +2428,7 @@ export class AgentRuntime {
   }
 
   getTraceDetails(conversationId: string, nodeId: string) {
-    if (!this.conversations.has(conversationId)) throw new Error("对话不存在或已结束");
-    return this.redactMcpForConversation(conversationId, this.trace(conversationId).details(nodeId));
+    return this.readTrace(conversationId, recorder => this.redactMcpForConversation(conversationId, recorder.details(nodeId)));
   }
 
   getToolCallRecord(conversationId: string, toolCallId: string, agentId?: string, sourceEntryId?: string): ToolCallRecord | null {
@@ -3469,6 +3476,7 @@ export class AgentRuntime {
   private async startInternalOnce(entry: Conversation, selection?: ConversationSelection): Promise<SessionSnapshot> {
     if (entry.unloading) await entry.unloading;
     this.patchEntry(entry, { status: "starting", error: null });
+    let traceLease: TraceLease | undefined;
     try {
       const directory = await this.readyDirectory();
       const cwd = entry.snapshot.cwd;
@@ -3616,6 +3624,8 @@ export class AgentRuntime {
         },
       });
       await resourceLoader.reload();
+      entry.sessionManager = sessionManager;
+      traceLease = await this.traces.acquireAsync(entry.id);
       const control = new AgentControl({
         conversationId: entry.id,
         restoredAgents: entry.storedAgents,
@@ -3695,7 +3705,8 @@ export class AgentRuntime {
       this.registerContextLimit(session, settingsManager, entry);
       mcp.attach(session);
       this.mcpBridges.set(session, mcp);
-      this.attachEntry(entry, session, sessionManager);
+      this.attachEntry(entry, session, sessionManager, traceLease);
+      traceLease = undefined;
       entry.asyncCompaction = asyncCompaction;
       asyncCompaction.attach(session, this.asyncCompactionEnabled);
       entry.control = control;
@@ -3723,7 +3734,7 @@ export class AgentRuntime {
         id: null,
         error: error instanceof Error ? error.message : "无法启动会话",
       });
-    }
+    } finally { traceLease?.release(); }
     return this.getSnapshot();
   }
 
@@ -3840,13 +3851,14 @@ export class AgentRuntime {
     entry: Conversation,
     session: AgentSession,
     sessionManager: SessionManager,
+    traceLease: TraceLease,
   ): void {
     entry.session = session;
     this.touchLoadedSession(entry);
     entry.sessionManager = sessionManager;
     entry.sessionFile = sessionManager.getSessionFile() ?? entry.sessionFile;
     entry.unsubscribe = subscribeTracedSession(
-      session, this.traces.acquire(entry.id), event => this.handlePiEvent(entry.id, event),
+      session, traceLease, event => this.handlePiEvent(entry.id, event),
       stream => this.foregroundToolStream(stream, entry, session),
     );
   }

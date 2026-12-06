@@ -101,7 +101,7 @@ describe("async compaction accounting", { timeout: 20_000 }, () => {
     assert.equal(rows.length, 1);
     const row = rows[0];
     assert.ok(row?.type === "usage");
-    const trace = runtime.getTrace(id);
+    const trace = await runtime.getTrace(id);
     assert.equal(trace.summaries.find(record => record.id === `async-compaction-${row.note}`)?.usage?.totalTokens, 712);
     assert.equal(trace.nodes.find(node => node.id === `async-compaction-${row.note}`)?.status, "Interrupted");
     assert.equal(manager.getEntries().some(record => record.type === "compaction"), false);
@@ -115,8 +115,9 @@ describe("async compaction accounting", { timeout: 20_000 }, () => {
     recorder.handle({ type: "auto_retry_start", attempt: 1, maxAttempts: 2, delayMs: 25, errorMessage: "fixture retry" });
     recorder.handle({ type: "auto_retry_end", attempt: 1, success: true });
     recorder.settle("Completed");
-    assert.equal(runtime.getTrace(id).nodes.find(node => node.id.startsWith("async-compaction-"))?.status, "Running");
-    assert.ok(runtime.getTrace(id).nodes.some(node => node.summary.includes("1/2") && node.status === "Completed"));
+    const trace = await runtime.getTrace(id);
+    assert.equal(trace.nodes.find(node => node.id.startsWith("async-compaction-"))?.status, "Running");
+    assert.ok(trace.nodes.some(node => node.summary.includes("1/2") && node.status === "Completed"));
     const closing = runtime.dispose();
     assert.equal(signal()?.aborted, true);
     finish("stop");

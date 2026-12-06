@@ -24,7 +24,7 @@ import type {
   TraceUpdate,
   TraceUsage,
 } from "@vela/shared";
-import { TraceLog, type RecordEntry, type StoredNode, type StoredRequest, type TraceSpan, type TraceWrite } from "./trace-storage";
+import { scanTraceIndex, TraceLog, type RecordEntry, type StoredNode, type StoredRequest, type TraceSpan, type TraceWrite } from "./trace-storage";
 
 type PayloadType = "node" | "request" | "context";
 type Payload<Type extends PayloadType> = {
@@ -45,8 +45,8 @@ class PayloadIndex<Type extends PayloadType, Meta extends object> {
   constructor(readonly type: Type, private readonly metadata: (value: Payload<Type>) => Meta) {}
 
   get size() { return this.entries.size; }
-  set(id: string, value: Payload<Type>, span?: TraceSpan) {
-    this.entries.set(id, span ? { meta: this.metadata(value), span } : { meta: this.metadata(value), pending: value });
+  set(id: string, value: Payload<Type>) {
+    this.entries.set(id, { meta: this.metadata(value), pending: value });
   }
   get(id: string): Payload<Type> | undefined {
     const entry = this.entries.get(id);
@@ -111,8 +111,8 @@ export class TraceRecorder {
   private nodes = new PayloadIndex("node", ({ node, contextId }) => ({ node, contextId }));
   private requests = new PayloadIndex("request", ({ request }) => ({ request }));
   private contexts = new PayloadIndex("context", ({ id }) => ({ id }));
-  private summaries = new Map<string, TraceSummaryRequest>();
-  private agentRequests = new Map<string, TraceAgentRequest>();
+  private summaries: Map<string, TraceSummaryRequest>;
+  private agentRequests: Map<string, TraceAgentRequest>;
   private dirtyNodes = new Set<string>();
   private dirtyRequests = new Set<string>();
   private dirtySummaries = new Set<string>();
@@ -147,27 +147,23 @@ export class TraceRecorder {
     file: string,
     private emit: (event: TraceUpdate) => void,
     private clock = { wall: () => Date.now(), mono: () => performance.now() },
+    index = scanTraceIndex(file),
   ) {
-    this.log = new TraceLog(file);
-    try {
-      this.log.scan((record, span) => {
-        switch (record.type) {
-          case "node": this.nodes.set(record.value.node.id, record.value, span); break;
-          case "request": this.requests.set(record.value.request.id, record.value, span); break;
-          case "context": this.contexts.set(record.value.id, record.value, span); break;
-          case "summary": this.summaries.set(record.value.id, record.value); break;
-          case "agentRequest": this.agentRequests.set(record.value.id, record.value); break;
-          case "reset":
-            this.hasReset = true;
-            this.version = record.value.version;
-            this.turn = record.value.turn;
-            this.sequence = record.value.sequence;
-        }
-      }, () => { this.readWarning = "轨迹文件部分记录无法读取；已保留可恢复内容。"; });
-    } catch (error) {
-      this.scanFailed = true;
-      this.readWarning = `轨迹读取失败：${String(error)}`;
+    this.log = new TraceLog(file, index);
+    for (const [id, { meta, range }] of index.nodes) this.nodes.entries.set(id, { meta, span: { ...range, log: this.log } });
+    for (const [id, { meta, range }] of index.requests) this.requests.entries.set(id, { meta, span: { ...range, log: this.log } });
+    for (const [id, range] of index.contexts) this.contexts.entries.set(id, { meta: { id }, span: { ...range, log: this.log } });
+    this.summaries = index.summaries;
+    this.agentRequests = index.agentRequests;
+    if (index.reset) {
+      this.hasReset = true;
+      this.version = index.reset.version;
+      this.turn = index.reset.turn;
+      this.sequence = index.reset.sequence;
     }
+    this.scanFailed = index.error !== null;
+    if (this.scanFailed) this.readWarning = `轨迹读取失败：${index.error}`;
+    else if (index.damaged) this.readWarning = "轨迹文件部分记录无法读取；已保留可恢复内容。";
     this.rebuildLinks();
     for (const { meta: { node } } of this.nodes.entries.values()) {
       this.sequence = Math.max(this.sequence, node.sequence);
