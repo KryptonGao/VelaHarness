@@ -113,6 +113,40 @@ test("search finds settings across languages through keywords", () => {
   }
 });
 
+test("the author row is localized and searchable by name and platform", () => {
+  for (const [locale, title] of [["en", "Author"], ["zh-CN", "作者"], ["zh-TW", "作者"], ["ja", "作成者"], ["ko", "작성자"]] as const) {
+    const entries = resolveSettingsEntries(settingsCopy(locale));
+    for (const query of [title, "KryptonGao", "KryptonGao X", "KryptonGao GitHub"]) {
+      const entry = searchSettings(query, entries)[0]?.entry;
+      assert.equal(entry?.id, "about-author", `${locale}: ${query}`);
+      assert.equal(entry.title, title);
+    }
+  }
+});
+
+test("OpenType is localized and searchable by name and description", () => {
+  const english = settingsCopy("en").updates;
+  for (const [locale, descriptionQuery] of [
+    ["en", "dictate or translate"],
+    ["zh-CN", "听写或翻译"],
+    ["zh-TW", "聽寫或翻譯"],
+    ["ja", "音声を文字起こし"],
+    ["ko", "받아쓰거나 번역"],
+  ] as const) {
+    const copy = settingsCopy(locale);
+    for (const key of ["otherProjects", "openTypeDescription", "openTypeWebsite"] as const) {
+      assert.ok(copy.updates[key].trim(), `${locale}: ${key}`);
+      if (locale !== "en") assert.notEqual(copy.updates[key], english[key], `${locale}: ${key}`);
+    }
+    const entries = resolveSettingsEntries(copy);
+    const entry = searchSettings("OpenType", entries)[0]?.entry;
+    assert.equal(entry?.id, "about-opentype", locale);
+    assert.equal(entry.page, "updates", locale);
+    assert.equal(entry.hint, copy.updates.openTypeDescription, locale);
+    assert.ok(searchSettings(descriptionQuery, entries).some((result) => result.entry.id === entry.id), locale);
+  }
+});
+
 test("project instruction controls and file modes are localized in all five locales", () => {
   const english = settingsCopy("en").agent.projectInstructions;
   for (const [locale, title, files, modes] of [

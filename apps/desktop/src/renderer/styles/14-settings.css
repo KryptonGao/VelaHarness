@@ -660,6 +660,16 @@ button.settings-select-trigger:hover:not(:disabled) { background-color: var(--se
   gap: 8px;
   flex-wrap: wrap;
 }
+.settings-external-link { display: inline-flex; align-items: center; gap: 4px; color: var(--accent-blue); text-decoration: none; }
+.settings-external-link:hover { text-decoration: underline; }
+.settings-block.about-author-row { flex-direction: row; align-items: center; justify-content: space-between; white-space: nowrap; }
+.about-author-identity { display: inline-flex; align-items: baseline; gap: 8px; }
+.about-author-row .settings-external-link { min-height: 32px; padding-inline: 4px; gap: 6px; color: var(--text-primary); text-decoration: none; }
+.about-author-row .settings-external-link > span:hover { color: var(--accent-blue); text-decoration: underline; }
+.about-project { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 16px; }
+.about-project-copy { display: grid; justify-items: start; gap: 4px; overflow-wrap: anywhere; }
+.about-project-copy h4 { font-size: calc(16px * var(--ui-scale)); font-weight: 600; line-height: 1.35; }
+.about-project-copy .settings-external-link { min-height: 24px; font-size: calc(13.5px * var(--ui-scale)); }
 .mcp-connected { color: var(--success); font-size: calc(15px * var(--ui-scale)); }
 .chrome-import-fields { display: grid; gap: 8px; min-width: 0; border: 0; padding: 0; margin: 0; }
 .chrome-import-fields legend { margin-bottom: 6px; }
@@ -999,8 +1009,6 @@ button.settings-radio:hover:not(:disabled) { background: var(--bg-hover); }
 .market-info { margin: 0; }
 .market-info dt { flex: none; width: 88px; color: var(--text-muted); font-size: calc(14px * var(--ui-scale)); }
 .market-info dd { margin: 0; flex: 1; min-width: 0; font-size: calc(14px * var(--ui-scale)); color: var(--text-primary); overflow-wrap: anywhere; user-select: text; }
-.market-link { display: inline-flex; align-items: center; gap: 4px; color: var(--accent-blue); text-decoration: none; }
-.market-link:hover { text-decoration: underline; }
 .market-command-value { display: flex; align-items: center; gap: 6px; }
 .market-command-value code { min-width: 0; font-family: var(--font-mono); font-size: calc(12.5px * var(--code-scale)); color: var(--text-muted); overflow-wrap: anywhere; }
 .market-install.confirm { background: var(--danger-tint); color: var(--danger); }

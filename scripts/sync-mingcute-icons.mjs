@@ -68,6 +68,7 @@ const ICONS = {
   cube: "cube",
   external: "external-link",
   github: "github",
+  "social-x": "social-x",
   grid: "dot-grid",
   pause: "pause",
   play: "play",

@@ -82,7 +82,7 @@ if (!process.versions.electron) {
         resolveDir: resolve(here, "../../.."),
         loader: "tsx",
       },
-      loader: { ".svg": "dataurl" },
+      loader: { ".svg": "dataurl", ".png": "dataurl" },
       bundle: true,
       outfile: join(temp, "ui.js"),
       platform: "browser",
@@ -229,6 +229,30 @@ if (!process.versions.electron) {
 
       await evaluate("window.renderUpdates('zh-CN')");
       await until(`${notesTrigger}?.textContent === '查看更新内容'`);
+      const moveOverAuthor = async (part) => {
+        const target = `document.querySelector('.about-author-row ${part}')`;
+        const point = await evaluate(`(() => { const rect = ${target}.getBoundingClientRect(); return { x: Math.floor(rect.left + rect.width / 2), y: Math.floor(rect.top + rect.height / 2) }; })()`);
+        win.webContents.sendInputEvent({ type: "mouseMove", ...point });
+        await until(`${target}.matches(':hover')`);
+      };
+      const [normal, accent] = await evaluate(`(() => {
+        const row = document.querySelector('.about-author-row');
+        const sample = row.appendChild(document.createElement('span'));
+        sample.style.color = 'var(--accent-blue)';
+        const colors = [getComputedStyle(row).color, getComputedStyle(sample).color];
+        sample.remove(); return colors;
+      })()`);
+      const platformColors = () => evaluate("Array.from(document.querySelectorAll('.about-author-row a > span'), label => getComputedStyle(label).color)");
+      await moveOverAuthor('h3');
+      assert.deepEqual(await platformColors(), [normal, normal]);
+      await capture("about-author-zh");
+      await moveOverAuthor('a:first-of-type > span');
+      assert.deepEqual(await platformColors(), [accent, normal]);
+      await moveOverAuthor('a:last-of-type > span');
+      assert.deepEqual(await platformColors(), [normal, accent]);
+      await capture("about-author-hover-zh");
+      await moveOverAuthor('a:last-of-type > svg');
+      assert.deepEqual(await platformColors(), [normal, normal], "only the name, not its icon, triggers the hover color");
       await openNotes("查看更新内容");
       assert.equal(await evaluate(`document.querySelector('${dialog} .modal-head h2').textContent`), "更新内容");
       assert.match(await evaluate(`document.querySelector('${dialog} .modal-foot').textContent`), /英文原文/);
@@ -327,6 +351,53 @@ if (!process.versions.electron) {
         assert.ok(!/[简发进检]/.test(await page()), `${locale} leaks Simplified Chinese: ${await page()}`);
       }
       console.log("PASS notice and page are localized in every language");
+
+      await evaluate("delete window.vela.updates; window.renderUpdates('zh-CN')");
+      await until("document.querySelector('.settings-note')?.textContent === '更新功能暂不可用。'");
+      const authorRow = '[data-setting-id="about-author"]';
+      assert.equal(await evaluate(`document.querySelector('${authorRow} h3').textContent`), "作者");
+      assert.equal(await evaluate(`document.querySelector('${authorRow} .settings-hint').textContent`), "KryptonGao");
+      assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('${authorRow} a'), link =>
+        [link.firstElementChild.dataset.icon, link.textContent])`), [["social-x", "X"], ["github", "GitHub"]]);
+      for (const width of [1000, 480]) {
+        win.setContentSize(width, 700);
+        await until(`innerWidth === ${width}`);
+        assert.ok(await evaluate(`(() => {
+          const row = document.querySelector('${authorRow}');
+          const boxes = Array.from(row.querySelectorAll('h3, .settings-hint, a svg, a span'), element => element.getBoundingClientRect());
+          return row.scrollWidth <= row.clientWidth && boxes.every((box, index) => box.width > 0 && (!index || box.left >= boxes[index - 1].right))
+            && Math.max(...boxes.map(box => box.top)) < Math.min(...boxes.map(box => box.bottom));
+        })()`), `author, brand icons and names fit on one line at ${width}px`);
+      }
+      const opened = [];
+      win.webContents.setWindowOpenHandler(({ url }) => { opened.push(url); return { action: "deny" }; });
+      for (const label of ["X", "GitHub"]) await click(`${authorRow} a span`, label);
+      assert.deepEqual(opened, ["https://x.com/KryptonGao", "https://github.com/KryptonGao"]);
+
+      await evaluate(`document.querySelector('${authorRow} a').focus()`);
+      const press = keyCode => {
+        win.webContents.sendInputEvent({ type: "keyDown", keyCode });
+        win.webContents.sendInputEvent({ type: "keyUp", keyCode });
+      };
+      press("Tab");
+      await until(`document.activeElement === document.querySelector('${authorRow} a:last-child')`);
+      const keyboardOpen = new Promise(resolve => win.webContents.setWindowOpenHandler(({ url }) => { resolve(url); return { action: "deny" }; }));
+      press("Return");
+      assert.equal(await keyboardOpen, "https://github.com/KryptonGao");
+      console.log("PASS single-row author profile links open from their names and the keyboard, even without the update API");
+
+      const project = `document.querySelector('[data-setting-id="about-opentype"]')`;
+      assert.equal(await evaluate(`${project}.querySelector('h3').textContent`), "作者的其他项目");
+      assert.equal(await evaluate(`${project}.querySelector('h4').textContent`), "OpenType");
+      assert.match(await evaluate(`${project}.querySelector('p').textContent`), /语音输入/);
+      await until(`${project}.querySelector('img').naturalWidth > 0`);
+      assert.ok(await evaluate(`${project}.scrollWidth <= ${project}.clientWidth`), "project fits the narrow settings pane");
+      press("Tab");
+      await until(`document.activeElement === ${project}.querySelector('a')`);
+      const projectOpen = new Promise(resolve => win.webContents.setWindowOpenHandler(({ url }) => { resolve(url); return { action: "deny" }; }));
+      press("Return");
+      assert.equal(await projectOpen, "https://kryptongao.github.io/OpenType/");
+      console.log("PASS OpenType shows its bundled icon and description and opens the project website from the keyboard");
 
       assert.deepEqual(errors, [], "no renderer console errors");
       app.exit(0);

@@ -154,7 +154,7 @@ export function MarketplaceDetail({
           <div className="market-detail-row">
             <dt>{copy.skillsMarketHomepage}</dt>
             <dd>
-              <a href={homepage} target="_blank" rel="noreferrer noopener" className="market-link">
+              <a href={homepage} target="_blank" rel="noreferrer noopener" className="settings-external-link">
                 {homepage.replace("https://", "")}
                 <Icon name="external" size={12} />
               </a>

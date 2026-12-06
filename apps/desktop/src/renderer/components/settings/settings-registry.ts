@@ -1,5 +1,6 @@
 import type { SettingsCopy } from "../settings-copy";
 import { uiCopy } from "../intelligent-ui/copy";
+import { aboutAuthor, openTypeProject } from "./about-author";
 
 export type SettingsPageId =
   | "appearance" | "interface" | "notifications" | "shortcuts" | "updates"
@@ -98,6 +99,9 @@ export const settingsEntries: readonly SettingsEntry[] = [
   { id: "update-intro", page: "updates", title: (c) => c.updates.replayTitle, hint: (c) => c.updates.replayHint, keywords: { zh: ["介绍", "引导", "新功能", "新到港", "重看"], en: ["intro", "tour", "onboarding", "what's new", "replay"] } },
 
   { id: "update-onboarding", page: "updates", title: (c) => c.updates.onboardingTitle, hint: (c) => c.updates.onboardingHint, keywords: { zh: ["引导", "重新引导", "OnBoarding", "新手引导", "重新设置", "初始设置"], en: ["onboarding", "setup", "welcome", "first run", "restart", "redo"] } },
+
+  { id: "about-author", page: "updates", title: (copy) => copy.updates.author, hint: () => aboutAuthor.name, keywords: { zh: ["作者"], en: ["author", ...aboutAuthor.profiles.map(({ platform }) => platform)] } },
+  { id: "about-opentype", page: "updates", title: () => openTypeProject.name, hint: (copy) => copy.updates.openTypeDescription },
 
   { id: "shortcuts", page: "shortcuts", title: (c) => c.appearance.shortcuts, hint: (c) => c.appearance.shortcutsHint, keywords: { zh: ["快捷键", "热键", "按键"], en: ["shortcut", "hotkey", "keyboard", "keybinding"] } },
 

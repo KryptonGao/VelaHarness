@@ -1,10 +1,12 @@
 import { intlLocale, type AppLocale, type UpdateState } from "@vela/shared";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import openTypeIcon from "../../assets/opentype.png";
 import { fillTemplate, useUpdates } from "../../hooks/useUpdates";
 import { Icon } from "../icons";
 import { Markdown } from "../Markdown";
 import type { SettingsCopy } from "../settings-copy";
+import { aboutAuthor, openTypeProject } from "./about-author";
 import { SettingsBlock, SettingsGroup, SettingsSwitch } from "./primitives";
 import "../../updates.css";
 
@@ -61,12 +63,51 @@ function percent(state: UpdateState): number | null {
   return progress && progress.totalBytes > 0 ? Math.min(100, Math.round((progress.receivedBytes / progress.totalBytes) * 100)) : null;
 }
 
-export function UpdatesPage({ copy, locale, onReplayIntro, onRestartOnboarding }: { copy: SettingsCopy; locale: AppLocale; onReplayIntro?: () => void; onRestartOnboarding?: () => void }) {
+interface UpdatesPageProps {
+  copy: SettingsCopy;
+  locale: AppLocale;
+  onReplayIntro?: () => void;
+  onRestartOnboarding?: () => void;
+}
+
+export function UpdatesPage(props: UpdatesPageProps) {
+  const text = props.copy.updates;
+  return <section className="settings-section">
+    <SettingsGroup>
+      <UpdateControls {...props} />
+      <section className="settings-block about-author-row" data-setting-id="about-author">
+        <div className="about-author-identity">
+          <h3>{text.author}</h3>
+          <span className="settings-hint">{aboutAuthor.name}</span>
+        </div>
+        {aboutAuthor.profiles.map(({ platform, icon, href }) => (
+          <a key={platform} className="settings-external-link" href={href} target="_blank" rel="noopener noreferrer" aria-label={`${platform} · ${aboutAuthor.name}`}>
+            <Icon name={icon} size={16} /><span>{platform}</span>
+          </a>
+        ))}
+      </section>
+      <SettingsBlock id="about-opentype" title={text.otherProjects}>
+        <div className="about-project">
+          <img src={openTypeIcon} width={88} height={88} alt="" draggable={false} />
+          <div className="about-project-copy">
+            <h4>{openTypeProject.name}</h4>
+            <p className="settings-hint">{text.openTypeDescription}</p>
+            <a className="settings-external-link" href={openTypeProject.href} target="_blank" rel="noopener noreferrer">
+              {text.openTypeWebsite}<Icon name="external" size={12} />
+            </a>
+          </div>
+        </div>
+      </SettingsBlock>
+    </SettingsGroup>
+  </section>;
+}
+
+function UpdateControls({ copy, locale, onReplayIntro, onRestartOnboarding }: UpdatesPageProps) {
   const text = copy.updates;
   const { state, api } = useUpdates();
   const [acting, setActing] = useState(false);
-  if (!api) return <section className="settings-section"><p className="settings-note">{text.unavailable}</p></section>;
-  if (!state) return <section className="settings-section" aria-busy="true" />;
+  if (!api) return <p className="settings-note">{text.unavailable}</p>;
+  if (!state) return <div aria-busy="true" />;
 
   const act = async (action: () => Promise<unknown>) => {
     setActing(true);
@@ -87,10 +128,9 @@ export function UpdatesPage({ copy, locale, onReplayIntro, onRestartOnboarding }
     default: status = text.idle;
   }
 
-  return <section className="settings-section" aria-busy={working}>
-<SettingsGroup>
+  return <>
     <SettingsBlock id="update-status" title={text.title}>
-      <div className="update-card">
+      <div className="update-card" aria-busy={working}>
         <div className="update-card-head">
           <div className="update-card-main">
             <span className="update-version">{fillTemplate(text.versionLine, state.currentVersion)}</span>
@@ -128,6 +168,5 @@ export function UpdatesPage({ copy, locale, onReplayIntro, onRestartOnboarding }
     {onRestartOnboarding ? <SettingsBlock id="update-onboarding" title={text.onboardingTitle} hint={text.onboardingHint} layout="inline">
       <button className="settings-secondary" type="button" onClick={onRestartOnboarding}>{text.onboardingAction}</button>
     </SettingsBlock> : null}
-</SettingsGroup>
-  </section>;
+  </>;
 }
