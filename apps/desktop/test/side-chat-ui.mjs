@@ -135,8 +135,24 @@ if (!process.versions.electron) {
       assert.equal(await evaluate("chatFixture.state('main-chat').session.thinkingLevel"), "medium");
 
       // 第二轮带上完整历史和新的模型选择；停止后保留已收到的部分。
-      await type("举个例子"); await enter();
+      assert.equal(await evaluate(`document.querySelector(${JSON.stringify(view + " .user-bubble-toggle")})`), null);
+      const longText = Array.from({ length: 22 }, (_, index) => `示例 ${index + 1}：请说明这里推断出的类型。`).join("\n");
+      await type(longText); await enter();
       await until("sideChatFixture.requests.length === 2");
+      const bubble = `document.querySelectorAll(${JSON.stringify(view + " .user-bubble")})[1]`;
+      const toggle = view + " .user-bubble-toggle";
+      const viewport = `${bubble}.querySelector('.user-bubble-viewport')`;
+      await until(`${bubble}?.querySelector('button[aria-expanded="false"]')`);
+      assert.equal(await evaluate(`${bubble}.offsetHeight`), 400);
+      assert.match(await evaluate(`getComputedStyle(${viewport}).maskImage`), /linear-gradient/);
+      await capture("side-chat-long-message");
+      await click(toggle);
+      await until(`${bubble}.querySelector('button[aria-expanded="true"]')`);
+      assert.equal(await evaluate(`getComputedStyle(${viewport}).maskImage`), "none");
+      assert.equal(await evaluate(`${viewport}.clientHeight === ${viewport}.scrollHeight`), true);
+      assert.equal(await evaluate(`${viewport}.textContent`), longText);
+      await click(toggle);
+      await until(`${bubble}.offsetHeight === 400`);
       assert.deepEqual(await evaluate("sideChatFixture.requests[1].messages.map(m => m.role)"), ["user", "assistant", "user"]);
       assert.deepEqual(await evaluate("sideChatFixture.requests[1].model"), { provider: "fixture", id: "two" });
       assert.equal(await evaluate("sideChatFixture.requests[1].thinkingLevel"), "high");

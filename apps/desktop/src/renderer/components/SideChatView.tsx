@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEve
 import type { useModels } from "../hooks/useModels";
 import { localizeError, tr, trf } from "../locale";
 import { Markdown } from "./Markdown";
+import { UserMessageBubble } from "./UserMessageBubble";
 import { usePacedText } from "../hooks/usePacedText";
 import { ModelControls } from "./ModelControls";
 import { composeQuotes, type SideChatInboxItem } from "./selection-actions";
@@ -243,10 +244,10 @@ export function SideChatView({ workspace, threadId, number, initialEntries, onBa
           </div>
         ) : entries.map((entry) => entry.role === "user" ? (
           <div className={`side-chat-user${initialIds.current.has(entry.id) ? "" : " message-enter"}`} key={entry.id}>
-            <div className="user-bubble side-chat-bubble">
+            <UserMessageBubble className="user-bubble side-chat-bubble">
               {entry.quotes?.length ? <div className="side-chat-bubble-quotes"><Markdown text={composeQuotes(entry.quotes, "")} /></div> : null}
               {entry.text}
-            </div>
+            </UserMessageBubble>
           </div>
         ) : (
           <div className={`side-chat-assistant${initialIds.current.has(entry.id) ? "" : " message-enter"}`} key={entry.id}>

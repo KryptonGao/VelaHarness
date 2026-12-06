@@ -23,7 +23,7 @@ import { ConversationExportHost } from "./conversation-export-host";
 import { ConversationSearchHost } from "./search-host";
 import { getApplicationLocale, setApplicationLocale, setDiagnosticsMenuActions, setMenuAccelerators, setUpdateMenuAction } from "./menu";
 import { defaultDesktopLocale } from "../desktop-locale";
-import { DEFAULT_WINDOW_SIZE } from "./window-size";
+import { DEFAULT_WINDOW_SIZE } from "../default-window-size";
 import { trafficLightPosition } from "../traffic-light-position";
 import { LogService } from "./log-service";
 import { installCrashHandlers, LogHost, systemInfo } from "./log-host";

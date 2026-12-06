@@ -24,6 +24,7 @@ import { UiHostProvider, type UiHost } from "./intelligent-ui/UiRuntime";
 import { stableUiMessageId } from "./intelligent-ui/ui-state-store";
 import { Markdown } from "./Markdown";
 import { UserMessageFrame } from "./UserMessageFrame";
+import { UserMessageBubble } from "./UserMessageBubble";
 import { ProactiveRulesPanel } from "./ProactiveRulesPanel";
 import { ResidentSettingsPanel } from "./ResidentSettingsPanel";
 import { modeDescription, modeLabel, stateLabel, statusSummary, taskErrorText, taskSourceLabel, taskStatusLabel, wakeSkipReasonLabel } from "./resident-agent-model";
@@ -71,7 +72,7 @@ const ResidentMessage = memo(function ResidentMessage({ message, streaming, edit
     return <UserMessageFrame text={message.text} timestamp={message.timestamp} disabled={editDisabled} onEdit={onResend}
       editNote={tr("重新发送会把修改后的内容作为一条新消息发给 Resident，不会撤回之前的对话。", "Resending sends the edited text to Resident as a new message. The earlier conversation stays as it is.")}
       savingLabel={tr("正在发送…", "Sending…")}>
-      {message.text ? <div className="user-bubble"><Markdown text={message.text} /></div> : null}
+      {message.text ? <UserMessageBubble><Markdown text={message.text} /></UserMessageBubble> : null}
     </UserMessageFrame>;
   }
   if (!message.text && message.tools.length === 0) return streaming ? <div className="assistant-block"><span className="resident-typing" role="status" aria-label={tr("正在回复", "Replying")} /></div> : null;

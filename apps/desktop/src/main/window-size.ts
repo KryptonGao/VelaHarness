@@ -1,6 +1,5 @@
 import type { BrowserWindow } from "electron";
-
-export const DEFAULT_WINDOW_SIZE = { width: 1280, height: 800 } as const;
+import { DEFAULT_WINDOW_SIZE } from "../default-window-size";
 
 export function restoreDefaultWindowSize(win: BrowserWindow): void {
   if (win.isDestroyed()) return;

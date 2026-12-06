@@ -131,12 +131,13 @@
 }
 .agent-input-sender > svg { flex: none; }
 .agent-stream-user {
-  padding: 8px 12px;
+  --user-bubble-padding: 8px 12px;
   border-radius: 12px;
   background: var(--bg-chat-bubble-user);
   color: var(--text-primary);
   font-size: calc(14px * var(--ui-scale));
 }
+.agent-stream-user:not(.user-bubble-frame) { padding: var(--user-bubble-padding); }
 .agent-roster-menu-anchor { position: relative; display: inline-flex; }
 .agent-roster-menu {
   position: absolute;

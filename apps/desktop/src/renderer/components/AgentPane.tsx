@@ -18,6 +18,7 @@ import {
   AgentElapsed, AgentModelTag, AgentTypeLabel, agentKindLabel, findAgentInfo, useAgentClock,
 } from "./AgentPanel";
 import { Markdown } from "./Markdown";
+import { UserMessageBubble } from "./UserMessageBubble";
 import { AssistantMarkdown } from "./intelligent-ui/AssistantMarkdown";
 import { Thinking } from "./Thinking";
 import { ToolSequence } from "./ToolSequence";
@@ -302,12 +303,13 @@ const AgentStreamMessage = memo(function AgentStreamMessage({
   useAppLocale();
   if (message.role === "user") {
     const sender = message.inputSender;
+    const Bubble = sender === "user" ? UserMessageBubble : "div";
     const body = agentInputDisplayText(message.text, sender);
     const label = sender === "/root" ? agentKindLabel("root") : sender === "user" ? tr("用户", "User")
       : senderAgent?.name ?? agentNameFromReference(sender);
     return (
       <article className="agent-stream-message is-user" data-arrival-key={message.id}>
-        <div className="agent-stream-user">
+        <Bubble className="agent-stream-user">
           {label && (
             <div className="agent-input-sender">
               {sender === "/root" ? <MainAgentAvatar /> : senderAgent && sender !== "user"
@@ -317,7 +319,7 @@ const AgentStreamMessage = memo(function AgentStreamMessage({
             </div>
           )}
           {body ? <Markdown text={body} /> : null}
-        </div>
+        </Bubble>
       </article>
     );
   }

@@ -93,6 +93,7 @@ import { RecipeChatCard } from "./RecipeChatContext";
 import { RecipeActionsContext } from "./recipe-actions-context";
 import { ChatActionsMenu } from "./ChatActionsMenu";
 import { UserMessageFrame } from "./UserMessageFrame";
+import { UserMessageBubble } from "./UserMessageBubble";
 import { TurnNav } from "./TurnNav";
 import { useSearchJumpScroll } from "./useSearchJumpScroll";
 import { searchJumpLifetimeMs, useSearchJump } from "./search-jump";
@@ -1666,9 +1667,7 @@ const Message = memo(function Message({
           </div>
         ) : null}
         {message.text ? (
-          <div className="user-bubble">
-            <UserText text={message.text} />
-          </div>
+          <UserMessageBubble><UserText text={message.text} /></UserMessageBubble>
         ) : null}
       </UserMessageFrame>
     );
