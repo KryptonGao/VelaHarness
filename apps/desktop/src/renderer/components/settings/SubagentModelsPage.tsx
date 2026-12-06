@@ -318,15 +318,18 @@ function EffortDialog({ model, configured, description: initialDescription, onCl
           onChange={event => setDescription(event.target.value)}
         />
         <div className="modal-label" id={`${titleId}-levels`}>{tr("可用推理强度", "Allowed reasoning efforts")}</div>
-        <div className="workspace-settings-folders" role="group" aria-labelledby={`${titleId}-levels`}>
-          {model.thinkingLevels.map(level => (
-            <button key={level} type="button" className="workspace-settings-row subagent-effort-option"
-              aria-pressed={levels.includes(level)}
-              onClick={() => setSelected(current => current.includes(level) ? current.filter(value => value !== level) : [...current, level])}>
-              {thinkingLabel(level)}
-              {levels.includes(level) && <Icon name="check" size={16} />}
-            </button>
-          ))}
+        <div className="settings-segment models-reasoning-options" role="group" aria-labelledby={`${titleId}-levels`}>
+          {model.thinkingLevels.map(level => {
+            const pressed = levels.includes(level);
+            return (
+              <button key={level} type="button" className={`settings-segment-item subagent-effort-option${pressed ? " active" : ""}`}
+                aria-pressed={pressed}
+                onClick={() => setSelected(current => current.includes(level) ? current.filter(value => value !== level) : [...current, level])}>
+                <Icon name="check" size={14} />
+                {thinkingLabel(level)}
+              </button>
+            );
+          })}
         </div>
         </div>
         <footer className="modal-foot">

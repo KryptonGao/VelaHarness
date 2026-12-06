@@ -1331,10 +1331,12 @@ button.settings-radio:hover:not(:disabled) { background: var(--bg-hover); }
 .subagent-effort-content { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
 .subagent-effort-model { min-height: 40px; }
 .subagent-effort-model .workspace-settings-folder { font-size: calc(15px * var(--ui-scale)); color: var(--text-primary); }
-.subagent-effort-option { justify-content: space-between; }
-.subagent-effort-option:hover { background: var(--bg-sidebar-hover); }
+.subagent-effort-dialog .models-reasoning-options {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6em), 1fr));
+}
+.subagent-effort-option { gap: 4px; }
 .subagent-effort-option > svg { color: var(--accent-blue); }
-.subagent-effort-dialog .subagent-effort-option:focus-visible { outline-offset: -3px; }
+.subagent-effort-option[aria-pressed="false"] > svg { visibility: hidden; }
 
 /* Custom subagents share the model settings page and use the conversation avatars. */
 .custom-subagents { container-type: inline-size; }
