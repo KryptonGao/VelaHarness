@@ -6,7 +6,7 @@ const WARM_DELAY_MS = 500;
 /** 提示显示过之后,这段时间内再悬停按钮只等 WARM_DELAY_MS。 */
 const WARM_WINDOW_MS = 3000;
 /** 提示显示时指针掠过按钮间的空隙,这段时间内不收起,方便直接切到下一个按钮。 */
-const LEAVE_GRACE_MS = 400;
+const LEAVE_GRACE_MS = 60;
 const GAP = 8;
 const EDGE = 8;
 
@@ -37,9 +37,13 @@ export function ButtonTooltip() {
       if (current && stashedTitle !== null && current.getAttribute("title") === null) current.setAttribute("title", stashedTitle);
       stashedTitle = null;
     };
+    const cancelLeave = () => {
+      window.clearTimeout(graceTimer);
+      graceTimer = undefined;
+    };
     const hide = () => {
       window.clearTimeout(timer);
-      window.clearTimeout(graceTimer);
+      cancelLeave();
       restoreTitle();
       current = null;
       visible = false;
@@ -55,49 +59,49 @@ export function ButtonTooltip() {
       const content = isPath ? { label: source, keys: [] } : parseTooltip(source);
       setAnchor({ ...content, isPath, rect: button.getBoundingClientRect() });
     };
-    const start = (button: HTMLElement, immediate = false) => {
+    const enter = (button: HTMLElement, immediate = false) => {
+      if (button === current) {
+        cancelLeave();
+        return true;
+      }
       const source = tooltipSource(button);
-      if (!source) return;
+      if (!source) return false;
+      window.clearTimeout(timer);
+      cancelLeave();
       restoreTitle();
       current = button;
       if (button.getAttribute("title") !== null) {
         stashedTitle = button.getAttribute("title");
         button.removeAttribute("title");
       }
-      if (visible || immediate) { show(button, source); return; }
-      const warm = Date.now() - lastShown < WARM_WINDOW_MS;
-      timer = window.setTimeout(() => {
-        if (current === button && button.isConnected) show(button, source);
-      }, warm ? WARM_DELAY_MS : SHOW_DELAY_MS);
+      if (visible || immediate) {
+        show(button, source);
+      } else {
+        const warm = Date.now() - lastShown < WARM_WINDOW_MS;
+        timer = window.setTimeout(() => {
+          if (current === button && button.isConnected) show(button, source);
+        }, warm ? WARM_DELAY_MS : SHOW_DELAY_MS);
+      }
+      return true;
+    };
+    const leave = () => {
+      if (!current) return;
+      if (visible) graceTimer ??= window.setTimeout(hide, LEAVE_GRACE_MS);
+      else hide();
     };
     const onPointerOver = (event: PointerEvent) => {
       if (event.pointerType === "touch") return;
-      const candidate = findTooltipButton(event.target instanceof Element ? (event.target as HTMLElement) : null);
-      window.clearTimeout(graceTimer);
-      if (candidate === current) return;
-      // 带文字的按钮(tooltipSource 为空)和空白处一样处理。
-      const button = candidate && tooltipSource(candidate) ? candidate : null;
-      if (!button) {
-        if (!visible) { window.clearTimeout(timer); restoreTitle(); current = null; return; }
-        graceTimer = window.setTimeout(hide, LEAVE_GRACE_MS);
-        return;
-      }
-      window.clearTimeout(timer);
-      start(button);
+      const button = findTooltipButton(event.target instanceof Element ? (event.target as HTMLElement) : null);
+      if (!button || !enter(button)) leave();
     };
-    // 指针穿过 Electron 拖拽区时页面收不到事件,relatedTarget 为空;和掠过空白一样走宽限期,不立刻收起。
     const onPointerOut = (event: PointerEvent) => {
-      if (event.relatedTarget || !visible) return;
-      window.clearTimeout(graceTimer);
-      graceTimer = window.setTimeout(hide, LEAVE_GRACE_MS);
+      if (event.pointerType !== "touch" && !event.relatedTarget) leave();
     };
     const onFocusIn = (event: FocusEvent) => {
       const target = event.target instanceof HTMLElement ? event.target : null;
       if (!target?.matches(":focus-visible")) return;
       const button = findTooltipButton(target);
-      if (!button || button === current) return;
-      window.clearTimeout(timer);
-      start(button, true);
+      if (button) enter(button, true);
     };
     const onDismiss = () => { if (current) hide(); };
 

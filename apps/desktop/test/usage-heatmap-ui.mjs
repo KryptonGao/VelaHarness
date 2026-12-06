@@ -19,10 +19,82 @@ if (!process.versions.electron) {
       stdin: {
         contents: `
           import React from 'react';
+          import { flushSync } from 'react-dom';
           import { createRoot } from 'react-dom/client';
           import { ButtonTooltip } from './apps/desktop/src/renderer/components/ButtonTooltip';
           import { UsageReport } from './apps/desktop/src/renderer/components/usage/UsageView';
           import { AppLocaleProvider, setActiveLocale } from './apps/desktop/src/renderer/locale';
+
+          window.checkGlobalTooltipLeave = () => {
+            const fixture = document.createElement('div');
+            fixture.innerHTML = '<button title="First"></button><span></span><button title="Second"></button>' +
+              '<button title="Text action">Text action</button><button aria-expanded="false" title="Disclosure"></button>';
+            document.body.append(fixture);
+            const [first, blank, second, text, disclosure] = fixture.children;
+            const label = () => document.querySelector('.button-tooltip:popover-open .button-tooltip-label')?.textContent ?? null;
+            const move = (from, to) => flushSync(() => {
+              const dispatch = (target, type, relatedTarget) => target?.dispatchEvent(new PointerEvent(type, {
+                bubbles: true, pointerType: 'mouse', relatedTarget,
+              }));
+              dispatch(from, 'pointerout', to);
+              dispatch(to, 'pointerover', from);
+            });
+
+            const { setTimeout, clearTimeout } = window;
+            const dateNow = Date.now;
+            let now = dateNow();
+            let nextId = -1;
+            const timers = new Map();
+            window.setTimeout = (callback, delay = 0) => {
+              const id = nextId--;
+              timers.set(id, { at: now + delay, callback });
+              return id;
+            };
+            window.clearTimeout = id => id < 0 ? timers.delete(id) : clearTimeout(id);
+            Date.now = () => now;
+            const advance = ms => flushSync(() => {
+              now += ms;
+              for (const [id, { at, callback }] of timers) {
+                if (at > now) continue;
+                timers.delete(id);
+                callback();
+              }
+            });
+
+            try {
+              move(null, first);
+              advance(1100);
+              const initial = label();
+              move(first, blank);
+              advance(10);
+              move(blank, null);
+              advance(10);
+              const duringHandoffGap = label();
+              move(null, second);
+              const immediateHandoff = label();
+
+              move(second, blank);
+              advance(30);
+              move(blank, text);
+              advance(35);
+              move(text, disclosure);
+              advance(15);
+              const afterNonTargets = label();
+
+              advance(1100);
+              move(disclosure, first);
+              const beforeExit = { label: label(), title: first.getAttribute('title') };
+              move(first, null);
+              const titleOnExit = first.getAttribute('title');
+              advance(1100);
+              return { initial, duringHandoffGap, immediateHandoff, afterNonTargets, beforeExit, titleOnExit, afterExit: label() };
+            } finally {
+              window.setTimeout = setTimeout;
+              window.clearTimeout = clearTimeout;
+              Date.now = dateNow;
+              fixture.remove();
+            }
+          };
 
           const params = new URLSearchParams(location.search);
           const locale = params.get('locale') === 'en' ? 'en' : 'zh-CN';
@@ -210,6 +282,18 @@ if (!process.versions.electron) {
         // 6. Leaving the heatmap dismisses the tooltip
         win.webContents.sendInputEvent({ type: "mouseMove", x: 5, y: 5 });
         await until("!document.querySelector('.usage-heatmap-tooltip')");
+
+        if (locale === "en") {
+          assert.deepEqual(await evaluate("window.checkGlobalTooltipLeave()"), {
+            initial: "First",
+            duringHandoffGap: "First",
+            immediateHandoff: "Second",
+            afterNonTargets: null,
+            beforeExit: { label: null, title: null },
+            titleOnExit: "First",
+            afterExit: null,
+          });
+        }
 
         win.destroy();
       }
