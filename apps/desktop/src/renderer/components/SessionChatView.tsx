@@ -54,6 +54,7 @@ export const SessionChatView = memo(function SessionChatView({ messageStore, sum
   }, [props.state?.conversations, sessionId, stores]);
   const messages = useMessages(messageStore, sessionId);
   const thinkingSummaries = useThinkingSummaries({
+    messageStore,
     conversationId: props.state?.activeConversationId ?? null,
     messages,
     streaming: props.state?.session.status === "streaming",

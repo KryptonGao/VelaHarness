@@ -9,6 +9,10 @@ export class ThinkingCompletionTracker {
     messages: Map<string, { active: boolean; hasThinking: boolean }>;
   }>();
 
+  forget(conversationId: string): void {
+    this.conversations.delete(conversationId);
+  }
+
   observe(conversationId: string, messages: UiMessage[], streaming: boolean, enabled: boolean): UiMessage[] {
     const previous = this.conversations.get(conversationId);
     const activeId = streaming ? messages.findLast((message) => message.role === "assistant")?.id : undefined;

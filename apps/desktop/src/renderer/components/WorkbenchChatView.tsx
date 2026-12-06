@@ -1,9 +1,10 @@
-import { useContext, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import type { PreferencesApi } from "../hooks/usePreferences";
 import type { ProjectApi } from "../hooks/useProject";
 import { useModels } from "../hooks/useModels";
 import { useSession } from "../hooks/useSession";
 import { tr } from "../locale";
+import { createLogger } from "../logger";
 import { indexAgentHistory, mergeAgentRoster } from "../agent-roster";
 import { AgentDirectory } from "./AgentDirectory";
 import { AgentPane } from "./AgentPane";
@@ -13,6 +14,9 @@ import { RecipeActionsContext } from "./recipe-actions-context";
 import { RaceActionsContext } from "./race-actions-context";
 import { SessionChatView } from "./SessionChatView";
 import { Icon } from "./icons";
+
+const log = createLogger("workbench-chat");
+const visiblePanels = new Map<symbol, string>();
 
 /** 每个标签拥有独立会话与输入状态；隐藏标签时保持挂载以继续接收消息。 */
 export function WorkbenchChatView({ conversationId, visible, preferences, project, onRenameConversation, onNewTab, onShowDiff, onOpenWebLink }: {
@@ -25,7 +29,17 @@ export function WorkbenchChatView({ conversationId, visible, preferences, projec
   onShowDiff: (path?: string) => void;
   onOpenWebLink: (url: string) => boolean;
 }) {
-  const session = useSession(undefined, conversationId);
+  useEffect(() => {
+    if (!visible) return;
+    const key = Symbol();
+    const sync = () => {
+      void window.vela?.setPanelConversations?.([...visiblePanels.values()]).catch(error => log.error("could not update visible chats", error));
+    };
+    visiblePanels.set(key, conversationId);
+    sync();
+    return () => { visiblePanels.delete(key); sync(); };
+  }, [conversationId, visible]);
+  const session = useSession(undefined, conversationId, visible);
   const models = useModels(session.setAppState, conversationId);
   const recipeActions = useContext(RecipeActionsContext);
   const scopedRecipeActions = useMemo(() => recipeActions ? {

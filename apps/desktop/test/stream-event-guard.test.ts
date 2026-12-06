@@ -20,6 +20,15 @@ describe("preload 事件白名单", () => {
     assert.equal(isStreamEvent({ type: "assistant_end", conversationId: "c1", model: "m", provider: "p" }), true);
   });
 
+  it("forwards eviction and restoration only with an explicit scoped history", () => {
+    const event = { type: "session_history", conversationId: "chat" };
+    assert.ok(isStreamEvent({ ...event, messages: null }));
+    assert.ok(isStreamEvent({ ...event, messages: [] }));
+    assert.equal(isStreamEvent(event), false);
+    assert.equal(isStreamEvent({ ...event, messages: false }), false);
+    assert.equal(isStreamEvent({ type: "session_history", messages: null }), false);
+  });
+
   it("allows scoped background compaction updates and reset", () => {
     const event = { type: "async_compaction", conversationId: "c1" };
     for (const status of ["idle", "running", "ready", "waiting"]) {

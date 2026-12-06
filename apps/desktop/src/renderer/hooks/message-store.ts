@@ -16,6 +16,7 @@ export function createMessageStore(schedule: ScheduleFrame = scheduleFrame) {
   const snapshots = new Map<string, UiMessage[]>();
   const pending = new Map<string, UiMessage[]>();
   const listeners = new Map<string, Set<() => void>>();
+  const removalListeners = new Set<(conversationId: string) => void>();
   let cancelFrame: (() => void) | null = null;
   const flush = () => {
     cancelFrame?.();
@@ -44,6 +45,22 @@ export function createMessageStore(schedule: ScheduleFrame = scheduleFrame) {
     publish(scope: string, messages: UiMessage[]) {
       pending.set(scope, messages);
       if (!cancelFrame) cancelFrame = schedule(flush);
+    },
+    onRemoveConversation(listener: (conversationId: string) => void) {
+      removalListeners.add(listener);
+      return () => { removalListeners.delete(listener); };
+    },
+    removeConversation(conversationId: string) {
+      const prefix = `[${JSON.stringify(conversationId)},`;
+      const changed: string[] = [];
+      for (const scope of pending.keys()) if (scope.startsWith(prefix)) pending.delete(scope);
+      for (const scope of snapshots.keys()) {
+        if (!scope.startsWith(prefix)) continue;
+        snapshots.delete(scope);
+        changed.push(scope);
+      }
+      for (const scope of changed) for (const listener of listeners.get(scope) ?? []) listener();
+      for (const listener of removalListeners) listener(conversationId);
     },
     flush,
   };

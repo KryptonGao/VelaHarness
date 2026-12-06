@@ -244,6 +244,7 @@ function assistantModelMetadata(message: AgentMessage | undefined): { model?: st
 export type RuntimeEvent =
   | AsyncCompactionStreamEvent
   | TraceUpdate
+  | { type: "session_history"; conversationId: string; messages: TranscriptMessage[] | null; removed?: true }
   | { type: "status"; conversationId: string }
   | { type: "prompt_idle"; conversationId: string }
   | { type: "prompt_end"; conversationId: string; status: "responded" | "stopped" | "failed"; error?: string; planPending: boolean }
@@ -429,6 +430,10 @@ interface Conversation {
   recipeStageSideEffect?: RecipeStageSubmission["sideEffect"];
   id: string;
   session: AgentSession | null;
+  /** Set only when an idle live session has been released in this process. */
+  unloaded?: boolean;
+  unloading?: Promise<void>;
+  lastLaneStats?: RaceTokens | null;
   /** 新对话在登记时创建;恢复的对话在激活时通过 sessionFile 打开。 */
   sessionManager: SessionManager | null;
   sessionFile: string | null;
@@ -491,6 +496,8 @@ interface Conversation {
   contextLimit?: ContextLimitSettings;
 }
 
+const idleSessionLimit = 3;
+
 /**
  * 管理多个相互独立的对话:每个对话有自己的 Pi AgentSession(上下文互不影响),
  * 同一时刻只有一个激活对话接收 prompt;后台对话可以继续把流式输出跑完。
@@ -500,6 +507,9 @@ interface Conversation {
 export class AgentRuntime {
   private readonly conversations = new Map<string, Conversation>();
   private activeId: string | null = null;
+  private readonly loadedSessions = new Set<Conversation>();
+  private readonly panelConversations = new Map<object, ReadonlySet<string>>();
+  private trimScheduled = false;
   private directory: ModelDirectory | null = null;
   private readonly listeners = new Set<(event: RuntimeEvent) => void>();
   private readonly authListeners = new Set<(event: ModelAuthEvent) => void>();
@@ -763,7 +773,10 @@ export class AgentRuntime {
       }
       for (const entry of entries) this.options.backgroundShells?.killConversation(entry.id);
       await Promise.all(entries.map(entry => this.detachEntry(entry)));
-      for (const entry of entries) this.conversations.delete(entry.id);
+      for (const entry of entries) {
+        this.conversations.delete(entry.id);
+        this.emit({ type: "session_history", conversationId: entry.id, messages: null, removed: true });
+      }
       const count = this.store.remove(ids);
       const active = this.activeConversation();
       if (active) this.emitStatus(active);
@@ -861,7 +874,7 @@ export class AgentRuntime {
       if (!entry.session || entry.snapshot.status === "error") throw new Error(entry.snapshot.error ?? "无法创建配方对话");
       this.store.flushSync(true);
       if (run.trigger !== 'scheduled') {
-        this.activeId = entry.id;
+        this.activateEntry(entry);
         this.notifyActiveCwd(entry.snapshot.cwd, true, entry.worktree);
       }
       this.emitStatus(entry);
@@ -886,11 +899,13 @@ export class AgentRuntime {
     entry.recipeWorkflowActive = false;
     entry.recipeStageSideEffect = undefined;
     if (!this.disposed) this.applyActiveTools(entry);
+    this.scheduleSessionTrim();
   }
 
   /** The prompt result and evidence belong only to this invocation, never to later turns. */
   async submitRecipe(run: RecipeRun, stage?: RecipeStageSubmission): Promise<RecipeSubmitResult> {
     const entry = this.conversations.get(run.conversationId);
+    if (entry?.unloaded && entry.recipeRunId === run.id) await this.startInternal(entry);
     if (!entry?.session || entry.recipeRunId !== run.id) throw new Error("配方对话绑定不可用");
     if (stage) {
       const declared = run.recipeSnapshot.stages?.some(s => s.id === stage.id && s.sideEffect === stage.sideEffect);
@@ -1015,7 +1030,7 @@ export class AgentRuntime {
   /** 一条赛道累计计费 token：根会话加上所有子代理（子代理不计入根会话统计）。 */
   getLaneStats(conversationId: string): RaceTokens | null {
     const entry = this.conversations.get(conversationId);
-    if (!entry?.session) return null;
+    if (!entry?.session) return entry?.lastLaneStats ?? null;
     let stats;
     try { stats = entry.session.getSessionStats().tokens; } catch { return null; }
     const total: RaceTokens = { input: stats.input, output: stats.output, cacheRead: stats.cacheRead, total: stats.total };
@@ -1085,7 +1100,7 @@ export class AgentRuntime {
     if (entry.driving || session?.isStreaming || session?.isCompacting) return true;
     if (entry.pendingInstructions.length > 0) return true;
     if (session && (session.getSteeringMessages().length > 0 || session.getFollowUpMessages().length > 0)) return true;
-    if (entry.control?.list().some(agent => agent.kind !== "root" && isAgentBusy(agent.status))) return true;
+    if (entry.control?.hasPendingChildWork()) return true;
     if (this.rootNotices.has(entry.id) || (this.rootDeliveries.get(entry.id) ?? 0) > 0) return true;
     if (includeBackgroundShells && (this.options.backgroundShells?.list?.(entry.id) ?? []).some(shell => shell.status === "running")) return true;
     return false;
@@ -1240,13 +1255,14 @@ export class AgentRuntime {
     const entry = this.conversations.get(conversationId);
     if (!entry) throw new Error("对话不存在或已结束");
     managed?.signal?.throwIfAborted();
-    if (!entry.session) {
+    if (!entry.session || entry.unloaded || execution) {
       await this.exclusive(async () => {
-        await this.ready();
-        if (!entry.session) await this.startInternal(entry, execution ? this.executionSelection(await this.readyDirectory(), execution) : undefined);
+        if (!entry.session || entry.unloaded) {
+          await this.startInternal(entry, execution ? this.executionSelection(await this.readyDirectory(), execution) : undefined);
+        } else if (execution) {
+          await this.applyBackgroundSelection(entry, execution);
+        }
       });
-    } else if (execution) {
-      await this.exclusive(() => this.applyBackgroundSelection(entry, execution));
     }
     managed?.signal?.throwIfAborted();
     const running = Boolean(entry.driving || entry.session?.isStreaming);
@@ -1366,7 +1382,7 @@ export class AgentRuntime {
       const entry = this.conversations.get(id);
       if (!entry) throw new Error("对话不存在或已结束");
       await this.prepareConversationForDisplay(entry);
-      this.activeId = entry.id;
+      this.activateEntry(entry);
       this.notifyActiveCwd(entry.snapshot.cwd, entry.hasWorkspace, entry.worktree);
       this.emitStatus(entry);
       return this.getSnapshot();
@@ -1400,7 +1416,7 @@ export class AgentRuntime {
           .sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? null;
         if (fallback) {
           await this.prepareConversationForDisplay(fallback);
-          this.activeId = fallback.id;
+          this.activateEntry(fallback);
           this.touchEntry(fallback);
           this.notifyActiveCwd(fallback.snapshot.cwd, fallback.hasWorkspace, fallback.worktree);
           this.emitStatus(fallback);
@@ -1650,6 +1666,7 @@ export class AgentRuntime {
     recipeToken?: symbol,
   ): Promise<void> {
     const entry = this.conversations.get(conversationId);
+    if (entry?.unloaded) await this.startInternal(entry);
     if (!entry?.session) throw new Error("对话不存在或已结束");
     if (entry.recipeWorkflowActive && recipeToken !== recipePromptToken) throw new Error("配方阶段正在执行或等待审批，请使用阶段操作，或先停止任务");
     const resolvedText = recipeToken === recipePromptToken ? text : this.resolveCustomCommandPrompt(entry, text);
@@ -1942,7 +1959,7 @@ export class AgentRuntime {
       if (existing.length > 0) {
         const entry = existing[0];
         await this.prepareConversationForDisplay(entry);
-        this.activeId = entry.id;
+        this.activateEntry(entry);
         this.notifyActiveCwd(cwd, entry.hasWorkspace, entry.worktree);
         this.emitStatus(entry);
         return this.getSnapshot();
@@ -2425,9 +2442,11 @@ export class AgentRuntime {
   /** 恢复界面消息列表(应用重启后渲染层桶是空的,从会话文件重建)。 */
   getMessages(conversationId: string, { includeDelegatedEdits = false } = {}): TranscriptMessage[] {
     const entry = this.conversations.get(conversationId);
-    const session = entry?.session ?? null;
-    if (!session || !entry) return [];
-    const manager = session.sessionManager;
+    if (!entry) return [];
+    const session = entry.session;
+    const manager = session?.sessionManager ?? (entry.unloaded && entry.sessionFile && existsSync(entry.sessionFile)
+      ? SessionManager.open(entry.sessionFile, this.sessionDir(), entry.snapshot.cwd) : null);
+    if (!manager) return [];
     const messages = this.decorateMcpTranscript(entry.id, session, transcriptFromProjection(manager.buildSessionProjection(), entry.plans, readTurnTimings(manager.getBranch())));
     if (includeDelegatedEdits) {
       attachDelegatedEdits(messages, entry.storedAgents, agentId => this.getAgentMessages(conversationId, agentId, "owned"));
@@ -2650,6 +2669,7 @@ export class AgentRuntime {
   getAgentMessages(conversationId: string, agentId: string, scope?: "owned"): TranscriptMessage[] {
     const entry = this.conversations.get(conversationId);
     if (!entry) return [];
+    if (!scope && agentId === entry.id && !entry.session) return this.getMessages(conversationId);
     const session = agentId === entry.id ? entry.session : entry.control?.getSession(agentId) ?? null;
     const stored = entry.storedAgents.find((agent) => agent.id === agentId);
     if (scope === "owned") {
@@ -3032,7 +3052,10 @@ export class AgentRuntime {
             else session.setActiveToolsByName(this.mcpActiveTools(session, bridge.options.nativeTools()));
             this.emitMcp(bridge);
           } catch { /* Preserve pending state so settings and the next idle poll can retry. */ }
-          finally { this.mcpReloading.delete(session); }
+          finally {
+            this.mcpReloading.delete(session);
+            this.scheduleSessionTrim();
+          }
         })();
         this.mcpReloading.set(session, loading);
       }
@@ -3130,6 +3153,7 @@ export class AgentRuntime {
     this.agentToolArgs.clear();
     this.memoryLoads.clear();
     this.activeId = null;
+    this.panelConversations.clear();
     this.store.flushSync();
     return Promise.allSettled(closing).then(() => { this.traces.dispose(); });
   }
@@ -3297,6 +3321,71 @@ export class AgentRuntime {
     return this.activeId ? this.conversations.get(this.activeId) ?? null : null;
   }
 
+  private activateEntry(entry: Conversation): void {
+    this.activeId = entry.id;
+    if (entry.session) this.touchLoadedSession(entry);
+  }
+
+  /** Visible workbench chats can accept input independently of the main selection. */
+  async setPanelConversations(owner: object, ids: readonly string[]): Promise<void> {
+    if (this.disposed) return;
+    const pinned = new Set(ids);
+    if (pinned.size) this.panelConversations.set(owner, pinned);
+    else this.panelConversations.delete(owner);
+    this.scheduleSessionTrim();
+    if (!pinned.size) return;
+    await this.exclusive(async () => {
+      await this.ready();
+      for (const id of pinned) {
+        if (this.disposed || this.panelConversations.get(owner) !== pinned) return;
+        const entry = this.conversations.get(id);
+        if (entry?.session) this.touchLoadedSession(entry);
+        else if (entry) await this.startInternal(entry);
+      }
+    });
+  }
+
+  private touchLoadedSession(entry: Conversation): void {
+    this.loadedSessions.delete(entry);
+    this.loadedSessions.add(entry);
+    this.scheduleSessionTrim();
+  }
+
+  private scheduleSessionTrim(): void {
+    const keep = idleSessionLimit + (this.activeConversation()?.session ? 1 : 0);
+    if (this.disposed || this.trimScheduled || this.loadedSessions.size <= keep) return;
+    this.trimScheduled = true;
+    setImmediate(() => {
+      void this.exclusive(async () => {
+        this.trimScheduled = false;
+        if (!this.disposed) await this.trimIdleSessions();
+      }).catch(error => log.warn("idle session cleanup failed", error));
+    });
+  }
+
+  private async trimIdleSessions(): Promise<void> {
+    let idle = 0;
+    // Check eligibility immediately before detaching. Background work may start while another session closes.
+    for (const entry of [...this.loadedSessions].reverse()) {
+      const session = entry.session;
+      if (!session || entry.id === this.activeId || this.sessionStarting.has(entry.id) ||
+          entry.backgroundExecution || this.isResident(entry.id) || entry.recipeWorkflowActive || (entry.budget && !entry.budget.ended) ||
+          [...this.panelConversations.values()].some(ids => ids.has(entry.id)) ||
+          session.isRetrying || this.mcpReloading.has(session) || this.conversationBusy(entry, true)) continue;
+      const compaction = entry.asyncCompaction?.update?.status;
+      if (compaction && compaction !== "idle") continue;
+      if (++idle <= idleSessionLimit || !entry.sessionFile || !existsSync(entry.sessionFile)) continue;
+      entry.unloaded = true;
+      if (entry.scheduledTaskConversation) entry.lastLaneStats = this.getLaneStats(entry.id);
+      this.emit({ type: "session_history", conversationId: entry.id, messages: null });
+      entry.promptAssembly = undefined;
+      entry.sessionManager = null;
+      entry.unloading = this.detachEntry(entry);
+      try { await entry.unloading; }
+      finally { entry.unloading = undefined; }
+    }
+  }
+
   private async addChatEntry(cwd: string, options: ChatEntryOptions): Promise<Conversation> {
     await this.rememberSelection();
     const { subagentCodexSpeed } = this.conversationSelection(await this.readyDirectory());
@@ -3359,7 +3448,7 @@ export class AgentRuntime {
       agentMutationsSeen: new Set(options.storedAgents?.filter(agent => agent.mutated).map(agent => agent.id)),
     };
     this.conversations.set(entry.id, entry);
-    if (options.activate !== false) this.activeId = entry.id;
+    if (options.activate !== false) this.activateEntry(entry);
     this.persistEntry(entry);
     // 新对话是用户明确创建的状态,不等防抖窗口,立刻同步落盘。
     this.store.flushSync(Boolean(options.reservedId));
@@ -3378,6 +3467,7 @@ export class AgentRuntime {
   }
 
   private async startInternalOnce(entry: Conversation, selection?: ConversationSelection): Promise<SessionSnapshot> {
+    if (entry.unloading) await entry.unloading;
     this.patchEntry(entry, { status: "starting", error: null });
     try {
       const directory = await this.readyDirectory();
@@ -3387,6 +3477,11 @@ export class AgentRuntime {
           ? SessionManager.open(entry.sessionFile, this.sessionDir(), cwd)
           : createPersistedSession(cwd, this.sessionDir()));
       const recipeModel = entry.recipeExecution ? directory.runtime.getModel(entry.recipeExecution.model.provider, entry.recipeExecution.model.id) : undefined;
+      if (entry.unloaded && !selection) {
+        const { modelProvider, modelId, modelReady, thinkingLevel, codexSpeed } = entry.snapshot;
+        const selected = modelReady && modelProvider && modelId ? directory.runtime.getModel(modelProvider, modelId) : undefined;
+        selection = { model: selected && directory.isAvailable(selected) ? selected : undefined, thinkingLevel, codexSpeed };
+      }
       const { model: chosen, thinkingLevel, codexSpeed }: ConversationSelection = selection ?? (entry.recipeExecution ? {
         // History remains readable when its original model/account is unavailable.
         model: recipeModel && directory.isAvailable(recipeModel) ? recipeModel : undefined,
@@ -3606,6 +3701,11 @@ export class AgentRuntime {
       entry.control = control;
       await session.bindExtensions({ onError: event => { log.debug("extension error", event.event); } });
       if (this.disposed) { await this.closeSession(session); await control.dispose(); throw new Error("Vela runtime has closed"); }
+      if (entry.unloaded) {
+        // Seed the renderer before a background prompt can append its first live message.
+        this.emit({ type: "session_history", conversationId: entry.id, messages: this.getMessages(entry.id, { includeDelegatedEdits: true }) });
+        entry.unloaded = false;
+      }
       control.registerRoot(session);
       entry.skillsRevision = this.skills.revision;
       this.syncFromSession(entry);
@@ -3659,8 +3759,9 @@ export class AgentRuntime {
 
   private async prepareConversationForDisplay(entry: Conversation): Promise<void> {
     if (!entry.session) {
+      const unloaded = entry.unloaded;
       await this.startInternal(entry);
-      return;
+      if (!unloaded || !entry.session) return;
     }
     // Navigation must not change a running turn or an explicitly managed execution.
     if (this.activeId === entry.id || entry.driving || entry.session.isStreaming || entry.recipeExecution ||
@@ -3741,6 +3842,7 @@ export class AgentRuntime {
     sessionManager: SessionManager,
   ): void {
     entry.session = session;
+    this.touchLoadedSession(entry);
     entry.sessionManager = sessionManager;
     entry.sessionFile = sessionManager.getSessionFile() ?? entry.sessionFile;
     entry.unsubscribe = subscribeTracedSession(
@@ -3750,6 +3852,7 @@ export class AgentRuntime {
   }
 
   private async detachEntry(entry: Conversation): Promise<void> {
+    this.loadedSessions.delete(entry);
     this.hooks.cancel(entry.id);
     this.hookFailures.delete(entry.id);
     const summarySettled = entry.asyncCompaction?.close();
@@ -4265,6 +4368,7 @@ export class AgentRuntime {
   }
 
   private emitStatus(entry: Conversation): void {
+    if (entry.snapshot.status === "ready") this.scheduleSessionTrim();
     this.emit({ type: "status", conversationId: entry.id });
   }
 
@@ -4311,6 +4415,9 @@ export class AgentRuntime {
 
   private emit(event: RuntimeEvent): void {
     this.touch();
+    if (event.type === "prompt_idle" || event.type === "agents" || event.type === "background_shells" || event.type === "async_compaction") {
+      this.scheduleSessionTrim();
+    }
     if (event.type === "trace") event = this.redactTraceForConversation(event.conversationId, event);
     for (const listener of this.listeners) listener(event);
   }
@@ -4825,6 +4932,7 @@ export class AgentRuntime {
       const left = (this.rootDeliveries.get(entry.id) ?? 1) - 1;
       if (left > 0) this.rootDeliveries.set(entry.id, left);
       else this.rootDeliveries.delete(entry.id);
+      this.scheduleSessionTrim();
       this.touch();
     });
   }
@@ -5341,6 +5449,7 @@ export class AgentRuntime {
     // 任务正常结束：不再计时。没到上限的状态提示随任务一起收起。
     this.endTaskBudget(entry);
     if (entry.snapshot.taskBudget && !task.exhausted) this.patchEntry(entry, { taskBudget: null });
+    this.scheduleSessionTrim();
   }
 
   /** 评估当前任务用量：接近上限时更新提示，到达上限后停止整棵 agent 树。 */

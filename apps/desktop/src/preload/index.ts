@@ -475,6 +475,7 @@ const api: VelaApi = {
   compactConversation: (conversationId, instructions) =>
     ipcRenderer.invoke(IpcChannel.sessionCompact, conversationId ?? null, instructions ?? null) as Promise<{ error: string | null }>,
   createConversation: (cwd, options) => ipcRenderer.invoke(IpcChannel.sessionCreate, cwd, options) as Promise<AppState>,
+  setPanelConversations: ids => ipcRenderer.invoke(IpcChannel.sessionPanels, ids),
   switchConversation: (id: string) =>
     ipcRenderer.invoke(IpcChannel.sessionSwitch, id) as Promise<AppState>,
   renameConversation: (id: string, title: string) =>

@@ -46,6 +46,78 @@ describe("conversation persistence", () => {
     assert.deepEqual(lastSentModel(manager), { provider: "legacy", modelId: "shared" });
   });
 
+  it("bounds idle sessions while retaining the selection, visible panels and background work", { timeout: 15000 }, async t => {
+    const root = await mkdtemp(join(tmpdir(), "vela-session-cache-"));
+    const running = new Set<string>();
+    let shellChanged: (id: string) => void = () => {};
+    const runtime = new AgentRuntime({
+      cwd: root, agentDir: root, modelDirectory: { configDir: root, refreshCatalogOnStart: false },
+      backgroundShells: {
+        subscribe: () => () => {}, killConversation: () => {},
+        subscribeChanges(listener) { shellChanged = listener; return () => {}; },
+        list: id => running.has(id) ? [{ id: "shell", command: "build", status: "running", exitCode: null, startedAt: 1, endedAt: null }] : [],
+      },
+    });
+    t.after(async () => { await runtime.dispose(); await rm(root, { recursive: true, force: true }); });
+    const entries = (runtime as unknown as { conversations: Map<string, {
+      session: object | null; sessionManager: SessionManager | null; promptAssembly?: object;
+    }> }).conversations;
+    const create = async () => (await runtime.createConversation(root)).id!;
+    const panel = await create(), background = await create(), first = await create();
+    await runtime.addModel({ providerId: "cache-fixture", providerName: "Fixture", modelId: "chat-model", modelName: "Chat model",
+      api: "openai-completions", baseUrl: "http://127.0.0.1:1/v1", apiKey: "fixture", reasoning: true, contextWindow: 32768, maxTokens: 4096 });
+    await runtime.selectModel("cache-fixture", "chat-model", first);
+    await runtime.setThinkingLevel("high", first);
+    const owner = {};
+    await runtime.setPanelConversations(owner, [panel]);
+    running.add(background);
+    entries.get(first)!.sessionManager!.appendMessage({ role: "user", content: "saved original", timestamp: 1 });
+    await runtime.setMode(first, "plan");
+    const saved = runtime.getMessages(first);
+    const waitForUnload = (id: string) => new Promise<void>(resolve => {
+      const stop = runtime.subscribe(event => {
+        if (event.type !== "session_history" || event.conversationId !== id || event.messages !== null) return;
+        stop();
+        resolve();
+      });
+    });
+    const evicted = waitForUnload(first);
+    const recent = [];
+    for (let i = 0; i < 4; i++) recent.push(await create());
+    await evicted;
+    assert.equal(entries.get(first)?.session, null);
+    assert.equal(entries.get(first)?.sessionManager, null);
+    assert.equal(entries.get(first)?.promptAssembly, undefined);
+    assert.ok(entries.get(panel)?.session);
+    assert.ok(entries.get(background)?.session);
+    assert.ok(recent.every(id => entries.get(id)?.session));
+    assert.deepEqual(runtime.getMessages(first).map(m => m.entryId), saved.map(m => m.entryId));
+    assert.equal(entries.get(first)?.sessionManager, null, "reading history must not pin the SDK manager");
+
+    // Revisiting a warm chat changes eviction order. The oldest untouched chat goes next.
+    await runtime.switchConversation(recent[0]!);
+    const nextEvicted = waitForUnload(recent[1]!);
+    const state = await runtime.switchConversation(first);
+    await nextEvicted;
+    assert.equal(state.id, first);
+    assert.equal(state.mode, "plan");
+    assert.equal(state.modelId, "chat-model");
+    assert.equal(state.thinkingLevel, "high");
+    assert.equal(runtime.getMessages(first)[0]?.text, "saved original");
+    assert.ok(entries.get(recent[0]!)?.session);
+    const closedPanel = waitForUnload(panel);
+    await runtime.setPanelConversations(owner, []);
+    await closedPanel;
+    const finishedShell = waitForUnload(background);
+    running.delete(background);
+    shellChanged(background);
+    await finishedShell;
+    assert.equal([...entries.values()].filter(entry => entry.session).length, 4);
+    await runtime.setPanelConversations(owner, [panel]);
+    assert.ok(entries.get(panel)?.session);
+    assert.equal(runtime.activeConversationId, first);
+  });
+
   it("uses the configured new-chat fallback when a historical model is unavailable", async t => {
     const { root } = await fixture(t);
     const options = { cwd: root, agentDir: root, modelDirectory: { configDir: root, refreshCatalogOnStart: false } };

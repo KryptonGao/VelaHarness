@@ -32,6 +32,9 @@ export function isStreamEvent(value: unknown): value is AgentStreamEvent {
   if (type === "async_compaction") {
     return typeof value.conversationId === "string" && isAsyncCompactionUpdate(value.asyncCompaction);
   }
+  if (type === "session_history") {
+    return typeof value.conversationId === "string" && (value.messages === null || Array.isArray(value.messages));
+  }
   if (type === "user_message") {
     return typeof value.conversationId === "string" && typeof value.text === "string";
   }

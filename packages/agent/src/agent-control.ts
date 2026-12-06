@@ -252,6 +252,14 @@ export class AgentControl {
     return false;
   }
 
+  /** Includes children awaiting a concurrency slot or paused with queued input. */
+  hasPendingChildWork(): boolean {
+    for (const agent of this.agents.values()) {
+      if (agent.info.kind !== "root" && (agent.processing || agent.queue.length || isAgentBusy(agent.info.status))) return true;
+    }
+    return false;
+  }
+
   /** 当前整棵树的快照；界面增量更新和测试都用它。 */
   list(): AgentInfo[] {
     return this.snapshot();

@@ -36,6 +36,13 @@ import { didCompleteTask, noSound, streamNotificationSound, type NotifySound } f
 
 const emptyShells: BackgroundShellItem[] = [];
 
+function withoutConversation<T>(current: Record<string, T>, id: string): Record<string, T> {
+  if (!(id in current)) return current;
+  const next = { ...current };
+  delete next[id];
+  return next;
+}
+
 export interface UiMessage {
   /** SDK identity for matching an agent stream to its persisted message/request. */
   sourceTimestamp?: number;
@@ -76,16 +83,18 @@ export type MessageBuckets = Record<string, UiMessage[]>;
 /** conversationId -> agentId -> 子代理自己的消息流，供右侧 Agent Pane 渲染。 */
 export type AgentMessageBuckets = Record<string, Record<string, UiMessage[]>>;
 
-type StreamUpdate = Exclude<AgentStreamEvent, { type: "state" | "trace" | "async_compaction" }>;
+type StreamUpdate = Exclude<AgentStreamEvent, { type: "state" | "trace" | "async_compaction" | "session_history" }>;
 type RewindResult = { state: AppState; messages: TranscriptMessage[] };
 // 主区和 Panel 可以同时查看同一对话；本地发送与回退也须同步，后端流由各视图自行订阅。
 const transcriptListeners = new Set<(source: MessageStore, id: string, messages: UiMessage[], rewind?: RewindResult) => void>();
 
 /** fixedConversationId 用于始终绑定同一对话的面板；宿主以该 ID 作为组件 key。 */
-export function useSession(notify: NotifySound = noSound, fixedConversationId?: string) {
+export function useSession(notify: NotifySound = noSound, fixedConversationId?: string, visible = true) {
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
   const [state, setRawState] = useState<AppState | null>(null);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
   const scopeRef = useRef(fixedConversationId);
   scopeRef.current = fixedConversationId;
   const stateRequest = useRef(0);
@@ -125,7 +134,8 @@ export function useSession(notify: NotifySound = noSound, fixedConversationId?: 
   const activeConversationId = state?.activeConversationId ?? null;
   const activeIdRef = useRef<string | null>(null);
   const bucketsRef = useRef<MessageBuckets>({});
-  const transcriptVersions = useRef<Record<string, number>>({});
+  // Replace the token on eviction or rewind so an older asynchronous read cannot put its history back.
+  const transcriptVersions = useRef<Record<string, { unloaded: boolean }>>({});
   const agentBucketsRef = useRef<AgentMessageBuckets>({});
   const questionsRef = useRef<Record<string, AskUserQuestionRequest>>({});
   const statusesRef = useRef<Record<string, AppState["session"]["status"]>>({});
@@ -186,8 +196,9 @@ export function useSession(notify: NotifySound = noSound, fixedConversationId?: 
   /** 从主进程读取对话完整历史;本地已有消息(可能正在流式)时不覆盖。 */
   const loadTranscript = useCallback(async (id: string) => {
     const api = window.vela;
-    if (!api || bucketsRef.current[id]?.length) return;
+    if (!api || !visibleRef.current || bucketsRef.current[id]?.length) return;
     const version = transcriptVersions.current[id];
+    if (version?.unloaded) return;
     try {
       const transcript = await api.getMessages(id);
       if (version !== transcriptVersions.current[id]) return;
@@ -206,14 +217,19 @@ export function useSession(notify: NotifySound = noSound, fixedConversationId?: 
     }
   }, [setBuckets]);
 
+  useEffect(() => {
+    if (visible && fixedConversationId) void loadTranscript(fixedConversationId);
+  }, [fixedConversationId, loadTranscript, visible]);
+
   /** 从主进程读取某个子代理的消息历史;已回填过则跳过,实时流先到时历史排在它前面。 */
   const loadAgentMessages = useCallback(async (conversationId: string, agentId: string) => {
     const api = window.vela;
     if (!api) return;
     if (hasAgentHistory(agentBucketsRef.current[conversationId]?.[agentId])) return;
+    const version = transcriptVersions.current[conversationId];
     try {
       const transcript = await api.getAgentMessages(conversationId, agentId);
-      if (transcript.length === 0) return;
+      if (version !== transcriptVersions.current[conversationId] || transcript.length === 0) return;
       setAgentBuckets((current) => {
         const merged = mergeAgentHistory(current[conversationId]?.[agentId], transcript.map(toUiMessage));
         if (!merged) return current;
@@ -236,8 +252,9 @@ export function useSession(notify: NotifySound = noSound, fixedConversationId?: 
     let receivedStateEvent = false;
     const acceptState = (next: AppState) => {
       const id = next.activeConversationId;
-      if (id && next.agents) setAgents((current) => withAgents(current, id, sanitizeAgents(next.agents!)));
-      if (id && next.backgroundShells) setBackgroundShells((current) => ({ ...current, [id]: next.backgroundShells! }));
+      const scoped = !fixedConversationId || fixedConversationId === id;
+      if (scoped && id && next.agents) setAgents((current) => withAgents(current, id, sanitizeAgents(next.agents!)));
+      if (scoped && id && next.backgroundShells) setBackgroundShells((current) => ({ ...current, [id]: next.backgroundShells! }));
       let completedStream = false;
       // 后台对话也需要记录完成时间，否则切回时会把离开的时间算进用时。
       for (const conversation of next.conversations) {
@@ -278,8 +295,8 @@ export function useSession(notify: NotifySound = noSound, fixedConversationId?: 
     };
 
     void api.getState(fixedConversationId).then((next) => {
-      if (!active) return;
-      if (!receivedStateEvent) acceptState(next);
+      if (!active || receivedStateEvent) return;
+      acceptState(next);
       // 应用重启后界面消息桶是空的,从持久化会话恢复当前对话的历史。
       if (next.activeConversationId) void loadTranscript(next.activeConversationId);
     });
@@ -289,6 +306,27 @@ export function useSession(notify: NotifySound = noSound, fixedConversationId?: 
       const sound = streamNotificationSound(event);
       if (sound) notifyRef.current(sound);
       if (event.type === "trace") return;
+      if (event.type === "session_history") {
+        const id = event.conversationId;
+        if (event.messages) {
+          const version = transcriptVersions.current[id];
+          if (version) version.unloaded = false;
+          const history = event.messages.map(toUiMessage);
+          setBuckets(current => ({ ...current, [id]: history }));
+          setAgentHistory(current => ({ ...current, [id]: history }));
+        } else {
+          transcriptVersions.current[id] = { unloaded: !event.removed };
+          bucketsRef.current = withoutConversation(bucketsRef.current, id);
+          messageStore.removeConversation(id);
+          agentBucketsRef.current = withoutConversation(agentBucketsRef.current, id);
+          delegatedEdits.clear(id);
+          setAgentHistory(current => withoutConversation(current, id));
+          setAgents(current => withoutConversation(current, id));
+          setBackgroundShells(current => withoutConversation(current, id));
+          setPlanDrafts(current => withoutConversation(current, id));
+        }
+        return;
+      }
       if (event.type === "state") {
         receivedStateEvent = true;
         acceptState(event.state);
@@ -372,7 +410,7 @@ export function useSession(notify: NotifySound = noSound, fixedConversationId?: 
       unsubscribeQuestions();
       messageStore.flush();
     };
-  }, [applyAgentEvent, fixedConversationId, loadTranscript, messageStore, reportSendError, setBuckets, setState]);
+  }, [applyAgentEvent, delegatedEdits, fixedConversationId, loadTranscript, messageStore, reportSendError, setBuckets, setState]);
 
   /**
    * 返回 false 表示这条消息没有留下(没进对话、也没进排队),输入框据此把文字和附件放回去。
@@ -522,7 +560,9 @@ export function useSession(notify: NotifySound = noSound, fixedConversationId?: 
     const loaded = bucketsRef.current[id];
     if (!api || !loaded?.length || loaded.some(message => message.entryId)) return;
     try {
+      const version = transcriptVersions.current[id];
       const saved = await api.getMessages(id);
+      if (version !== transcriptVersions.current[id]) return;
       setBuckets(current => {
         const list = current[id];
         if (!list) return current;
@@ -607,7 +647,7 @@ export function useSession(notify: NotifySound = noSound, fixedConversationId?: 
   /** 回退后用主进程返回的历史替换本地消息与子代理状态。 */
   const acceptRewind = useCallback((id: string, result: RewindResult) => {
     delegatedEdits.clear(id);
-    transcriptVersions.current[id] = (transcriptVersions.current[id] ?? 0) + 1;
+    transcriptVersions.current[id] = { unloaded: false };
     setState(result.state);
     const history = result.messages.map(toUiMessage);
     setBuckets(current => ({ ...current, [id]: history }));
@@ -626,7 +666,7 @@ export function useSession(notify: NotifySound = noSound, fixedConversationId?: 
       if (source === messageStore || (fixedConversationId && fixedConversationId !== id)) return;
       if (rewind) acceptRewind(id, rewind);
       else {
-        transcriptVersions.current[id] = (transcriptVersions.current[id] ?? 0) + 1;
+        transcriptVersions.current[id] = { unloaded: false };
         setBuckets(current => ({ ...current, [id]: messages }));
       }
     };

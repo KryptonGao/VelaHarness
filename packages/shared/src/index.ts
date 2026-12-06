@@ -103,6 +103,7 @@ export const IpcChannel = {
   abort: "session:abort",
   sessionCreate: "session:create",
   sessionSwitch: "session:switch",
+  sessionPanels: "session:panels",
   sessionArchive: "session:archive",
   sessionRename: "session:rename",
   sessionUnarchive: "session:unarchive",
@@ -1334,6 +1335,7 @@ export type AgentStreamEvent =
   | TraceUpdate
   | AsyncCompactionStreamEvent
   | { type: "state"; state: AppState }
+  | { type: "session_history"; conversationId: string; messages: TranscriptMessage[] | null; removed?: true }
   | { type: "text_delta"; conversationId: string; delta: string }
   | { type: "thinking_delta"; conversationId: string; delta: string }
   /** agent 循环每一步都是一条独立的 assistant 消息;该事件标记一条新消息开始,渲染层据此另起一块。 */
@@ -3378,6 +3380,7 @@ export interface VelaApi extends McpApi, PluginApi, HooksApi {
   /** 新建对话；activate 为 false 时返回新对话状态，保留主聊天与工作区。 */
   createConversation(cwd?: string, options?: { activate?: boolean }): Promise<AppState>;
   switchConversation(id: string): Promise<AppState>;
+  setPanelConversations(ids: string[]): Promise<void>;
   /** 手动名称持久化，并优先于自动标题。 */
   renameConversation(id: string, title: string): Promise<AppState>;
   /** 归档一个对话;侧边栏不再显示,历史保留,可在设置的归档列表里搜索恢复。 */

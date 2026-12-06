@@ -11,6 +11,7 @@ import {
 import { readThinkingSummaries, thinkingSummariesStorageKey } from "../thinking-summary-storage";
 import type { ThinkingSummaryStyle } from "./usePreferences";
 import type { UiMessage } from "./useSession";
+import type { MessageStore } from "./message-store";
 import { createLogger } from "../logger";
 
 const log = createLogger("thinking-summary");
@@ -38,9 +39,10 @@ function writeStoredSummaries(records: Record<string, ThinkingSummaryState>) {
   }
 }
 
-export function useThinkingSummaries({ conversationId, messages, streaming, modelReady, enabled, style = "inline", locale, model = null }: {
+export function useThinkingSummaries({ conversationId, messages, messageStore, streaming, modelReady, enabled, style = "inline", locale, model = null }: {
   conversationId: string | null;
   messages: UiMessage[];
+  messageStore?: MessageStore;
   streaming: boolean;
   modelReady: boolean;
   enabled: boolean;
@@ -51,7 +53,8 @@ export function useThinkingSummaries({ conversationId, messages, streaming, mode
   const [records, setRecords] = useState<Record<string, ThinkingSummaryState>>(readStoredSummaries);
   const recordsRef = useRef(records);
   // 同一段思考内容只算一次哈希;流式增长后文本变化再重算。
-  const digests = useRef(new Map<string, { text: string; digest: string }>());
+  // Drop the original thinking text when the view switches chats or its history is evicted.
+  const digests = useMemo(() => new Map<string, { text: string; digest: string }>(), [conversationId]);
   const tracker = useRef(new ThinkingCompletionTracker());
   const mounted = useRef(true);
 
@@ -60,14 +63,18 @@ export function useThinkingSummaries({ conversationId, messages, streaming, mode
     return () => { mounted.current = false; };
   }, []);
 
+  useEffect(() => messageStore?.onRemoveConversation(id => {
+    tracker.current.forget(id);
+    if (id === conversationId) digests.clear();
+  }), [messageStore, conversationId, digests]);
+
   const digestFor = useCallback((messageId: string, text: string) => {
-    const scope = `${conversationId ?? ""}\u0000${messageId}`;
-    const cached = digests.current.get(scope);
+    const cached = digests.get(messageId);
     if (cached?.text === text) return cached.digest;
     const digest = thinkingDigest(text);
-    digests.current.set(scope, { text, digest });
+    digests.set(messageId, { text, digest });
     return digest;
-  }, [conversationId]);
+  }, [digests]);
 
   const request = useCallback((messageId: string, text: string) => {
     const api = window.vela;

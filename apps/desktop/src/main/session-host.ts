@@ -182,6 +182,20 @@ export class SessionHost {
       if (!activate && !snapshot.id) throw new Error(snapshot.error || "新建对话失败");
       return this.currentState(activate ? undefined : snapshot.id ?? undefined);
     });
+    const panelOwners = new WeakSet<Electron.WebContents>();
+    ipcMain.handle(IpcChannel.sessionPanels, (event, rawIds: unknown) => {
+      if (!Array.isArray(rawIds)) throw new Error("Invalid chat panels");
+      const ids = rawIds.map(id => parseConversationId(id, "对话"));
+      const owner = event.sender;
+      if (!panelOwners.has(owner)) {
+        panelOwners.add(owner);
+        const release = () => { void this.runtime.setPanelConversations(owner, []); };
+        owner.on("did-navigate", release);
+        owner.on("render-process-gone", release);
+        owner.once("destroyed", release);
+      }
+      return this.runtime.setPanelConversations(owner, ids);
+    });
     ipcMain.handle(IpcChannel.sessionSwitch, async (_event, rawId: unknown) => {
       await this.runtime.switchConversation(parseConversationId(rawId, "对话"));
       return this.currentState();

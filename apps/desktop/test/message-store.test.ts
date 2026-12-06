@@ -68,6 +68,29 @@ describe("scoped message publication", () => {
     assert.equal(notified, 1);
   });
 
+  it("drops both published and pending history without disturbing other scopes", () => {
+    const { store, tick } = setup();
+    const main = messageScope("old");
+    const child = messageScope("old", "child");
+    const active = messageScope("active");
+    store.publish(main, reply("old history"));
+    tick();
+    let notified = 0;
+    store.subscribe(main, () => { notified++; });
+    store.publish(main, reply("pending update"));
+    store.publish(child, reply("pending child"));
+    store.publish(active, reply("active history"));
+    store.removeConversation("old");
+    tick();
+    assert.equal(store.getSnapshot(main), emptyMessages);
+    assert.equal(store.getSnapshot(child), emptyMessages);
+    assert.equal(store.getSnapshot(active)[0]?.text, "active history");
+    assert.equal(notified, 1);
+    store.publish(main, reply("restored history"));
+    tick();
+    assert.equal(notified, 2);
+  });
+
   it("retains hidden output without listeners, supports rewind and remount", () => {
     const { store, tick } = setup();
     const scope = messageScope("c", "a");
