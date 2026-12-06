@@ -1,119 +1,134 @@
 {
-  "version": "1.3.8",
+  "version": "1.3.9",
   "locales": {
     "en": {
-      "summary": "Browser Use handles more end-to-end web tasks, workspaces can be reordered in the sidebar, and the agent can queue or interrupt messages to running subagents.",
+      "summary": "Organize workspaces into custom sections, follow GPT runs in grouped logs, and browse images and tables in larger previews.",
       "highlights": [
         {
-          "title": "More capable Browser Use",
-          "body": "Agents can size each tab’s viewport, capture full-page screenshots, answer dialogs, read downloads, and inspect network and rendering performance."
+          "title": "Custom workspace sections",
+          "body": "Create named sections in the sidebar and drag workspaces between them to group related projects."
         },
         {
-          "title": "Reorder workspaces",
-          "body": "Drag workspaces in the sidebar, or use the move buttons on the workspace hover card. The order is kept after restarting."
+          "title": "Grouped GPT run logs",
+          "body": "Follow each stage of a GPT run in the conversation and expand tool calls to inspect their details."
         },
         {
-          "title": "Queue or interrupt subagents",
-          "body": "Messages to a running subagent can wait until its current work finishes or interrupt its current turn."
+          "title": "Full-screen images and larger tables",
+          "body": "Open images from a reply in a full-screen gallery and expand tables for a closer look."
+        },
+        {
+          "title": "Choose which project instructions load",
+          "body": "Choose AGENTS.md, CLAUDE.md, both, or automatic selection in Settings. You can also turn off automatic loading."
         }
       ],
       "improvements": [
-        "Files edited by subagents now appear in the turn’s change summary.",
-        "Info cards can overlay narrow chats, and update release notes open in a dialog in Settings.",
-        "Home composer pickers have titled menus, overflowing lists fade at the edge, and completed to-do items can be reopened.",
-        "Liquid Glass covers more controls, and background context compaction is available as a hidden setting."
+        "Choose separate syntax themes for light and dark modes and preview each in Settings.",
+        "Long conversations display turn navigation based on their height. Activity shows chats updated in the last five days.",
+        "Idle chats free memory and reload their history when opened. Large trace indexes are built off the main thread, and streaming text fades use less GPU memory."
       ]
     },
     "zh-CN": {
-      "summary": "Browser Use 能完成更多端到端的网页任务，侧边栏中的工作区可以调整顺序，Agent 给运行中的子代理发消息时可以选择排队或打断。",
+      "summary": "用自定义分组整理工作区，在对话中查看分组的 GPT 运行日志，并在更大的预览中浏览图片和表格。",
       "highlights": [
         {
-          "title": "更强大的 Browser Use",
-          "body": "Agent 可以为每个标签页单独设置视口大小、截取整页截图、处理网页对话框、读取下载文件，并查看网络请求和渲染性能。"
+          "title": "自定义工作区分组",
+          "body": "在侧边栏创建命名分组，将工作区拖到不同分组，把相关项目放在一起。"
         },
         {
-          "title": "调整工作区顺序",
-          "body": "在侧边栏中拖动工作区，或使用工作区悬浮卡片上的移动按钮调整顺序。重启后顺序保持不变。"
+          "title": "分组的 GPT 运行日志",
+          "body": "在对话中查看 GPT 运行的各个阶段，展开工具调用即可查看详情。"
         },
         {
-          "title": "排队或打断子代理",
-          "body": "发给运行中子代理的消息可以等当前工作完成后再处理，也可以直接打断它当前的轮次。"
+          "title": "全屏图片和表格预览",
+          "body": "在全屏图库中浏览回复里的图片，也可以展开表格查看细节。"
+        },
+        {
+          "title": "选择加载哪些项目指令",
+          "body": "在设置中选择 AGENTS.md、CLAUDE.md、两者或自动选择，也可以关闭自动加载。"
         }
       ],
       "improvements": [
-        "子代理编辑过的文件现在会出现在本轮的改动摘要中。",
-        "对话区域较窄时，信息卡可以浮在对话上方；设置中的更新说明改为在对话框中查看。",
-        "首页输入框的选择器带有标题，过长的列表会在边缘渐隐，已完成的待办事项也可以重新打开。",
-        "Liquid Glass 覆盖了更多控件；后台上下文压缩已作为隐藏设置提供。"
+        "为浅色和深色模式分别选择语法高亮主题，并在设置中预览。",
+        "长对话会根据内容高度显示轮次导航。活动视图显示最近五天内更新的对话。",
+        "闲置对话会释放内存，打开时再加载历史记录。大型追踪日志在后台线程建立索引，流式文本的渐显效果也减少了 GPU 内存占用。"
       ]
     },
     "zh-TW": {
-      "summary": "Browser Use 能完成更多端對端的網頁任務，側邊欄中的工作區可以調整順序，Agent 傳訊息給執行中的子代理時可以選擇排隊或中斷。",
+      "summary": "使用自訂分組整理工作區，在對話中查看分組的 GPT 執行記錄，並在較大的預覽中瀏覽圖片和表格。",
       "highlights": [
         {
-          "title": "更強大的 Browser Use",
-          "body": "Agent 可以為每個分頁單獨設定可視區域大小、擷取整頁截圖、處理網頁對話框、讀取下載的檔案，並查看網路請求和轉譯效能。"
+          "title": "自訂工作區分組",
+          "body": "在側邊欄建立命名分組，將工作區拖曳到不同分組，把相關專案放在一起。"
         },
         {
-          "title": "調整工作區順序",
-          "body": "在側邊欄中拖曳工作區，或使用工作區浮動卡片上的移動按鈕調整順序。重新啟動後順序保持不變。"
+          "title": "分組的 GPT 執行記錄",
+          "body": "在對話中查看 GPT 執行的各個階段，展開工具呼叫即可查看詳細資訊。"
         },
         {
-          "title": "排隊或中斷子代理",
-          "body": "傳給執行中子代理的訊息可以等目前的工作完成後再處理，也可以直接中斷它目前的輪次。"
+          "title": "全螢幕圖片和表格預覽",
+          "body": "在全螢幕相簿中瀏覽回覆裡的圖片，也可以展開表格查看細節。"
+        },
+        {
+          "title": "選擇要載入的專案指令",
+          "body": "在設定中選擇 AGENTS.md、CLAUDE.md、兩者或自動選擇，也可以關閉自動載入。"
         }
       ],
       "improvements": [
-        "子代理編輯過的檔案現在會出現在本輪的變更摘要中。",
-        "對話區域較窄時，資訊卡可以浮在對話上方；設定中的更新說明改為在對話框中查看。",
-        "首頁輸入框的選擇器加上了標題，過長的清單會在邊緣淡出，已完成的待辦事項也可以重新開啟。",
-        "Liquid Glass 涵蓋了更多控制項；背景上下文壓縮已作為隱藏設定提供。"
+        "為淺色和深色模式分別選擇語法醒目提示主題，並在設定中預覽。",
+        "較長的對話會依內容高度顯示輪次導覽。活動檢視顯示最近五天內更新的對話。",
+        "閒置對話會釋放記憶體，開啟時再載入歷程記錄。大型追蹤記錄在背景執行緒建立索引，串流文字的淡入效果也減少了 GPU 記憶體用量。"
       ]
     },
     "ja": {
-      "summary": "Browser Use でより多くのウェブ作業を最後まで行えるようになり、サイドバーのワークスペースを並べ替えられます。実行中のサブエージェントへのメッセージは、待機させるか中断させるかを選べます。",
+      "summary": "ワークスペースをカスタムセクションで整理し、GPT の実行ログを段階ごとに確認できます。画像や表は拡大して表示できます。",
       "highlights": [
         {
-          "title": "より強力な Browser Use",
-          "body": "エージェントはタブごとにビューポートのサイズを設定し、ページ全体のスクリーンショットを撮り、ダイアログに応答し、ダウンロードしたファイルを読み取り、ネットワークや描画のパフォーマンスを調べられます。"
+          "title": "ワークスペースのカスタムセクション",
+          "body": "サイドバーに名前付きのセクションを作り、ワークスペースをドラッグして関連するプロジェクトをまとめられます。"
         },
         {
-          "title": "ワークスペースの並べ替え",
-          "body": "サイドバーでワークスペースをドラッグするか、ワークスペースのホバーカードにある移動ボタンで並べ替えられます。順序は再起動後も保持されます。"
+          "title": "GPT の実行ログをグループ表示",
+          "body": "会話の中で GPT の実行段階を確認できます。ツール呼び出しを展開すると詳細が表示されます。"
         },
         {
-          "title": "サブエージェントへのメッセージを待機・中断",
-          "body": "実行中のサブエージェントへのメッセージは、現在の作業が終わるまで待たせることも、現在のターンを中断することもできます。"
+          "title": "画像の全画面表示と表の拡大",
+          "body": "返信内の画像を全画面ギャラリーで閲覧し、表を拡大して細部を確認できます。"
+        },
+        {
+          "title": "読み込むプロジェクト指示を選択",
+          "body": "設定で AGENTS.md、CLAUDE.md、両方、または自動選択を指定できます。自動読み込みを無効にすることもできます。"
         }
       ],
       "improvements": [
-        "サブエージェントが編集したファイルも、ターンの変更概要に表示されるようになりました。",
-        "チャット領域が狭いときは情報カードをチャットに重ねて表示でき、設定のアップデート内容はダイアログで確認できます。",
-        "ホームのコンポーザーのピッカーにタイトルが付き、長いリストは端でフェードし、完了した ToDo を再び開けるようになりました。",
-        "Liquid Glass の対象コントロールが増え、バックグラウンドでのコンテキスト圧縮を隠し設定で利用できます。"
+        "ライトモードとダークモードで別々の構文ハイライトテーマを選び、設定でプレビューできます。",
+        "会話の高さに応じてターンナビゲーションが表示されます。アクティビティには過去5日間に更新されたチャットが表示されます。",
+        "使っていないチャットはメモリを解放し、開いたときに履歴を読み込みます。大きなトレースのインデックス作成をバックグラウンドで行い、ストリーミング中の文字のフェード表示に使う GPU メモリも削減しました。"
       ]
     },
     "ko": {
-      "summary": "Browser Use로 더 많은 웹 작업을 끝까지 처리할 수 있고, 사이드바에서 작업 공간 순서를 바꿀 수 있습니다. 실행 중인 하위 에이전트에 보내는 메시지는 대기시키거나 중단시킬 수 있습니다.",
+      "summary": "작업 공간을 사용자 지정 섹션으로 정리하고, 단계별로 묶인 GPT 실행 로그를 확인하고, 이미지와 표를 더 크게 볼 수 있습니다.",
       "highlights": [
         {
-          "title": "더 강력해진 Browser Use",
-          "body": "에이전트가 탭마다 뷰포트 크기를 설정하고, 전체 페이지 스크린샷을 찍고, 대화 상자에 응답하고, 다운로드한 파일을 읽고, 네트워크와 렌더링 성능을 확인할 수 있습니다."
+          "title": "작업 공간 섹션 만들기",
+          "body": "사이드바에 이름을 지정한 섹션을 만들고 작업 공간을 드래그해 관련 프로젝트를 한곳에 모을 수 있습니다."
         },
         {
-          "title": "작업 공간 순서 변경",
-          "body": "사이드바에서 작업 공간을 드래그하거나 작업 공간 호버 카드의 이동 버튼으로 순서를 바꿀 수 있습니다. 순서는 다시 시작한 후에도 유지됩니다."
+          "title": "단계별 GPT 실행 로그",
+          "body": "대화에서 GPT 실행의 각 단계를 확인하고 도구 호출을 펼쳐 세부 정보를 볼 수 있습니다."
         },
         {
-          "title": "하위 에이전트 메시지 대기 또는 중단",
-          "body": "실행 중인 하위 에이전트에 보내는 메시지는 현재 작업이 끝날 때까지 기다리게 하거나 현재 턴을 중단시킬 수 있습니다."
+          "title": "전체 화면 이미지와 표 확대",
+          "body": "답변에 포함된 이미지를 전체 화면 갤러리에서 보고, 표를 확대해 내용을 자세히 확인할 수 있습니다."
+        },
+        {
+          "title": "불러올 프로젝트 지침 선택",
+          "body": "설정에서 AGENTS.md, CLAUDE.md, 둘 다 또는 자동 선택을 지정할 수 있습니다. 자동 불러오기를 끌 수도 있습니다."
         }
       ],
       "improvements": [
-        "하위 에이전트가 편집한 파일도 이제 턴의 변경 요약에 표시됩니다.",
-        "채팅 영역이 좁으면 정보 카드를 채팅 위에 겹쳐 표시할 수 있고, 설정의 업데이트 내용은 대화 상자에서 확인합니다.",
-        "홈 작성기의 선택기에 제목이 추가되었고, 긴 목록은 끝부분이 흐려지며, 완료한 할 일을 다시 열 수 있습니다.",
-        "Liquid Glass가 더 많은 컨트롤에 적용되며, 백그라운드 컨텍스트 압축을 숨겨진 설정으로 사용할 수 있습니다."
+        "라이트 모드와 다크 모드의 구문 강조 테마를 따로 선택하고 설정에서 미리 볼 수 있습니다.",
+        "대화 높이에 따라 턴 이동 메뉴가 표시됩니다. 활동 보기에는 최근 5일 동안 업데이트된 채팅이 표시됩니다.",
+        "사용하지 않는 채팅은 메모리를 비우고 다시 열 때 기록을 불러옵니다. 대용량 트레이스는 백그라운드 스레드에서 인덱싱하며, 스트리밍 텍스트의 페이드 효과는 GPU 메모리를 더 적게 사용합니다."
       ]
     }
   }
