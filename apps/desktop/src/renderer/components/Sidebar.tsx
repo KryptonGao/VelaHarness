@@ -107,10 +107,6 @@ export function Sidebar({
   const [searchOpen, setSearchOpen] = useState(false);
   const items = useSidebarItems();
   const [view, setView] = useStoredState<SidebarView>("vela.sidebarView", "activity", isSidebarView);
-  const [priorityConversations, setPriorityConversations] = useStoredState<Record<string, boolean>>(
-    "vela.priorityConversations", {}, isBooleanRecord,
-  );
-  const sidebarRef = useRef<HTMLElement>(null);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const emptySectionArea = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -131,15 +127,6 @@ export function Sidebar({
       scroller.removeEventListener("scroll", showScrollbar);
     };
   }, []);
-  const priorityFocusRef = useRef<string | null>(null);
-  // 优先标记会让行跨分组移动，重新挂载后恢复按钮焦点以便继续键盘操作。
-  useEffect(() => {
-    const id = priorityFocusRef.current;
-    if (!id) return;
-    priorityFocusRef.current = null;
-    const buttons = sidebarRef.current?.querySelectorAll<HTMLButtonElement>(".subchat-priority") ?? [];
-    [...buttons].find(button => button.dataset.conversationId === id && !button.closest("[inert]"))?.focus();
-  }, [priorityConversations]);
   const [activityNow, setActivityNow] = useState(Date.now);
   const today = activityDay(activityNow);
   const locale = useAppLocale();
@@ -162,27 +149,15 @@ export function Sidebar({
     () => searchActiveConversations(allConversations, "", untitledLabel).filter(conversation => conversation.hasWorkspace === false),
     [allConversations, untitledLabel],
   );
-  const activityOptions = useMemo(() => ({ priorityConversations, waitingConversationIds }), [priorityConversations, waitingConversationIds]);
+  const activityOptions = useMemo(() => ({ waitingConversationIds }), [waitingConversationIds]);
   const activityGroups = useMemo(
     () => groupActivityConversations(allConversations, activityOptions, activityNow),
     [allConversations, activityOptions, activityNow],
   );
-  const togglePriority = (id: string) => {
-    if (document.activeElement instanceof HTMLElement && document.activeElement.dataset.conversationId === id) {
-      priorityFocusRef.current = id;
-    }
-    setPriorityConversations(current => {
-      const next = { ...current };
-      if (next[id]) delete next[id];
-      else next[id] = true;
-      return next;
-    });
-  };
   const renderConversation = (conversation: ConversationSummary) => (
     <ConversationRow conversation={conversation} active={conversation.id === activeConversationId}
       activity={view === "activity"} reason={activityReason(conversation, activityOptions)}
-      priority={Boolean(priorityConversations[conversation.id])} locale={locale} today={today}
-      onSelect={onSwitchConversation} onTogglePriority={togglePriority}
+      locale={locale} today={today} onSelect={onSwitchConversation}
       onRename={onRenameConversation} onArchive={onArchiveConversation} />
   );
 
@@ -332,7 +307,7 @@ export function Sidebar({
   const mod = modKeyLabel(platform);
 
   return (
-    <aside ref={sidebarRef} className={`sidebar-left${collapsed ? " collapsed" : ""}${railMode ? " is-rail" : ""}`} inert={collapsed ? true : undefined}>
+    <aside className={`sidebar-left${collapsed ? " collapsed" : ""}${railMode ? " is-rail" : ""}`} inert={collapsed ? true : undefined}>
       <SidebarResizeHandle target="left" resize={resize} />
       <div className="sidebar-left-header">
         <div className="titlebar-drag-row" />
@@ -486,7 +461,6 @@ function activityReasonLabel(reason: ActivityReason, conversation: ConversationS
   switch (reason) {
     case "waiting": return tr("等待回答", "Waiting for your reply");
     case "error": return tr("发生错误", "Needs attention");
-    case "priority": return tr("优先关注", "Marked as priority");
     case "streaming": return tr("正在回复", "Replying");
     case "starting": return tr("正在准备", "Starting");
     case "recent": return conversation.turnCompletedAt ? tr("已完成", "Completed") : tr("最近更新", "Recently updated");
@@ -594,10 +568,10 @@ function WorkspaceGroupRow({ cwd, name, folders, chatCount, collapsed, listId, s
 const TITLE_SCROLL_PX_PER_SECOND = 40;
 const TITLE_SCROLL_HOLD_MS = 150;
 
-function ConversationRow({ conversation, active, activity, reason, priority, locale, today, onSelect, onTogglePriority, onRename, onArchive }: {
+function ConversationRow({ conversation, active, activity, reason, locale, today, onSelect, onRename, onArchive }: {
   conversation: ConversationSummary; active: boolean; activity: boolean; reason: ActivityReason;
-  priority: boolean; locale: string; today: number; onSelect: (id: string) => void;
-  onTogglePriority: (id: string) => void; onRename?: (id: string) => void; onArchive: (id: string) => void;
+  locale: string; today: number; onSelect: (id: string) => void;
+  onRename?: (id: string) => void; onArchive: (id: string) => void;
 }) {
   const title = displayConversationTitle(conversation.title);
   const titleRef = useRef<HTMLSpanElement>(null);
@@ -628,7 +602,6 @@ function ConversationRow({ conversation, active, activity, reason, priority, loc
   const conflictCount = useMemo(() => overlapsForConversation(conflictState, conversation.id).length, [conflictState, conversation.id]);
   const conflictLabel = conflictCount > 0 ? trf("与其他对话改了同一处（{0} 个文件）", "Edits the same files as another chat ({0})", conflictCount) : "";
   const statusLabel = activityReasonLabel(reason, conversation);
-  const priorityLabel = priority ? tr("取消优先关注", "Remove priority") : tr("设为优先关注", "Mark as priority");
   const workspaceLabel = conversation.hasWorkspace === false ? "" : workspaceName(conversationWorkspace(conversation));
   const worktreeLabel = conversation.worktree ? tr("工作树", "Worktree") : "";
   const updatedAt = new Date(conversation.updatedAt);
@@ -661,10 +634,6 @@ function ConversationRow({ conversation, active, activity, reason, priority, loc
         {conflictCount > 0 ? <span className="subchat-conflict" role="img" aria-label={conflictLabel} title={conflictLabel} /> : null}
         {conversation.status === "streaming" ? <span className="subchat-streaming-dot" role="img" aria-label={tr("正在回复", "Replying")} title={tr("正在回复", "Replying")} /> : null}
       </>}
-    </button>
-    <button className="subchat-action subchat-priority" type="button" title={priorityLabel} data-conversation-id={conversation.id}
-      aria-label={`${priorityLabel} “${title}”`} aria-pressed={priority} onClick={() => onTogglePriority(conversation.id)}>
-      <Icon name="star" size={14} />
     </button>
     {onRename ? <button className="subchat-action subchat-rename" type="button"
       title={tr("重命名对话", "Rename chat")} aria-label={`${tr("重命名", "Rename")} “${title}”`}

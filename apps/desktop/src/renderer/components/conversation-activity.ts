@@ -5,11 +5,10 @@ export type SidebarView = "activity" | "workspaces";
 export const isSidebarView = (value: unknown): value is SidebarView =>
   value === "activity" || value === "workspaces";
 
-export type ActivityReason = "waiting" | "error" | "priority" | "streaming" | "starting" | "recent";
+export type ActivityReason = "waiting" | "error" | "streaming" | "starting" | "recent";
 export type ActivityGroupId = "priority" | "today" | "yesterday" | "earlier";
 
 export interface ActivityOptions {
-  priorityConversations?: Readonly<Record<string, boolean>>;
   waitingConversationIds?: readonly string[];
 }
 
@@ -21,13 +20,12 @@ export interface ActivityGroup {
 export function activityReason(conversation: ConversationSummary, options: ActivityOptions): ActivityReason {
   if (options.waitingConversationIds?.includes(conversation.id)) return "waiting";
   if (conversation.status === "error") return "error";
-  if (options.priorityConversations?.[conversation.id]) return "priority";
   if (conversation.status === "streaming" || conversation.status === "starting") return conversation.status;
   return "recent";
 }
 
 const priority: Record<ActivityReason, number> = {
-  waiting: 0, error: 1, priority: 2, streaming: 3, starting: 3, recent: 4,
+  waiting: 0, error: 1, streaming: 2, starting: 2, recent: 3,
 };
 
 const activityWindowMs = 5 * 24 * 60 * 60 * 1000;

@@ -294,10 +294,7 @@
 .activity-status { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; white-space: nowrap; }
 .activity-status-waiting { color: color-mix(in srgb, var(--warning) 70%, var(--text-primary)); }
 .activity-status-error { color: var(--danger); }
-.activity-status-priority { color: color-mix(in srgb, var(--accent-blue) 80%, var(--text-primary)); }
 .activity-time { flex-shrink: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.subchat-priority[aria-pressed="true"] { color: var(--accent-blue); }
-.subchat-priority[aria-pressed="true"] svg { fill: color-mix(in srgb, var(--accent-blue) 15%, transparent); }
 .activity-row .subchat-action {
   position: absolute;
   bottom: 5px;
@@ -311,17 +308,15 @@
 }
 .activity-row .subchat-archive { right: 5px; }
 .activity-row .subchat-rename { right: 31px; }
-.activity-row .subchat-priority { right: 31px; }
-.activity-row.has-rename .subchat-priority { right: 57px; }
 .activity-row:hover .subchat-action,
 .activity-row:has(:focus-visible) .subchat-action { pointer-events: auto; margin: 0; }
 .activity-row .subchat-action:hover { color: var(--text-primary); background: var(--bg-hover); }
 .activity-row:hover .activity-time,
 .activity-row:has(:focus-visible) .activity-time { visibility: hidden; }
 .activity-row:hover .activity-status,
-.activity-row:has(:focus-visible) .activity-status { max-width: calc(100% - 54px); }
+.activity-row:has(:focus-visible) .activity-status { max-width: calc(100% - 28px); }
 .activity-row.has-rename:hover .activity-status,
-.activity-row.has-rename:has(:focus-visible) .activity-status { max-width: calc(100% - 80px); }
+.activity-row.has-rename:has(:focus-visible) .activity-status { max-width: calc(100% - 54px); }
 @media (prefers-reduced-motion: reduce) {
   .sidebar-activity-view .subchat-streaming-dot { animation: none; }
 }

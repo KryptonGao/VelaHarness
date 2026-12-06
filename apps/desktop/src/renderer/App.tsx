@@ -1057,12 +1057,11 @@ export function App() {
       focusWorkbenchTab(next.id);
     });
   };
-  // 侧边栏的排序与优先级存在界面存储里,这里按按键时刻的状态读取。
+  // Use the current sidebar view and workspace order when the shortcut is pressed.
   const sidebarOrder = () => sidebarConversationOrder(
     session.conversations,
     readStoredState("vela.sidebarView", "activity", isSidebarView),
     {
-      priorityConversations: readStoredState<Record<string, boolean>>("vela.priorityConversations", {}, isBooleanRecord),
       waitingConversationIds: session.waitingConversationIds,
       workspaceOrder: readStoredState(workspaceOrderKey, [], isWorkspaceOrder),
       workspaceSections: readStoredState(workspaceSectionsKey, defaultWorkspaceSections, isWorkspaceSections),
