@@ -8,6 +8,7 @@ import type {
   ModelAuthEvent,
   ModelCatalog,
   ModelRefreshResult,
+  ProviderCatalogMode,
   ThinkingLevel,
 } from "@vela/shared";
 import { useCallback, useEffect, useState } from "react";
@@ -155,6 +156,10 @@ export function useModels(setAppState: (state: AppState) => void, conversationId
     const api = window.vela;
     return api ? mutate(() => api.setProviderNote(id, note), true) : Promise.resolve("应用还没准备好");
   };
+  const setProviderCatalogMode = (id: string, mode: ProviderCatalogMode) => {
+    const api = window.vela;
+    return api ? mutate(() => api.setProviderCatalogMode(id, mode), true) : Promise.resolve("应用还没准备好");
+  };
   const removeProviderAccount = (id: string) => {
     const api = window.vela;
     return api ? mutate(() => api.removeProviderAccount(id), true) : Promise.resolve("应用还没准备好");
@@ -219,6 +224,7 @@ export function useModels(setAppState: (state: AppState) => void, conversationId
     loginProvider,
     addProviderAccount,
     setProviderNote,
+    setProviderCatalogMode,
     removeProviderAccount,
     replyLogin,
     cancelLogin,

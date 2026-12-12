@@ -340,6 +340,11 @@ export class SessionHost {
       await this.runtime.setProviderNote(parseId(id, "提供方"), note);
       return this.currentState();
     });
+    ipcMain.handle(IpcChannel.setProviderCatalogMode, async (_event, id: unknown, mode: unknown) => {
+      if (mode !== "latest" && mode !== "merged") throw new Error("模型设置不正确");
+      await this.runtime.setProviderCatalogMode(parseId(id, "提供方"), mode);
+      return this.currentState();
+    });
     ipcMain.handle(IpcChannel.removeProviderAccount, async (_event, id: unknown) => {
       await this.runtime.removeProviderAccount(parseId(id, "提供方"));
       return this.currentState();

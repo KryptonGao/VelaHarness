@@ -94,6 +94,16 @@ test("search matches titles in the interface language", () => {
   assert.equal(searchSettings("MCP", zh)[0]?.entry.page, "mcp");
 });
 
+test("both catalog modes are searchable in each interface language", () => {
+  for (const locale of ["zh-CN", "en", "zh-TW", "ja", "ko"] as const) {
+    const copy = settingsCopy(locale);
+    const entries = resolveSettingsEntries(copy);
+    for (const label of [copy.models.catalogLatest, copy.models.catalogMerged]) {
+      assert.equal(searchSettings(label, entries)[0]?.entry.id, "model-catalog-mode", label);
+    }
+  }
+});
+
 test("search finds settings across languages through keywords", () => {
   const zh = resolveSettingsEntries(settingsCopy("zh-CN"));
   const en = resolveSettingsEntries(settingsCopy("en"));

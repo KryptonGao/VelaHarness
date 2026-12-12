@@ -40,6 +40,7 @@ import type { ContextLimitSettings, ConversationContextLimit } from "./context-l
 import type { MarketplaceSkillEntry, MarketplaceSkillId } from "./marketplace-protocol";
 import type { ConversationTaskBudget, TaskBudgetSettings, TaskBudgetState } from "./task-budget";
 import type { CostConversion, CostExchangeRate, ModelCost, ModelPrice } from "./model-pricing";
+import type { ProviderCatalogMode } from "./provider-profiles";
 import type { TaskCostForecast } from "./task-cost";
 export * from "./outcome";
 export * from "./recommended-actions";
@@ -334,6 +335,7 @@ export const IpcChannel = {
   addProviderAccount: "models:add-provider-account",
   removeProviderAccount: "models:remove-provider-account",
   setProviderNote: "models:set-provider-note",
+  setProviderCatalogMode: "models:set-provider-catalog-mode",
   terminalCreate: "terminal:create",
   terminalWrite: "terminal:write",
   terminalResize: "terminal:resize",
@@ -656,7 +658,7 @@ export interface ProviderEndpoint {
   api: string;
 }
 
-export { maxProviderNoteLength, parseProviderProfile, type ProviderProfile } from "./provider-profiles";
+export { maxProviderNoteLength, parseProviderProfile, type ProviderCatalogMode, type ProviderProfile } from "./provider-profiles";
 
 export function providerDisplayName(provider: Pick<ProviderSummary, "name" | "note">): string {
   return provider.note ? `${provider.name} · ${provider.note}` : provider.name;
@@ -666,6 +668,8 @@ export interface ProviderSummary {
   /** Original Pi provider for an additional built-in account. */
   builtinId?: string;
   note?: string;
+  /** Present only for providers with both a bundled and a Pi catalog. */
+  catalogMode?: ProviderCatalogMode;
   id: string;
   name: string;
   authenticated: boolean;
@@ -3456,6 +3460,7 @@ export interface VelaApi extends McpApi, PluginApi, HooksApi {
   addProviderAccount(builtinId: string): Promise<string>;
   removeProviderAccount(id: string): Promise<AppState>;
   setProviderNote(id: string, note: string): Promise<AppState>;
+  setProviderCatalogMode(id: string, mode: ProviderCatalogMode): Promise<AppState>;
   removeModel(provider: string, id: string): Promise<AppState>;
   getAgentSettings(): Promise<AgentSettings>;
   saveAgentSettings(settings: AgentSettings): Promise<AgentSettings>;

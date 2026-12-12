@@ -140,6 +140,7 @@ export const settingsEntries: readonly SettingsEntry[] = [
 
   { id: "providers", page: "models", title: (c) => c.models.connected, keywords: { zh: ["提供方", "登录", "账号", "密钥", "API Key", "退出登录"], en: ["provider", "login", "account", "api key", "oauth", "logout"] } },
   { id: "model-visibility", page: "models", title: (c) => c.models.visibility, hint: (c) => c.models.visibilityHint, keywords: { zh: ["隐藏模型", "显示模型", "模型列表", "输入框中的模型"], en: ["hide model", "show model", "model list", "visibility", "composer models"] } },
+  { id: "model-catalog-mode", page: "models", title: c => c.models.catalogMode, hint: c => [c.models.catalogLatest, c.models.catalogMerged].join(" · "), keywords: { zh: ["合并模型目录", "优先使用最新目录", "内置模型", "远程目录"], en: ["merge catalogs", "latest catalog", "built-in models", "remote catalog", "Pi"] } },
   { id: "add-model", page: "models", title: (c) => c.models.add, keywords: { zh: ["添加供应商", "自定义供应商", "自定义模型", "接口地址", "Ollama", "base url"], en: ["add provider", "custom provider", "custom model", "endpoint", "ollama", "base url", "openai compatible"] } },
 
   { id: "integrations", page: "integrations", title: (c) => c.pages.integrations.label, hint: (c) => c.pages.integrations.description, keywords: { zh: ["集成", "插件", "连接", "Notion"], en: ["integration", "plugin", "connect", "notion"] } },

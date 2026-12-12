@@ -8,6 +8,7 @@ import {
   parseProjectInstructionSettings,
   type ProjectInstructionSettings,
   parseProviderProfile,
+  type ProviderCatalogMode,
   type ProviderProfile,
   providerDisplayName,
   customReasoningLevels,
@@ -195,8 +196,7 @@ export class ModelDirectory {
 
   /**
    * Refresh configured providers in the background after the host subscribes to events.
-   * The Pi patch replaces each built-in list on success and falls back to it on failure
-   * before applying models.json overrides.
+   * Pi applies the account's catalog mode before models.json overrides.
    */
   refreshCatalogFromNetwork(): void {
     if (!this.refreshOnStart) return;
@@ -308,13 +308,15 @@ export class ModelDirectory {
       if (methods.length === 0 && !status.configured && !customProvider) continue;
       // This is Vela's chat catalog. Pi 1.0 also supplies classifier-only providers.
       const profile = this.profiles.get(provider.id);
-      if (providerModels.length === 0 && !customProvider && !profile?.account) continue;
+      const catalogMode = this.runtime.getProviderCatalogMode(provider.id);
+      if (providerModels.length === 0 && !customProvider && !profile?.account && !(catalogMode && status.configured)) continue;
 
       const name = this.providerName(provider.id);
       providers.push({
         id: provider.id, name,
         ...(profile?.account && { builtinId: profile.account.builtinId }),
         ...(profile?.note && { note: profile.note }),
+        ...(catalogMode && { catalogMode }),
         authenticated: status.configured,
         stored: stored.has(provider.id),
         custom: customProvider,
@@ -630,14 +632,22 @@ export class ModelDirectory {
       this.profiles.set(id, profile);
     }
     if ([...this.profiles.values()].some(profile => profile.account)) await this.reloadModels();
+    for (const [id, profile] of this.profiles) {
+      if (profile.catalogMode && this.runtime.getProviderCatalogMode(id)) {
+        await this.runtime.setProviderCatalogMode(id, profile.catalogMode);
+      }
+    }
   }
 
   private async writeProviderProfile(id: string, profile: ProviderProfile | undefined): Promise<void> {
     const next = new Map(this.profiles);
-    if (profile?.account || profile?.note) next.set(id, profile);
+    if (profile?.account || profile?.note || profile?.catalogMode) next.set(id, profile);
     else if (!next.delete(id)) return;
     await writePrivateJson(join(this.dir, "provider-profiles.json"), Object.fromEntries(next));
     this.profiles = next;
+    const mode = next.get(id)?.catalogMode ?? "latest";
+    const current = this.runtime.getProviderCatalogMode(id);
+    if (current && current !== mode) await this.runtime.setProviderCatalogMode(id, mode);
   }
 
   async addProviderAccount(builtinId: string): Promise<string> {
@@ -662,6 +672,15 @@ export class ModelDirectory {
     if (!this.runtime.getProvider(id)) throw new Error("找不到这个提供方");
     const note = optionalText(value, "供应商备注", maxProviderNoteLength);
     await this.writeProviderProfile(id, { ...this.profiles.get(id), note });
+    this.emit({ type: "catalog" });
+  }
+
+  async setProviderCatalogMode(id: string, mode: ProviderCatalogMode): Promise<void> {
+    this.assertWritable();
+    const current = this.runtime.getProviderCatalogMode(id);
+    if (!current || (mode !== "latest" && mode !== "merged")) throw new Error("模型设置不正确");
+    if (current === mode) return;
+    await this.writeProviderProfile(id, { ...this.profiles.get(id), catalogMode: mode === "merged" ? mode : undefined });
     this.emit({ type: "catalog" });
   }
 

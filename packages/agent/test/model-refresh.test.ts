@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it, type TestContext } from "node:test";
-import { ModelDirectory } from "../src/model-directory.ts";
+import { ModelConfigReadOnlyError, ModelDirectory } from "../src/model-directory.ts";
 
 const dirs: string[] = [];
 
@@ -36,6 +36,67 @@ async function connected(t: TestContext, extra = {}) {
 }
 
 describe("Pi provider catalogs", () => {
+  it("switches just one account without fetching again and keeps remote data for duplicate IDs", async t => {
+    const { dir, directory: setup, builtin } = await connected(t);
+    const [removed, kept] = builtin;
+    const second = await setup.addProviderAccount(codex);
+    await writeFile(join(dir, "auth.json"), JSON.stringify({ [codex]: oauth, [second]: oauth }));
+    // Keep the registration-time cache refresh separate from the network refresh under test.
+    const directory = await ModelDirectory.open(dir);
+    const remote = [{ ...kept, contextWindow: 123456 }, { ...kept, id: "remote-only" }];
+    const request = t.mock.method(globalThis, "fetch", async () => Response.json(remote));
+    await directory.runtime.refresh({ providers: [codex, second], allowNetwork: true, force: true });
+    assert.equal(request.mock.callCount(), 2);
+    assert.equal(directory.runtime.getProviderCatalogMode(codex), "latest");
+    assert.equal(directory.runtime.getProviderCatalogMode(second), "latest");
+    let events = 0;
+    directory.subscribeAuth(event => { if (event.type === "catalog") events++; });
+    await directory.setProviderCatalogMode(second, "merged");
+    assert.equal(events, 1);
+    const { providers, models } = await directory.catalog();
+    assert.equal(providers.find(p => p.id === second)?.catalogMode, "merged");
+    assert.equal(providers.find(p => p.id === codex)?.catalogMode, "latest");
+    assert.equal(models.filter(m => m.provider === second && m.available).length, builtin.length + 1);
+    assert.equal(models.filter(m => m.provider === codex && m.available).length, remote.length);
+    assert.equal(directory.requireAvailable(second, kept.id).contextWindow, 123456);
+    assert.equal(directory.requireAvailable(second, removed.id).provider, second);
+    assert.throws(() => directory.requireAvailable(codex, removed.id));
+    await directory.setProviderNote(second, "Work");
+    await directory.select(second, removed.id);
+
+    const reader = await ModelDirectory.open(dir, { configDir: dir, readOnlyConfig: true });
+    assert.equal(reader.availableSelection()?.id, removed.id);
+    await assert.rejects(reader.setProviderCatalogMode(second, "latest"), ModelConfigReadOnlyError);
+    const reopened = await ModelDirectory.open(dir);
+    await reopened.setProviderCatalogMode(second, "latest");
+    assert.equal(reopened.availableSelection(), undefined);
+    assert.deepEqual(reopened.runtime.getModels(second).map(m => m.id), remote.map(m => m.id));
+    const profile = (await reopened.catalog()).providers.find(p => p.id === second)!;
+    assert.equal(profile.builtinId, codex);
+    assert.equal(profile.note, "Work");
+    assert.equal(profile.catalogMode, "latest");
+    assert.equal(request.mock.callCount(), 2);
+  });
+
+  it("persists a primary provider's mode without a note and resets it on removal", async t => {
+    const { dir, directory, builtin } = await connected(t);
+    await directory.setProviderCatalogMode(codex, "merged");
+    await directory.setProviderNote(codex, "Home");
+    await directory.setProviderNote(codex, "");
+    const reopened = await ModelDirectory.open(dir);
+    assert.equal(reopened.runtime.getProviderCatalogMode(codex), "merged");
+    assert.equal(reopened.runtime.getProviderCatalogMode("deepseek"), "latest");
+    assert.equal(reopened.runtime.getProviderCatalogMode("radius"), undefined);
+    await assert.rejects(reopened.setProviderCatalogMode("radius", "merged"));
+    await assert.rejects(reopened.setProviderCatalogMode(codex, "invalid" as never));
+    t.mock.method(globalThis, "fetch", async () => Response.json([{ ...builtin[0], id: "new-model" }]));
+    await reopened.runtime.refresh({ providers: [codex], allowNetwork: true });
+    assert.equal(reopened.runtime.getModels(codex).length, builtin.length + 1);
+    await reopened.removeProviderAccount(codex);
+    assert.equal(reopened.runtime.getProviderCatalogMode(codex), "latest");
+    assert.equal((await ModelDirectory.open(dir)).runtime.getProviderCatalogMode(codex), "latest");
+  });
+
   it("publishes refreshed costs for usage reports and task estimates under the exact provider/model key", async t => {
     const { dir, directory, builtin } = await connected(t);
     const rates = { input: 2, output: 8, cacheRead: 0.5, cacheWrite: 0 };
@@ -139,8 +200,8 @@ describe("Pi provider catalogs", () => {
     assert.equal(request.mock.callCount(), 1);
   });
 
-  it("applies the OpenRouter account filter to the remote list without reintroducing built-ins", async t => {
-    const { directory } = await connected(t, { openrouter: { type: "api_key", key: "test" } });
+  it("applies the OpenRouter account filter to both catalog modes, including after restart", async t => {
+    const { dir, directory } = await connected(t, { openrouter: { type: "api_key", key: "test" } });
     const local = directory.runtime.getModels("openrouter")[0]!;
     t.mock.method(globalThis, "fetch", async (input: URL | string) => {
       if (String(input).endsWith("/models/user")) {
@@ -152,6 +213,12 @@ describe("Pi provider catalogs", () => {
     assert.equal(result.errors.size, 0);
     assert.deepEqual(directory.runtime.getModels("openrouter").map(m => m.id), ["allowed"]);
     assert.equal(directory.requireAvailable("openrouter", "allowed").contextWindow, 24680);
+    await directory.setProviderCatalogMode("openrouter", "merged");
+    assert.deepEqual(directory.runtime.getModels("openrouter").map(m => m.id), [local.id, "allowed"]);
+    const reopened = await ModelDirectory.open(dir);
+    assert.deepEqual(reopened.runtime.getModels("openrouter").map(m => m.id), [local.id, "allowed"]);
+    await reopened.setProviderCatalogMode("openrouter", "latest");
+    assert.deepEqual(reopened.runtime.getModels("openrouter").map(m => m.id), ["allowed"]);
   });
 });
 

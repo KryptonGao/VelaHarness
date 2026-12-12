@@ -298,6 +298,43 @@ index 43c7ad4..0b6d59f 100644
  }
  export interface SessionBeforeTreeResult {
      cancel?: boolean;
+diff --git a/dist/core/model-runtime.d.ts b/dist/core/model-runtime.d.ts
+index 5bf6433..ec06c7d 100644
+--- a/dist/core/model-runtime.d.ts
++++ b/dist/core/model-runtime.d.ts
+@@ -67,6 +67,8 @@ export declare class ModelRuntime implements Models {
+     private refreshProviderAvailability;
+     getProviders(): readonly Provider[];
+     getProvider(providerId: string): Provider | undefined;
++    getProviderCatalogMode(providerId: string): "latest" | "merged" | undefined;
++    setProviderCatalogMode(providerId: string, mode: "latest" | "merged"): Promise<void>;
+     getModels(providerId?: string): readonly Model<Api>[];
+     getModel(providerId: string, modelId: string): Model<Api> | undefined;
+     getModelsOfType<TType extends ModelType>(type: TType, providerId?: string): readonly ModelTypeMap[TType][];
+diff --git a/dist/core/model-runtime.js b/dist/core/model-runtime.js
+index 835de97..bd782dd 100644
+--- a/dist/core/model-runtime.js
++++ b/dist/core/model-runtime.js
+@@ -286,6 +286,19 @@ export class ModelRuntime {
+     getProvider(providerId) {
+         return this.models.getProvider(providerId);
+     }
++    // Resolve the underlying provider so models.json overrides still apply after catalog selection.
++    getProviderCatalogMode(providerId) {
++        return (this.nativeExtensionProviders.get(providerId) ?? this.builtins.get(providerId))?.catalogPolicy?.mode;
++    }
++    async setProviderCatalogMode(providerId, mode) {
++        const policy = (this.nativeExtensionProviders.get(providerId) ?? this.builtins.get(providerId))?.catalogPolicy;
++        if (!policy || (mode !== "latest" && mode !== "merged"))
++            throw new Error("Invalid provider catalog mode");
++        if (policy.mode === mode)
++            return;
++        policy.mode = mode;
++        await this.refreshProviderAvailability(providerId, operationSignal());
++    }
+     getModels(providerId) {
+         return this.models.getModels(providerId);
+     }
 diff --git a/dist/core/remote-catalog-provider.d.ts b/dist/core/remote-catalog-provider.d.ts
 index 9c81ec8..4fbb406 100644
 --- a/dist/core/remote-catalog-provider.d.ts
@@ -322,10 +359,10 @@ index 9c81ec8..4fbb406 100644
  //# sourceMappingURL=remote-catalog-provider.d.ts.map
 \ No newline at end of file
 diff --git a/dist/core/remote-catalog-provider.js b/dist/core/remote-catalog-provider.js
-index a2ff17b..692b3fd 100644
+index a2ff17b..add5a49 100644
 --- a/dist/core/remote-catalog-provider.js
 +++ b/dist/core/remote-catalog-provider.js
-@@ -16,11 +16,14 @@ function isSupportedModelType(model) {
+@@ -16,11 +16,17 @@ function isSupportedModelType(model) {
      return (model.type === undefined ||
          (typeof model.type === "string" && REMOTE_CATALOG_MODEL_TYPES.includes(model.type)));
  }
@@ -334,18 +371,21 @@ index a2ff17b..692b3fd 100644
 -    for (const model of [...baseline, ...dynamic])
 -        merged.set(`${getModelType(model)}\0${model.id}`, model);
 -    return [...merged.values()];
++function catalogKey(model) {
++    return `${getModelType(model)}\0${model.id}`;
++}
 +function catalogModels(entries) {
 +    const models = new Map();
 +    for (const model of entries) {
 +        if (typeof model.id !== "string" || !model.id.trim() || typeof model.api !== "string" || !model.api)
 +            continue;
-+        models.set(`${getModelType(model)}\0${model.id}`, model);
++        models.set(catalogKey(model), model);
 +    }
 +    return [...models.values()];
  }
  function parseCatalog(providerId, value) {
      const entries = Array.isArray(value)
-@@ -46,13 +49,6 @@ async function readCatalog(providerId, response) {
+@@ -46,13 +52,6 @@ async function readCatalog(providerId, response) {
          etag: response.headers.get("etag") ?? undefined,
      };
  }
@@ -359,7 +399,7 @@ index a2ff17b..692b3fd 100644
  function requestCatalog(providerId, catalogBaseUrl, signal, validator) {
      const url = new URL(`/api/models/providers/${encodeURIComponent(providerId)}`, catalogBaseUrl);
      url.searchParams.set("types", REMOTE_CATALOG_MODEL_TYPES.join(","));
-@@ -65,125 +61,76 @@ function requestCatalog(providerId, catalogBaseUrl, signal, validator) {
+@@ -65,125 +64,99 @@ function requestCatalog(providerId, catalogBaseUrl, signal, validator) {
          signal,
      }, { attemptTimeoutMs: REMOTE_CATALOG_ATTEMPT_TIMEOUT_MS });
  }
@@ -374,13 +414,22 @@ index a2ff17b..692b3fd 100644
 +    return catalogProvider(provider, catalogBaseUrl, personalize);
 +}
 +function catalogProvider(provider, catalogBaseUrl = DEFAULT_CATALOG_BASE_URL, personalize) {
++    const catalogPolicy = { mode: "latest" };
++    const builtins = () => provider.getAllModels?.() ?? provider.getModels();
 +    let remote;
-+    const getAllModels = () => remote ?? provider.getAllModels?.() ?? provider.getModels();
++    let merged;
++    function useCatalog(models, allowedBuiltins) {
++        remote = models;
++        const extras = personalize ? allowedBuiltins ?? [] : builtins();
++        merged = models && catalogModels([...extras, ...models]);
++    }
++    const getAllModels = () => (catalogPolicy.mode === "merged" ? merged : remote) ?? builtins();
      return {
          ...provider,
 -        getModels: () => mergeModels(provider.getModels(), dynamicModels.filter((model) => isModelType(model, "chat"))),
 -        getAllModels: () => mergeModels(provider.getAllModels?.() ?? provider.getModels(), dynamicModels),
-+        getModels: () => remote?.filter((model) => isModelType(model, "chat")) ?? provider.getModels(),
++        catalogPolicy: provider.getModels().length ? catalogPolicy : undefined,
++        getModels: () => getAllModels().filter((model) => isModelType(model, "chat")),
 +        getAllModels,
          refreshModels: async (context) => {
              const stored = context.stored;
@@ -390,7 +439,10 @@ index a2ff17b..692b3fd 100644
              if (!(await context.publish({
                  update: () => {
 -                    dynamicModels = restored;
-+                    remote = !offline && restored.length ? restored : undefined;
++                    const allowed = personalize && Array.isArray(stored?.allowedBuiltins)
++                        ? stored.allowedBuiltins.filter((model) => model?.provider === provider.id && isSupportedModelType(model))
++                        : undefined;
++                    useCatalog(!offline && (restored.length || allowed) ? restored : undefined, allowed);
                  },
              }))) {
                  return;
@@ -423,6 +475,9 @@ index a2ff17b..692b3fd 100644
 -                return;
 -            }
 -            if (response.status === 404 || response.status === 501) {
+-                await context.publish({
+-                    persist: {
+-                        ...(stored ?? { models: [] }),
 +            const validator = !personalize && restored.length ? stored?.etag : undefined;
 +            try {
 +                const response = await requestCatalog(provider.id, catalogBaseUrl, context.signal, validator);
@@ -441,37 +496,34 @@ index a2ff17b..692b3fd 100644
 +                    throw new Error(`Empty model catalog for ${provider.id}`);
 +                if (context.signal.aborted)
 +                    return;
-+                const published = personalize ? await personalize(models, context) : models;
-                 await context.publish({
--                    persist: {
--                        ...(stored ?? { models: [] }),
--                        checkedAt,
++                let entry = { ...catalog, models, checkedAt };
++                if (personalize) {
++                    // Filter both sources together once. Keep the allowed built-in extras separate
++                    // so switching modes never exposes models outside this account's catalog.
++                    const keys = new Set(models.map(catalogKey));
++                    const allowed = await personalize(catalogModels([...builtins(), ...models]), context);
++                    entry = {
++                        models: allowed.filter((model) => keys.has(catalogKey(model))),
++                        allowedBuiltins: allowed.filter((model) => !keys.has(catalogKey(model))),
+                         checkedAt,
 -                        lastModified: 0,
 -                        etag: undefined,
-+                    persist: personalize ? { models: published, checkedAt } : { ...catalog, models, checkedAt },
++                    };
++                }
++                await context.publish({
++                    persist: entry,
 +                    update: () => {
-+                        remote = published;
++                        useCatalog(entry.models, entry.allowedBuiltins);
                      },
                  });
 -                return;
-             }
+-            }
 -            if (!response.ok) {
 -                // Transient failure: the cached body and its validator stay valid, so keep the
 -                // etag and let the next refresh revalidate instead of downloading the catalog.
 -                await context.publish({ persist: { ...(stored ?? { models: [] }), checkedAt } });
 -                throw new Error(`Model catalog request failed for ${provider.id}: ${response.status}`);
-+            catch (error) {
-+                // Invalidate only this provider so a subsequent local reload cannot resurrect a stale list.
-+                if (!context.signal.aborted) {
-+                    await context.publish({
-+                        persist: stored ? null : undefined,
-+                        update: () => {
-+                            remote = undefined;
-+                        },
-+                    });
-+                }
-+                throw error;
-             }
+-            }
 -            const catalog = await readCatalog(provider.id, response);
 -            if (context.signal.aborted)
 -                return;
@@ -510,7 +562,7 @@ index a2ff17b..692b3fd 100644
 -                },
 -            }))) {
 -                return;
--            }
+             }
 -            if (!context.allowNetwork || context.signal.aborted)
 -                return;
 -            const response = await requestCatalog(provider.id, catalogBaseUrl, context.signal);
@@ -523,7 +575,18 @@ index a2ff17b..692b3fd 100644
 -                const catalog = await readCatalog(provider.id, response);
 -                if (isNewer(catalog.lastModified, localGeneratedAt))
 -                    remote = catalog.models;
--            }
++            catch (error) {
++                // Invalidate only this provider so a subsequent local reload cannot resurrect a stale list.
++                if (!context.signal.aborted) {
++                    await context.publish({
++                        persist: stored ? null : undefined,
++                        update: () => {
++                            useCatalog(undefined);
++                        },
++                    });
++                }
++                throw error;
+             }
 -            const personalized = await personalize(mergeModels(builtinModels(), remote), context);
 -            if (context.signal.aborted)
 -                return;

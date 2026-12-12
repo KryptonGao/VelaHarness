@@ -18,6 +18,7 @@ for (const [key, name] of [["locale", "vela.locale"], ["appearance", "vela.appea
 }
 
 const provider = (id: string, name: string, patch: Partial<ProviderSummary> = {}): ProviderSummary => ({
+  catalogMode: patch.custom || id === "radius" ? undefined : "latest",
   id, name, authenticated: false, stored: false, custom: false, authSource: null, methods: [{ type: "api_key", label: "API key" }], endpoint: null, modelCount: 0, ...patch,
 });
 const model = (providerId: string, providerName: string, id: string, patch: Partial<ModelSummary> = {}): ModelSummary => ({
@@ -72,7 +73,7 @@ function Harness() {
       const id = `${builtinId}@${crypto.randomUUID()}`;
       const number = catalog.providers.filter(item => item.builtinId === builtinId).length + 2;
       setCatalog(current => ({ ...current, providers: [...current.providers,
-        { ...base, id, name: `${base.name} #${number}`, builtinId, note: undefined, authenticated: false, stored: false, authSource: null }],
+        { ...base, id, name: `${base.name} #${number}`, builtinId, catalogMode: base.catalogMode && "latest", note: undefined, authenticated: false, stored: false, authSource: null }],
         models: [...current.models, ...current.models.filter(m => m.provider === builtinId).map(m => ({
           ...m, provider: id, providerName: `${base.name} #${number}`, available: false,
         }))] }));
@@ -80,6 +81,10 @@ function Harness() {
     },
     setProviderNote: async (id: string, note: string) => {
       setCatalog(current => ({ ...current, providers: current.providers.map(p => p.id === id ? { ...p, note } : p) }));
+      return null;
+    },
+    setProviderCatalogMode: async (id: string, catalogMode: ProviderSummary["catalogMode"]) => {
+      setCatalog(current => ({ ...current, providers: current.providers.map(p => p.id === id ? { ...p, catalogMode } : p) }));
       return null;
     },
     removeProviderAccount: async (id: string) => {

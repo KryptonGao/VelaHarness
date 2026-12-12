@@ -151,6 +151,8 @@
 
 .models-section { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .models-section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.models-models .models-section-head { flex-wrap: wrap; }
+.models-catalog-mode { margin-left: auto; max-width: 100%; font-size: calc(13px * var(--ui-scale)); }
 .models-label { display: flex; align-items: center; gap: 10px; }
 .models-label-hint { font-size: calc(12px * var(--ui-scale)); color: var(--text-dim); }
 .models-section > .settings-hint { margin: 0; font-size: calc(13px * var(--ui-scale)); color: var(--text-muted); }

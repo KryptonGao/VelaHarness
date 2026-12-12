@@ -539,6 +539,7 @@ const api: VelaApi = {
   addProviderAccount: (id) => ipcRenderer.invoke(IpcChannel.addProviderAccount, id),
   removeProviderAccount: (id) => ipcRenderer.invoke(IpcChannel.removeProviderAccount, id),
   setProviderNote: (id, note) => ipcRenderer.invoke(IpcChannel.setProviderNote, id, note),
+  setProviderCatalogMode: (id, mode) => ipcRenderer.invoke(IpcChannel.setProviderCatalogMode, id, mode),
   registerModel: (input: CustomModelInput) =>
     ipcRenderer.invoke(IpcChannel.registerModel, input) as Promise<AppState>,
   getAgentSettings: () => ipcRenderer.invoke(IpcChannel.getAgentSettings) as Promise<AgentSettings>,

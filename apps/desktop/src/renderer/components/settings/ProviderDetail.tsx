@@ -17,6 +17,7 @@ import {
 } from "./models-parts";
 import { authSourceKind, formatContext, loginMethodLabel, providerStatus } from "./models-view";
 import { SettingsSwitch } from "./primitives";
+import { SettingsSelect } from "./SettingsSelect";
 import { Icon } from "../icons";
 
 type ModelsApi = ReturnType<typeof useModels>;
@@ -249,8 +250,16 @@ function ModelList({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+  const [savingMode, setSavingMode] = useState(false);
   const listed = providerModels.filter((model) => model.available);
   const endpoint = provider.endpoint;
+
+  async function changeCatalogMode(mode: string) {
+    if (mode !== "latest" && mode !== "merged") return;
+    setSavingMode(true);
+    try { await models.setProviderCatalogMode(provider.id, mode); }
+    finally { setSavingMode(false); }
+  }
 
   function startEdit(model: ModelSummary): void {
     setEditing({ mode: "edit", model });
@@ -308,6 +317,20 @@ function ModelList({
           <span>{text.visibility}</span>
           {listed.length > 0 ? <span className="models-label-hint">{text.modelCount(listed.length)}</span> : null}
         </div>
+        {provider.catalogMode && (
+          <div className="models-catalog-mode" data-setting-id="model-catalog-mode">
+            <SettingsSelect
+              label={text.catalogMode}
+              value={provider.catalogMode}
+              disabled={savingMode}
+              options={[
+                { value: "latest", label: text.catalogLatest, description: text.catalogLatestHint },
+                { value: "merged", label: text.catalogMerged, description: text.catalogMergedHint },
+              ]}
+              onChange={changeCatalogMode}
+            />
+          </div>
+        )}
         {provider.custom && endpoint ? (
           <button
             type="button"

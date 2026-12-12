@@ -65,6 +65,7 @@ import {
   type ModelAuthEvent,
   type ModelCatalog,
   type ModelRefreshResult,
+  type ProviderCatalogMode,
   type UsageLimits,
   type PlanExecutionContextStrategy,
   type ProposedPlanItem,
@@ -2260,6 +2261,12 @@ export class AgentRuntime {
       for (const entry of this.conversations.values()) {
         if (entry.session?.model?.provider === id) this.syncFromSession(entry);
       }
+    });
+  }
+
+  setProviderCatalogMode(id: string, mode: ProviderCatalogMode): Promise<void> {
+    return this.exclusive(async () => {
+      await (await this.readyDirectory()).setProviderCatalogMode(id, mode);
     });
   }
 
