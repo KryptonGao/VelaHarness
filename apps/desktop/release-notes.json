@@ -1,134 +1,114 @@
 {
-  "version": "1.3.9",
+  "version": "1.3.10",
   "locales": {
     "en": {
-      "summary": "Organize workspaces into custom sections, follow GPT runs in grouped logs, and browse images and tables in larger previews.",
+      "summary": "Choose a model catalog for each account, compare costs in CNY or USD, and collapse long messages as you read.",
       "highlights": [
         {
-          "title": "Custom workspace sections",
-          "body": "Create named sections in the sidebar and drag workspaces between them to group related projects."
+          "title": "Model catalogs by account",
+          "body": "For supported accounts, Vela uses the latest Pi catalog by default. Choose Merge catalogs to keep models found only in the built-in list."
         },
         {
-          "title": "Grouped GPT run logs",
-          "body": "Follow each stage of a GPT run in the conversation and expand tool calls to inspect their details."
+          "title": "One currency for costs and forecasts",
+          "body": "In Usage statistics, choose CNY or USD to compare usage costs and task forecasts. By default, costs stay in their original currencies."
         },
         {
-          "title": "Full-screen images and larger tables",
-          "body": "Open images from a reply in a full-screen gallery and expand tables for a closer look."
-        },
-        {
-          "title": "Choose which project instructions load",
-          "body": "Choose AGENTS.md, CLAUDE.md, both, or automatic selection in Settings. You can also turn off automatic loading."
+          "title": "Short previews for long messages",
+          "body": "Long messages you send now start collapsed. Expand a preview to read the full text and collapse it again when you're done."
         }
       ],
       "improvements": [
-        "Choose separate syntax themes for light and dark modes and preview each in Settings.",
-        "Long conversations display turn navigation based on their height. Activity shows chats updated in the last five days.",
-        "Idle chats free memory and reload their history when opened. Large trace indexes are built off the main thread, and streaming text fades use less GPU memory."
+        "Estimates use Pi rates and per-request pricing tiers when you haven't saved a price. Only prices you save count toward spending limits.",
+        "If a catalog refresh fails, only the affected provider falls back to its built-in list. Your local models and overrides still apply.",
+        "Button tooltips disappear when the pointer leaves the button, even if it lands on a button without a tooltip."
       ]
     },
     "zh-CN": {
-      "summary": "用自定义分组整理工作区，在对话中查看分组的 GPT 运行日志，并在更大的预览中浏览图片和表格。",
+      "summary": "为每个账号选择模型目录，用人民币或美元比较费用，还能折叠长消息，方便回看对话。",
       "highlights": [
         {
-          "title": "自定义工作区分组",
-          "body": "在侧边栏创建命名分组，将工作区拖到不同分组，把相关项目放在一起。"
+          "title": "按账号选择模型目录",
+          "body": "支持此功能的账号默认优先使用 Pi 最新目录。选择「合并模型目录」后，也能看到仅在内置目录中列出的模型。"
         },
         {
-          "title": "分组的 GPT 运行日志",
-          "body": "在对话中查看 GPT 运行的各个阶段，展开工具调用即可查看详情。"
+          "title": "统一显示费用和预估金额",
+          "body": "在「用量统计」中选择人民币或美元，即可用同一币种查看用量费用和任务预估费用。默认保留原币种。"
         },
         {
-          "title": "全屏图片和表格预览",
-          "body": "在全屏图库中浏览回复里的图片，也可以展开表格查看细节。"
-        },
-        {
-          "title": "选择加载哪些项目指令",
-          "body": "在设置中选择 AGENTS.md、CLAUDE.md、两者或自动选择，也可以关闭自动加载。"
+          "title": "长消息折叠预览",
+          "body": "你发送的长消息默认折叠。点击「展开」查看全文，读完后可再次收起。"
         }
       ],
       "improvements": [
-        "为浅色和深色模式分别选择语法高亮主题，并在设置中预览。",
-        "长对话会根据内容高度显示轮次导航。活动视图显示最近五天内更新的对话。",
-        "闲置对话会释放内存，打开时再加载历史记录。大型追踪日志在后台线程建立索引，流式文本的渐显效果也减少了 GPU 内存占用。"
+        "未手动设置价格时，Vela 会参考 Pi 目录价格，按每次请求的用量分档估算费用。费用上限仍只计入你手动设置的价格。",
+        "目录刷新失败时，只有受影响的提供方会回退到内置列表。本地添加的模型和自定义设置仍然生效。",
+        "指针离开按钮时，提示会立即消失，即使移到没有提示的按钮上也不会残留。"
       ]
     },
     "zh-TW": {
-      "summary": "使用自訂分組整理工作區，在對話中查看分組的 GPT 執行記錄，並在較大的預覽中瀏覽圖片和表格。",
+      "summary": "為每個帳號選擇模型目錄，以人民幣或美元比較費用，還能收合長訊息，方便回顧對話。",
       "highlights": [
         {
-          "title": "自訂工作區分組",
-          "body": "在側邊欄建立命名分組，將工作區拖曳到不同分組，把相關專案放在一起。"
+          "title": "依帳號選擇模型目錄",
+          "body": "支援此功能的帳號預設優先使用 Pi 最新目錄。合併模型目錄後，也能看到只列在內建目錄中的模型。"
         },
         {
-          "title": "分組的 GPT 執行記錄",
-          "body": "在對話中查看 GPT 執行的各個階段，展開工具呼叫即可查看詳細資訊。"
+          "title": "以同一幣別查看費用與預估金額",
+          "body": "在「用量統計」中選擇人民幣或美元，即可以同一幣別查看使用費用與任務預估費用。預設保留原幣別。"
         },
         {
-          "title": "全螢幕圖片和表格預覽",
-          "body": "在全螢幕相簿中瀏覽回覆裡的圖片，也可以展開表格查看細節。"
-        },
-        {
-          "title": "選擇要載入的專案指令",
-          "body": "在設定中選擇 AGENTS.md、CLAUDE.md、兩者或自動選擇，也可以關閉自動載入。"
+          "title": "收合長訊息",
+          "body": "你傳送的長訊息預設會收合。點選「展開」查看全文，讀完後可再次收合。"
         }
       ],
       "improvements": [
-        "為淺色和深色模式分別選擇語法醒目提示主題，並在設定中預覽。",
-        "較長的對話會依內容高度顯示輪次導覽。活動檢視顯示最近五天內更新的對話。",
-        "閒置對話會釋放記憶體，開啟時再載入歷程記錄。大型追蹤記錄在背景執行緒建立索引，串流文字的淡入效果也減少了 GPU 記憶體用量。"
+        "若未手動設定價格，Vela 會參考 Pi 目錄價格，依每次請求的用量分級估算費用。費用上限仍只採計你手動設定的價格。",
+        "目錄更新失敗時，只有受影響的供應商會改用內建清單。本機新增的模型和自訂設定仍然有效。",
+        "指標離開按鈕時，提示會立即消失，即使移到沒有提示的按鈕上也不會殘留。"
       ]
     },
     "ja": {
-      "summary": "ワークスペースをカスタムセクションで整理し、GPT の実行ログを段階ごとに確認できます。画像や表は拡大して表示できます。",
+      "summary": "アカウントごとにモデルカタログを選び、人民元や米ドルで費用を比較できます。長いメッセージも折りたためるようになりました。",
       "highlights": [
         {
-          "title": "ワークスペースのカスタムセクション",
-          "body": "サイドバーに名前付きのセクションを作り、ワークスペースをドラッグして関連するプロジェクトをまとめられます。"
+          "title": "アカウントごとのモデルカタログ",
+          "body": "対応アカウントでは、標準で Pi の最新カタログを優先します。カタログを統合すると、内蔵カタログにしかないモデルも表示できます。"
         },
         {
-          "title": "GPT の実行ログをグループ表示",
-          "body": "会話の中で GPT の実行段階を確認できます。ツール呼び出しを展開すると詳細が表示されます。"
+          "title": "費用と予測の通貨を統一",
+          "body": "使用量統計で人民元または米ドルを選ぶと、利用料金とタスクの予測費用を同じ通貨で確認できます。初期設定では元の通貨で表示します。"
         },
         {
-          "title": "画像の全画面表示と表の拡大",
-          "body": "返信内の画像を全画面ギャラリーで閲覧し、表を拡大して細部を確認できます。"
-        },
-        {
-          "title": "読み込むプロジェクト指示を選択",
-          "body": "設定で AGENTS.md、CLAUDE.md、両方、または自動選択を指定できます。自動読み込みを無効にすることもできます。"
+          "title": "長いメッセージのプレビュー",
+          "body": "送信した長いメッセージは折りたたんで表示されます。展開して全文を読み、再び折りたたむことができます。"
         }
       ],
       "improvements": [
-        "ライトモードとダークモードで別々の構文ハイライトテーマを選び、設定でプレビューできます。",
-        "会話の高さに応じてターンナビゲーションが表示されます。アクティビティには過去5日間に更新されたチャットが表示されます。",
-        "使っていないチャットはメモリを解放し、開いたときに履歴を読み込みます。大きなトレースのインデックス作成をバックグラウンドで行い、ストリーミング中の文字のフェード表示に使う GPU メモリも削減しました。"
+        "価格を保存していない場合は、Pi の料金表とリクエストごとの段階料金で費用を見積もります。費用上限の判定には手動で保存した価格のみを使います。",
+        "カタログの更新に失敗したプロバイダーだけが内蔵リストに切り替わります。ローカルのモデルや個別設定は引き続き有効です。",
+        "ポインターをツールチップのないボタンに移したときも、前のボタンのツールチップが消えるようになりました。"
       ]
     },
     "ko": {
-      "summary": "작업 공간을 사용자 지정 섹션으로 정리하고, 단계별로 묶인 GPT 실행 로그를 확인하고, 이미지와 표를 더 크게 볼 수 있습니다.",
+      "summary": "계정별로 모델 카탈로그를 선택하고 위안화나 미국 달러로 비용을 비교할 수 있습니다. 긴 메시지도 접어 볼 수 있습니다.",
       "highlights": [
         {
-          "title": "작업 공간 섹션 만들기",
-          "body": "사이드바에 이름을 지정한 섹션을 만들고 작업 공간을 드래그해 관련 프로젝트를 한곳에 모을 수 있습니다."
+          "title": "계정별 모델 카탈로그",
+          "body": "지원되는 계정은 기본적으로 최신 Pi 카탈로그를 사용합니다. 카탈로그를 병합하면 내장 목록에만 있는 모델도 표시됩니다."
         },
         {
-          "title": "단계별 GPT 실행 로그",
-          "body": "대화에서 GPT 실행의 각 단계를 확인하고 도구 호출을 펼쳐 세부 정보를 볼 수 있습니다."
+          "title": "비용과 예상 금액을 같은 통화로 표시",
+          "body": "사용량 통계에서 위안화 또는 미국 달러를 선택하면 사용 비용과 작업 예상 비용을 같은 통화로 볼 수 있습니다. 기본값은 원래 통화입니다."
         },
         {
-          "title": "전체 화면 이미지와 표 확대",
-          "body": "답변에 포함된 이미지를 전체 화면 갤러리에서 보고, 표를 확대해 내용을 자세히 확인할 수 있습니다."
-        },
-        {
-          "title": "불러올 프로젝트 지침 선택",
-          "body": "설정에서 AGENTS.md, CLAUDE.md, 둘 다 또는 자동 선택을 지정할 수 있습니다. 자동 불러오기를 끌 수도 있습니다."
+          "title": "긴 메시지 미리 보기",
+          "body": "내가 보낸 긴 메시지는 기본적으로 접혀 있습니다. 펼쳐서 전체 내용을 읽고 다시 접을 수 있습니다."
         }
       ],
       "improvements": [
-        "라이트 모드와 다크 모드의 구문 강조 테마를 따로 선택하고 설정에서 미리 볼 수 있습니다.",
-        "대화 높이에 따라 턴 이동 메뉴가 표시됩니다. 활동 보기에는 최근 5일 동안 업데이트된 채팅이 표시됩니다.",
-        "사용하지 않는 채팅은 메모리를 비우고 다시 열 때 기록을 불러옵니다. 대용량 트레이스는 백그라운드 스레드에서 인덱싱하며, 스트리밍 텍스트의 페이드 효과는 GPU 메모리를 더 적게 사용합니다."
+        "저장한 가격이 없으면 Pi 카탈로그 요금과 요청별 구간 요금을 적용해 비용을 추정합니다. 비용 한도에는 직접 저장한 가격만 반영됩니다.",
+        "카탈로그 갱신에 실패한 제공업체만 내장 목록으로 전환됩니다. 로컬 모델과 사용자 설정은 그대로 적용됩니다.",
+        "포인터를 툴팁이 없는 버튼으로 옮겨도 이전 버튼의 툴팁이 사라집니다."
       ]
     }
   }
