@@ -164,6 +164,22 @@ describe("modular system prompt", () => {
     }
   });
 
+  it("updates the model identity without changing the locked prompt after a model switch", async t => {
+    const f = await fixture(t);
+    const id = await f.create();
+    const first = await f.send(id);
+    assert.doesNotMatch(first.head, /<model>|prompt-model/);
+    assert.match(contextRecords(first).at(-1)!, /<control id="model_capabilities">[\s\S]*prompt-model/);
+    await f.runtime().registerModel({ providerId: "prompt-local", providerName: "Prompt fixture", modelId: "alternate-model",
+      modelName: "Alternate", api: "openai-completions", baseUrl: "http://127.0.0.1:1/v1",
+      apiKey: "synthetic-test-key", reasoning: false, contextWindow: 32768, maxTokens: 4096 });
+    await f.runtime().selectModel("prompt-local", "alternate-model", id);
+    const next = await f.send(id);
+    assert.equal(next.head, first.head);
+    assert.match(contextRecords(next).at(-1)!, /alternate-model/);
+    assert.doesNotMatch(contextRecords(next).at(-1)!, /prompt-model/);
+  });
+
   it("keeps checklist tool names out of a locked Codex base and leaves them to the mode record", { timeout: 30_000 }, async t => {
     const f = await fixture(t, { systemPromptProfile: "codex" });
     f.runtime().setRunView(true);

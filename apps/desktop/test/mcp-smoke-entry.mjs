@@ -23,7 +23,7 @@ function packageEntry(name, relative = 'dist/index.js', from = require) {
   if (packaged) assert.ok(packageDir.startsWith(root + '/'), 'dependency escaped app.asar: ' + name);
   const file = join(packageDir, relative);
   assert.ok(existsSync(file), 'missing package entry: ' + file);
-  assert.equal(JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8')).version, '1.3.0');
+  assert.equal(JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8')).version, '1.10.0');
   return file;
 }
 async function eventually(read, accept, description) {

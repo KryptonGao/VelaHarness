@@ -106,7 +106,7 @@ Codex 部分的阈值与开关状态引自上游源码，尚未在本仓库核�
 
 ### 阶段 0：Pi 补丁
 
-修改 `patches/@earendil-works__pi-coding-agent@1.3.0.patch`：
+修改 `patches/@earendil-works__pi-coding-agent@1.10.0.patch`：
 
 1. `dist/index.{js,d.ts}` 补导出 `prepareCompaction` 与 `CompactionPreparation`。
 2. 给 `_commitBoundaryDrafts` 增加可选的提交 guard 与注册入口，不改变 `turn_end` 现有行为。

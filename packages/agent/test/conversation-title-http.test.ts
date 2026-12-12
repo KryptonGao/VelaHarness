@@ -104,7 +104,11 @@ describe("conversation title HTTP session routing", () => {
     assert.equal(requests.length, 2);
     assert.equal(requests[0]!.temperature, 0.2);
     assert.equal("temperature" in requests[1]!, false);
-    assert.match(String(requests[1]!.instructions), /return only the title/);
+    const input = requests[1]!.input;
+    assert.ok(Array.isArray(input));
+    assert.equal(input[0]?.role, "developer");
+    assert.match(input[0].content, /return only the title/);
+    assert.equal(input[1]?.role, "user");
     assert.equal("prompt_cache_key" in requests[1]!, false);
   });
 

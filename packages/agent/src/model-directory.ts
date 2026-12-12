@@ -265,7 +265,7 @@ export class ModelDirectory {
     if (!token || !accountId) return [];
     let cached = this.speedCatalogs.get(provider);
     if (!cached || cached.accountId !== accountId || cached.expires <= Date.now()) {
-      const result = fetch("https://chatgpt.com/backend-api/codex/models?client_version=0.171.0", {
+      const result = fetch(codexModelsUrl, {
         headers: { Authorization: `Bearer ${token}`, "ChatGPT-Account-Id": accountId, originator: "codex_cli_rs", Accept: "application/json" },
         signal: AbortSignal.timeout(10_000),
         redirect: "error",
@@ -1200,6 +1200,8 @@ function isAuthSource(value: string | undefined): value is AuthSource {
 
 const codexProviderId = "openai-codex";
 const codexUsageUrl = "https://chatgpt.com/backend-api/wham/usage";
+// Codex filters the account's catalog by client version. Recheck new Pi models against this catalog on upgrades.
+const codexModelsUrl = "https://chatgpt.com/backend-api/codex/models?client_version=0.177.1";
 
 /** ChatGPT 访问令牌是 JWT，账号 ID 在 `https://api.openai.com/auth` 声明里。 */
 function chatgptAccountId(token: string): string | null {

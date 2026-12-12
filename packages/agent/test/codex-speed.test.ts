@@ -18,7 +18,7 @@ test("Codex speed discovery honors explicit tiers, older catalogs and account-sp
 });
 
 async function setupCodex(t: TestContext, options: {
-  catalog?: (account: string) => Response | Promise<Response>;
+  catalog?: (account: string, clientVersion: string | null) => Response | Promise<Response>;
   secondaryAccount?: boolean;
 } = {}) {
   const bodies: Record<string, unknown>[] = [];
@@ -86,7 +86,7 @@ async function setupCodex(t: TestContext, options: {
       const account = new Headers(init?.headers).get("ChatGPT-Account-Id");
       assert.ok(account);
       lookups++;
-      if (options.catalog) return options.catalog(account);
+      if (options.catalog) return options.catalog(account, url.searchParams.get("client_version"));
       assert.equal(account, "fixture");
       return speedCatalog(model, "priority", "ultrafast");
     }
@@ -193,6 +193,23 @@ test("re-entering a chat restores its last send, not an unsent picker change or 
   await restored.prompt(first, "After restart");
   assert.equal(requestFor(bodies, "After restart").model, model);
   assert.equal((await restored.createConversation(cwd)).modelId, other.id);
+});
+
+test("the Codex catalog advertises Fast for GPT-6.3 Astra and the selected tier reaches Responses", async t => {
+  const model = "gpt-6.3-astra";
+  const { runtime, cwd, provider, bodies } = await setupCodex(t, {
+    // The same account gets GPT-6.2 Astra but no GPT-6.3 Astra with client 0.171.0.
+    catalog: (_account, version) => version && version.localeCompare("0.177.1", "en", { numeric: true }) >= 0
+      ? speedCatalog(model, "priority")
+      : speedCatalog("gpt-6.2-astra", "priority"),
+  });
+  const { conversationId } = await runtime.createRunConversation({ cwd, sandboxMode: "full", model: { provider, id: model } });
+  assert.deepEqual(await runtime.getCodexSpeedTiers(provider, model), ["priority"]);
+  await assert.rejects(runtime.setCodexSpeed(provider, model, "ultrafast", conversationId), /当前模型不支持此速度/);
+  await runtime.setCodexSpeed(provider, model, "priority", conversationId);
+  await runtime.prompt(conversationId, "Hello");
+  assert.equal(bodies.at(-1)?.model, model);
+  assert.equal(bodies.at(-1)?.service_tier, "priority");
 });
 
 test("main and side chats send the selected Codex tier through Pi's real Responses transport", async t => {

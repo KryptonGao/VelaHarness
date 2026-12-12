@@ -1,5 +1,5 @@
 diff --git a/dist/core/agent-session.d.ts b/dist/core/agent-session.d.ts
-index 45de709..23696ec 100644
+index 3aac910..07b5378 100644
 --- a/dist/core/agent-session.d.ts
 +++ b/dist/core/agent-session.d.ts
 @@ -17,7 +17,7 @@ import type { ImageContent, Model, TextContent } from "@earendil-works/pi-ai/com
@@ -11,10 +11,10 @@ index 45de709..23696ec 100644
  import { type CustomMessage } from "./messages.ts";
  import type { ModelRuntime } from "./model-runtime.ts";
  import { type PromptTemplate } from "./prompt-templates.ts";
-@@ -217,6 +217,16 @@ export interface SessionStats {
-     cost: number;
-     contextUsage?: ContextUsage;
- }
+@@ -231,6 +231,16 @@ export interface TreeNavigationTarget {
+  * moves the leaf to its parent and returns its text for the editor; any other entry becomes the leaf.
+  */
+ export declare function resolveTreeNavigationTarget(entry: SessionEntry): TreeNavigationTarget;
 +export type CompactionCommitContext = {
 +    readonly drafts: readonly Readonly<SessionBoundaryDraft>[];
 +} & ({
@@ -28,7 +28,7 @@ index 45de709..23696ec 100644
  export declare class AgentSession {
      readonly agent: Agent;
      readonly sessionManager: SessionManager;
-@@ -238,6 +248,7 @@ export declare class AgentSession {
+@@ -255,6 +265,7 @@ export declare class AgentSession {
      private _pendingCustomMessages;
      private _compactionAbortController;
      private _autoCompactionAbortController;
@@ -36,7 +36,7 @@ index 45de709..23696ec 100644
      private _overflowRecoveryAttempted;
      private _branchSummaryAbortController;
      private _retryAbortController;
-@@ -353,6 +364,12 @@ export declare class AgentSession {
+@@ -381,6 +392,12 @@ export declare class AgentSession {
      private _createBoundaryPreviewManager;
      private _getPendingBoundaryMessages;
      private _buildBoundaryContext;
@@ -49,7 +49,7 @@ index 45de709..23696ec 100644
      private _commitBoundaryDrafts;
      private _reportInvalidBoundaryContinuation;
      /** Emit an event to all listeners */
-@@ -720,6 +737,8 @@ export declare class AgentSession {
+@@ -776,6 +793,8 @@ export declare class AgentSession {
       * @param customInstructions Optional instructions for the compaction summary
       */
      compact(customInstructions?: string): Promise<CompactionResult>;
@@ -59,10 +59,10 @@ index 45de709..23696ec 100644
       * Cancel in-progress compaction (manual or auto).
       */
 diff --git a/dist/core/agent-session.js b/dist/core/agent-session.js
-index 11ab140..69f8a9b 100644
+index 38d0081..3f72d40 100644
 --- a/dist/core/agent-session.js
 +++ b/dist/core/agent-session.js
-@@ -102,6 +102,7 @@ export class AgentSession {
+@@ -142,6 +142,7 @@ export class AgentSession {
      // Compaction state
      _compactionAbortController = undefined;
      _autoCompactionAbortController = undefined;
@@ -70,7 +70,7 @@ index 11ab140..69f8a9b 100644
      _overflowRecoveryAttempted = false;
      // Branch summarization state
      _branchSummaryAbortController = undefined;
-@@ -512,7 +513,7 @@ export class AgentSession {
+@@ -583,7 +584,7 @@ export class AgentSession {
              toolResultEntryIds,
              outcome: this._lastActivityOutcome,
          }, (entries) => this._buildBoundaryContext(entries, "turn_end"));
@@ -79,7 +79,7 @@ index 11ab140..69f8a9b 100644
          if (boundary.continue && !this._buildBoundaryContext([], "turn_end").canContinue) {
              this._reportInvalidBoundaryContinuation("turn_end");
              return false;
-@@ -576,7 +577,7 @@ export class AgentSession {
+@@ -647,7 +648,7 @@ export class AgentSession {
          }
          this.agent.state.messages = projection.messages;
      }
@@ -88,7 +88,7 @@ index 11ab140..69f8a9b 100644
          const appended = [];
          for (const draft of drafts) {
              let entryId;
-@@ -592,7 +593,7 @@ export class AgentSession {
+@@ -663,7 +664,7 @@ export class AgentSession {
                      break;
                  case "compaction": {
                      const tokensBefore = estimateProjectedContextTokens(manager.buildSessionProjection(), manager.getBranch()).tokens;
@@ -97,7 +97,7 @@ index 11ab140..69f8a9b 100644
                      break;
                  }
              }
-@@ -633,8 +634,15 @@ export class AgentSession {
+@@ -704,8 +705,15 @@ export class AgentSession {
                      : finalRole === "assistant" && this.agent.hasQueuedMessages()),
          };
      }
@@ -115,7 +115,34 @@ index 11ab140..69f8a9b 100644
          this._refreshFinalizedContext();
          for (const entry of appended)
              this._emit({ type: "entry_appended", entry });
-@@ -1541,7 +1549,7 @@ export class AgentSession {
+@@ -1152,11 +1160,14 @@ export class AgentSession {
+     get systemPrompt() {
+         return buildSystemPrompt({
+             ...(this._runSystemPromptOptions ?? this._baseSystemPromptOptions),
+-            model: this._promptModel(),
++            model: this._runSystemPromptOptions && !this._runSystemPromptOptions.model ? undefined : this._promptModel(),
+         });
+     }
+     /** The model section's identity: always the model the next request goes to. */
+     _promptModel() {
++        // Vela also builds tool loadouts before a model is selected.
++        if (!this.agent.state.model)
++            return undefined;
+         const { id, name, provider } = this.agent.state.model;
+         return { id, name, provider };
+     }
+@@ -1428,7 +1439,9 @@ export class AgentSession {
+         // The tool list and rules must match the declarations the request carries.
+         options.hiddenTools = [...this._hiddenDeclarations];
+         // The model may have changed since the options were built (setModel, cycleModel, extensions).
+-        options.model = this._promptModel();
++        // A sealed prompt moves the model identity to live context and clears this section.
++        if (options.model)
++            options.model = this._promptModel();
+         const sections = diffSystemPromptSections(getCurrentSystemMessage(messages)?.sections ?? {}, buildSystemPromptSections(options));
+         return sections ? { role: "system", content: "", sections, timestamp: Date.now() } : undefined;
+     }
+@@ -1677,7 +1690,7 @@ export class AgentSession {
          this._abortDuringBeforeSettle = false;
          try {
              const result = await this._extensionRunner.emitBoundary({ type: "agent_before_settle", outcome: this._lastActivityOutcome }, (entries) => this._buildBoundaryContext(entries, "agent_before_settle"));
@@ -124,7 +151,7 @@ index 11ab140..69f8a9b 100644
              this._flushPendingCustomMessages();
              const finalContext = this._buildBoundaryContext([], "agent_before_settle");
              if (this._abortDuringBeforeSettle)
-@@ -2205,13 +2213,13 @@ export class AgentSession {
+@@ -2390,13 +2403,13 @@ export class AgentSession {
          let fromExtension = false;
          let cancelledByExtension = false;
          try {
@@ -140,7 +167,7 @@ index 11ab140..69f8a9b 100644
              if (!preparation) {
                  // Check why we can't compact
                  const lastEntry = pathEntries[pathEntries.length - 1];
-@@ -2236,8 +2244,12 @@ export class AgentSession {
+@@ -2421,8 +2434,12 @@ export class AgentSession {
                      throw new Error("Compaction cancelled");
                  }
                  if (result?.compaction) {
@@ -155,7 +182,7 @@ index 11ab140..69f8a9b 100644
                  }
              }
              let summary;
-@@ -2247,11 +2259,7 @@ export class AgentSession {
+@@ -2432,11 +2449,7 @@ export class AgentSession {
              let details;
              if (extensionCompaction) {
                  // Extension provided compaction content
@@ -168,7 +195,7 @@ index 11ab140..69f8a9b 100644
              }
              else {
                  // Shared default summary generator, also used by automatic compaction.
-@@ -2265,12 +2273,14 @@ export class AgentSession {
+@@ -2450,12 +2463,14 @@ export class AgentSession {
              if (this._compactionAbortController.signal.aborted) {
                  throw new Error("Compaction cancelled");
              }
@@ -187,7 +214,7 @@ index 11ab140..69f8a9b 100644
              if (this._extensionRunner && savedCompactionEntry) {
                  await this._extensionRunner.emit({
                      type: "session_compact",
-@@ -2325,6 +2335,24 @@ export class AgentSession {
+@@ -2510,6 +2525,24 @@ export class AgentSession {
              this._clearManualCompactionState();
          }
      }
@@ -212,7 +239,7 @@ index 11ab140..69f8a9b 100644
      /**
       * Cancel in-progress compaction (manual or auto).
       */
-@@ -2490,7 +2518,7 @@ export class AgentSession {
+@@ -2675,7 +2708,7 @@ export class AgentSession {
       * @returns Whether the post-run loop should call `agent.continue()`
       */
      async _runAutoCompaction(reason, willRetry) {
@@ -221,7 +248,7 @@ index 11ab140..69f8a9b 100644
          const settings = this.settingsManager.getCompactionSettings(model);
          let abortController;
          let started = false;
-@@ -2501,7 +2529,7 @@ export class AgentSession {
+@@ -2686,7 +2719,7 @@ export class AgentSession {
                  return false;
              }
              const pathEntries = this.sessionManager.getBranch();
@@ -230,7 +257,7 @@ index 11ab140..69f8a9b 100644
              if (!preparation) {
                  return false;
              }
-@@ -2526,8 +2554,11 @@ export class AgentSession {
+@@ -2711,8 +2744,11 @@ export class AgentSession {
                      throw new Error("Compaction cancelled");
                  }
                  if (extensionResult?.compaction) {
@@ -244,7 +271,7 @@ index 11ab140..69f8a9b 100644
                  }
              }
              abortController.signal.throwIfAborted();
-@@ -2538,11 +2569,7 @@ export class AgentSession {
+@@ -2723,11 +2759,7 @@ export class AgentSession {
              let details;
              if (extensionCompaction) {
                  // Extension provided compaction content
@@ -257,7 +284,7 @@ index 11ab140..69f8a9b 100644
              }
              else {
                  // Shared default summary generator, also used by manual compaction.
-@@ -2554,12 +2581,14 @@ export class AgentSession {
+@@ -2739,12 +2771,14 @@ export class AgentSession {
                  details = compactResult.details;
              }
              abortController.signal.throwIfAborted();
@@ -277,10 +304,10 @@ index 11ab140..69f8a9b 100644
                  await this._extensionRunner.emit({
                      type: "session_compact",
 diff --git a/dist/core/extensions/types.d.ts b/dist/core/extensions/types.d.ts
-index 43c7ad4..0b6d59f 100644
+index 0bc0d23..c311cf1 100644
 --- a/dist/core/extensions/types.d.ts
 +++ b/dist/core/extensions/types.d.ts
-@@ -774,6 +774,8 @@ export interface CompactionEntryDraft {
+@@ -817,6 +817,8 @@ export interface CompactionEntryDraft {
      firstKeptEntryId: string | null;
      details?: unknown;
      usage?: Usage;
@@ -289,7 +316,7 @@ index 43c7ad4..0b6d59f 100644
  }
  export type SessionBoundaryDraft = CustomEntryDraft | CustomMessageEntryDraft | ContextEditEntryDraft | CompactionEntryDraft;
  export interface BoundaryContextPreview {
-@@ -1136,7 +1138,7 @@ export interface SessionBeforeForkResult {
+@@ -1179,7 +1181,7 @@ export interface SessionBeforeForkResult {
  }
  export interface SessionBeforeCompactResult {
      cancel?: boolean;
@@ -299,7 +326,7 @@ index 43c7ad4..0b6d59f 100644
  export interface SessionBeforeTreeResult {
      cancel?: boolean;
 diff --git a/dist/core/model-runtime.d.ts b/dist/core/model-runtime.d.ts
-index 5bf6433..ec06c7d 100644
+index f0c364a..d5a7f95 100644
 --- a/dist/core/model-runtime.d.ts
 +++ b/dist/core/model-runtime.d.ts
 @@ -67,6 +67,8 @@ export declare class ModelRuntime implements Models {
@@ -312,10 +339,10 @@ index 5bf6433..ec06c7d 100644
      getModel(providerId: string, modelId: string): Model<Api> | undefined;
      getModelsOfType<TType extends ModelType>(type: TType, providerId?: string): readonly ModelTypeMap[TType][];
 diff --git a/dist/core/model-runtime.js b/dist/core/model-runtime.js
-index 835de97..bd782dd 100644
+index e10d046..33dcd4c 100644
 --- a/dist/core/model-runtime.js
 +++ b/dist/core/model-runtime.js
-@@ -286,6 +286,19 @@ export class ModelRuntime {
+@@ -290,6 +290,19 @@ export class ModelRuntime {
      getProvider(providerId) {
          return this.models.getProvider(providerId);
      }
@@ -359,7 +386,7 @@ index 9c81ec8..4fbb406 100644
  //# sourceMappingURL=remote-catalog-provider.d.ts.map
 \ No newline at end of file
 diff --git a/dist/core/remote-catalog-provider.js b/dist/core/remote-catalog-provider.js
-index a2ff17b..add5a49 100644
+index 179f2b3..70250e0 100644
 --- a/dist/core/remote-catalog-provider.js
 +++ b/dist/core/remote-catalog-provider.js
 @@ -16,11 +16,17 @@ function isSupportedModelType(model) {
@@ -396,71 +423,43 @@ index a2ff17b..add5a49 100644
 -function remoteModels(entry, localGeneratedAt) {
 -    return entry && isNewer(entry.lastModified, localGeneratedAt) ? entry.models : [];
 -}
- function requestCatalog(providerId, catalogBaseUrl, signal, validator) {
-     const url = new URL(`/api/models/providers/${encodeURIComponent(providerId)}`, catalogBaseUrl);
-     url.searchParams.set("types", REMOTE_CATALOG_MODEL_TYPES.join(","));
-@@ -65,125 +64,99 @@ function requestCatalog(providerId, catalogBaseUrl, signal, validator) {
+ /**
+  * Request one provider's catalog from pi.dev. The User-Agent carries this pi's version, and pi.dev
+  * serves the newest catalog published for a minimum version at or below it (see
+@@ -72,79 +71,9 @@ function requestCatalog(providerId, catalogBaseUrl, signal, validator) {
          signal,
      }, { attemptTimeoutMs: REMOTE_CATALOG_ATTEMPT_TIMEOUT_MS });
  }
 -/** Add a persisted pi.dev catalog overlay to a static built-in provider. */
 -export function withRemoteCatalog(provider, catalogBaseUrl = DEFAULT_CATALOG_BASE_URL, localGeneratedAt) {
 -    let dynamicModels = [];
-+/** Vela treats each pi.dev response as a complete catalog, regardless of snapshot timestamps. */
-+export function withRemoteCatalog(provider, catalogBaseUrl) {
-+    return catalogProvider(provider, catalogBaseUrl);
-+}
-+export function withPersonalizedCatalog(provider, personalize, catalogBaseUrl) {
-+    return catalogProvider(provider, catalogBaseUrl, personalize);
-+}
-+function catalogProvider(provider, catalogBaseUrl = DEFAULT_CATALOG_BASE_URL, personalize) {
-+    const catalogPolicy = { mode: "latest" };
-+    const builtins = () => provider.getAllModels?.() ?? provider.getModels();
-+    let remote;
-+    let merged;
-+    function useCatalog(models, allowedBuiltins) {
-+        remote = models;
-+        const extras = personalize ? allowedBuiltins ?? [] : builtins();
-+        merged = models && catalogModels([...extras, ...models]);
-+    }
-+    const getAllModels = () => (catalogPolicy.mode === "merged" ? merged : remote) ?? builtins();
-     return {
-         ...provider,
+-    return {
+-        ...provider,
 -        getModels: () => mergeModels(provider.getModels(), dynamicModels.filter((model) => isModelType(model, "chat"))),
 -        getAllModels: () => mergeModels(provider.getAllModels?.() ?? provider.getModels(), dynamicModels),
-+        catalogPolicy: provider.getModels().length ? catalogPolicy : undefined,
-+        getModels: () => getAllModels().filter((model) => isModelType(model, "chat")),
-+        getAllModels,
-         refreshModels: async (context) => {
-             const stored = context.stored;
+-        // pi.dev serves the catalog, so a stale provider login must not block or fail its refresh.
+-        refreshModelsAuth: "configured",
+-        refreshModels: async (context) => {
+-            const stored = context.stored;
 -            const restored = remoteModels(stored, localGeneratedAt).filter((model) => model.provider === provider.id);
-+            const restored = catalogModels((stored?.models ?? []).filter((model) => model.provider === provider.id));
-+            const offline = process.env.PI_OFFLINE !== undefined;
-             if (!(await context.publish({
-                 update: () => {
+-            if (!(await context.publish({
+-                update: () => {
 -                    dynamicModels = restored;
-+                    const allowed = personalize && Array.isArray(stored?.allowedBuiltins)
-+                        ? stored.allowedBuiltins.filter((model) => model?.provider === provider.id && isSupportedModelType(model))
-+                        : undefined;
-+                    useCatalog(!offline && (restored.length || allowed) ? restored : undefined, allowed);
-                 },
-             }))) {
-                 return;
-             }
+-                },
+-            }))) {
+-                return;
+-            }
 -            if (!context.allowNetwork || context.signal.aborted)
-+            if (offline || !context.allowNetwork || context.signal.aborted)
-                 return;
+-                return;
 -            // Skip the request if pi.dev was checked less than REMOTE_CATALOG_REFRESH_INTERVAL_MS ago.
 -            // An entry without lastModified (saved by an older pi, or after a failed first request) is
 -            // always refetched: remoteModels() ignores it, so waiting would leave the overlay empty.
 -            if (!context.force &&
 -                stored?.checkedAt !== undefined &&
 -                stored.lastModified !== undefined &&
-+            // Personalized catalogs must be filtered again for the current credential.
-+            if (!personalize && !context.force && restored.length && stored?.checkedAt !== undefined &&
-                 Date.now() - stored.checkedAt < REMOTE_CATALOG_REFRESH_INTERVAL_MS) {
-                 return;
-             }
+-                Date.now() - stored.checkedAt < REMOTE_CATALOG_REFRESH_INTERVAL_MS) {
+-                return;
+-            }
 -            // Only revalidate when a cached body backs the validator, so a 304 can never
 -            // leave the overlay empty.
 -            const validator = stored && stored.models.length > 0 ? stored.etag : undefined;
@@ -478,44 +477,11 @@ index a2ff17b..add5a49 100644
 -                await context.publish({
 -                    persist: {
 -                        ...(stored ?? { models: [] }),
-+            const validator = !personalize && restored.length ? stored?.etag : undefined;
-+            try {
-+                const response = await requestCatalog(provider.id, catalogBaseUrl, context.signal, validator);
-+                if (context.signal.aborted)
-+                    return;
-+                const checkedAt = Date.now();
-+                if (response.status === 304 && validator) {
-+                    await context.publish({ persist: { ...stored, checkedAt } });
-+                    return;
-+                }
-+                if (!response.ok)
-+                    throw new Error(`Model catalog request failed for ${provider.id}: ${response.status}`);
-+                const catalog = await readCatalog(provider.id, response);
-+                const models = catalogModels(catalog.models);
-+                if (!models.length)
-+                    throw new Error(`Empty model catalog for ${provider.id}`);
-+                if (context.signal.aborted)
-+                    return;
-+                let entry = { ...catalog, models, checkedAt };
-+                if (personalize) {
-+                    // Filter both sources together once. Keep the allowed built-in extras separate
-+                    // so switching modes never exposes models outside this account's catalog.
-+                    const keys = new Set(models.map(catalogKey));
-+                    const allowed = await personalize(catalogModels([...builtins(), ...models]), context);
-+                    entry = {
-+                        models: allowed.filter((model) => keys.has(catalogKey(model))),
-+                        allowedBuiltins: allowed.filter((model) => !keys.has(catalogKey(model))),
-                         checkedAt,
+-                        checkedAt,
 -                        lastModified: 0,
 -                        etag: undefined,
-+                    };
-+                }
-+                await context.publish({
-+                    persist: entry,
-+                    update: () => {
-+                        useCatalog(entry.models, entry.allowedBuiltins);
-                     },
-                 });
+-                    },
+-                });
 -                return;
 -            }
 -            if (!response.ok) {
@@ -537,7 +503,16 @@ index a2ff17b..add5a49 100644
 -            });
 -        },
 -    };
--}
++/** Vela treats each pi.dev response as a complete catalog, regardless of snapshot timestamps. */
++export function withRemoteCatalog(provider, catalogBaseUrl) {
++    return catalogProvider(provider, catalogBaseUrl);
+ }
+ /**
+  * Rewrite a saved OpenRouter list from pi 1.7.0 or older, where `openrouter-images` meant the chat
+@@ -160,53 +89,105 @@ function migrateOpenRouterChatImageApi(models) {
+         return models;
+     return models.map((model) => model.api === "openrouter-images" ? { ...model, api: "openrouter-chat-images" } : model);
+ }
 -/**
 - * Like `withRemoteCatalog`, but on each network refresh the catalog (built-in models plus a newer
 - * pi.dev catalog) is passed through `personalize` and the result is saved. The saved entry holds
@@ -550,31 +525,102 @@ index a2ff17b..add5a49 100644
 -    let personalModels = [];
 -    const builtinModels = () => provider.getAllModels?.() ?? provider.getModels();
 -    const getAllModels = () => (personalModels.length > 0 ? personalModels : builtinModels());
--    return {
--        ...provider,
--        getModels: () => getAllModels().filter((model) => isModelType(model, "chat")),
--        getAllModels,
--        refreshModels: async (context) => {
--            const restored = (context.stored?.models ?? []).filter((model) => model.provider === provider.id);
--            if (!(await context.publish({
--                update: () => {
++export function withPersonalizedCatalog(provider, personalize, catalogBaseUrl) {
++    return catalogProvider(provider, catalogBaseUrl, personalize);
++}
++function catalogProvider(provider, catalogBaseUrl = DEFAULT_CATALOG_BASE_URL, personalize) {
++    const catalogPolicy = { mode: "latest" };
++    const builtins = () => provider.getAllModels?.() ?? provider.getModels();
++    let remote;
++    let merged;
++    function useCatalog(models, allowedBuiltins) {
++        remote = models;
++        const extras = personalize ? allowedBuiltins ?? [] : builtins();
++        merged = models && catalogModels([...extras, ...models]);
++    }
++    const getAllModels = () => (catalogPolicy.mode === "merged" ? merged : remote) ?? builtins();
+     return {
+         ...provider,
++        catalogPolicy: provider.getModels().length ? catalogPolicy : undefined,
+         getModels: () => getAllModels().filter((model) => isModelType(model, "chat")),
+         getAllModels,
++        // Only personalized refreshes require a working provider credential.
++        refreshModelsAuth: personalize ? provider.refreshModelsAuth : "configured",
+         refreshModels: async (context) => {
+-            const restored = migrateOpenRouterChatImageApi((context.stored?.models ?? []).filter((model) => model.provider === provider.id));
++            const stored = context.stored;
++            const restored = catalogModels((stored?.models ?? []).filter((model) => model.provider === provider.id));
++            const offline = process.env.PI_OFFLINE !== undefined;
+             if (!(await context.publish({
+                 update: () => {
 -                    personalModels = restored;
--                },
--            }))) {
--                return;
++                    const allowed = personalize && Array.isArray(stored?.allowedBuiltins)
++                        ? stored.allowedBuiltins.filter((model) => model?.provider === provider.id && isSupportedModelType(model))
++                        : undefined;
++                    if (offline || (!restored.length && !allowed))
++                        useCatalog(undefined);
++                    else if (personalize) {
++                        // Both parts of a saved OpenRouter catalog share the same API version.
++                        const migrated = migrateOpenRouterChatImageApi([...restored, ...(allowed ?? [])]);
++                        useCatalog(migrated.slice(0, restored.length), migrated.slice(restored.length));
++                    }
++                    else
++                        useCatalog(restored);
+                 },
+             }))) {
+                 return;
              }
 -            if (!context.allowNetwork || context.signal.aborted)
--                return;
++            if (offline || !context.allowNetwork || context.signal.aborted)
+                 return;
 -            const response = await requestCatalog(provider.id, catalogBaseUrl, context.signal);
 -            if (context.signal.aborted)
--                return;
++            // Personalized catalogs must be filtered again for the current credential.
++            if (!personalize && !context.force && restored.length && stored?.checkedAt !== undefined &&
++                Date.now() - stored.checkedAt < REMOTE_CATALOG_REFRESH_INTERVAL_MS) {
+                 return;
 -            let remote = [];
 -            if (response.status !== 404 && response.status !== 501) {
--                if (!response.ok)
--                    throw new Error(`Model catalog request failed for ${provider.id}: ${response.status}`);
--                const catalog = await readCatalog(provider.id, response);
++            }
++            const validator = !personalize && restored.length ? stored?.etag : undefined;
++            try {
++                const response = await requestCatalog(provider.id, catalogBaseUrl, context.signal, validator);
++                if (context.signal.aborted)
++                    return;
++                const checkedAt = Date.now();
++                if (response.status === 304 && validator) {
++                    await context.publish({ persist: { ...stored, checkedAt } });
++                    return;
++                }
+                 if (!response.ok)
+                     throw new Error(`Model catalog request failed for ${provider.id}: ${response.status}`);
+                 const catalog = await readCatalog(provider.id, response);
 -                if (isNewer(catalog.lastModified, localGeneratedAt))
--                    remote = catalog.models;
+-                    remote = migrateOpenRouterChatImageApi(catalog.models);
++                const models = catalogModels(personalize ? migrateOpenRouterChatImageApi(catalog.models) : catalog.models);
++                if (!models.length)
++                    throw new Error(`Empty model catalog for ${provider.id}`);
++                if (context.signal.aborted)
++                    return;
++                let entry = { ...catalog, models, checkedAt };
++                if (personalize) {
++                    // Filter both sources together once. Keep the allowed built-in extras separate
++                    // so switching modes never exposes models outside this account's catalog.
++                    const keys = new Set(models.map(catalogKey));
++                    const allowed = await personalize(catalogModels([...builtins(), ...models]), context);
++                    entry = {
++                        models: allowed.filter((model) => keys.has(catalogKey(model))),
++                        allowedBuiltins: allowed.filter((model) => !keys.has(catalogKey(model))),
++                        checkedAt,
++                    };
++                }
++                await context.publish({
++                    persist: entry,
++                    update: () => {
++                        useCatalog(entry.models, entry.allowedBuiltins);
++                    },
++                });
++            }
 +            catch (error) {
 +                // Invalidate only this provider so a subsequent local reload cannot resurrect a stale list.
 +                if (!context.signal.aborted) {
@@ -600,10 +646,10 @@ index a2ff17b..add5a49 100644
      };
  }
 diff --git a/dist/extensions/mcp/index.d.ts b/dist/extensions/mcp/index.d.ts
-index 2ee96fa..08b423a 100644
+index 41da7c2..9c7e0ba 100644
 --- a/dist/extensions/mcp/index.d.ts
 +++ b/dist/extensions/mcp/index.d.ts
-@@ -27,10 +27,67 @@
+@@ -29,10 +29,67 @@
   */
  import type { ExtensionContext, ExtensionFactory } from "../../core/extensions/types.ts";
  import { type LoadedMcpConfig, type McpServerConfigPatch, type McpServerEntry } from "./config.ts";
@@ -672,18 +718,18 @@ index 2ee96fa..08b423a 100644
      loadConfig?: (ctx: ExtensionContext) => LoadedMcpConfig;
      /** Defaults to stdio and streamable HTTP transports built from the server config. */
 diff --git a/dist/extensions/mcp/index.js b/dist/extensions/mcp/index.js
-index 8ebc6df..fd3d416 100644
+index 9d1163a..bc6e8bb 100644
 --- a/dist/extensions/mcp/index.js
 +++ b/dist/extensions/mcp/index.js
-@@ -27,6 +27,7 @@
-  */
+@@ -30,6 +30,7 @@
  import { join, resolve } from "node:path";
+ import { createMcpToolName, isMcpInputSchemaDeclarable, mcpNamespace, mcpServerSummary, } from "@earendil-works/pi-mcp";
  import { getAgentDir } from "../../config.js";
 +import { FileAuthStorageBackend } from "../../core/auth-storage.js";
- import { mcpNamespace } from "../../core/mcp-servers.js";
+ import { sliceHead } from "../../core/tools/truncate.js";
  import { openBrowser } from "../../utils/open-browser.js";
  import { CODEMODE_TOOL_NAME } from "../codemode/tool.js";
-@@ -202,6 +203,10 @@ export function createMcpExtension(options = {}) {
+@@ -228,6 +229,10 @@ export function createMcpExtension(options = {}) {
          let pending;
          /** Whether a prompt already waited for the startup connections since the session started. */
          let waitedForStartup = false;
@@ -694,7 +740,7 @@ index 8ebc6df..fd3d416 100644
          const startupWaitMs = options.startupWaitMs ?? DEFAULT_STARTUP_WAIT_MS;
          /** Working directory of the session, for stdio servers. */
          let sessionCwd = process.cwd();
-@@ -234,7 +239,7 @@ export function createMcpExtension(options = {}) {
+@@ -260,7 +265,7 @@ export function createMcpExtension(options = {}) {
          const listeners = new Set();
          const emitChange = () => {
              for (const listener of listeners)
@@ -703,7 +749,7 @@ index 8ebc6df..fd3d416 100644
          };
          const subscribe = (listener) => {
              listeners.add(listener);
-@@ -255,18 +260,18 @@ export function createMcpExtension(options = {}) {
+@@ -281,18 +286,18 @@ export function createMcpExtension(options = {}) {
                      continue;
                  }
                  registered.push({
@@ -725,7 +771,7 @@ index 8ebc6df..fd3d416 100644
              return serverLog;
          };
          /** pi tool name to the `<server>\0<tool>` it was assigned to, so names stay unique and stable. */
-@@ -280,7 +285,39 @@ export function createMcpExtension(options = {}) {
+@@ -306,7 +311,40 @@ export function createMcpExtension(options = {}) {
              const match = /^mcp__(.+?)__(.+)$/.exec(toolName);
              return next() ?? (match ? createMcpToolRenderers(`${match[1]}/${match[2]}`) : undefined);
          });
@@ -736,8 +782,9 @@ index 8ebc6df..fd3d416 100644
 +        };
 +        const effectiveExposure = (entry, tool) => {
 +            const server = findServer(entry.name);
-+            return server && allowedServer(server) && (options.allowTool?.(entry, tool) ?? true)
-+                ? getMcpToolExposure(entry.config, tool.name) : "hidden";
++            if (!server || !allowedServer(server) || !(options.allowTool?.(entry, tool) ?? true))
++                return "hidden";
++            return isDemoted(entry, tool) ? "codemode" : toToolExposure(getMcpToolExposure(entry.config, tool.name));
 +        };
 +        const registeredNames = new Map();
 +        const serverSuspended = (name) => findServer(name)?.suspended ?? false;
@@ -764,8 +811,8 @@ index 8ebc6df..fd3d416 100644
 +            if (!currentConnection(connection)) return;
              const server = connection.entry.name;
              const entry = findServer(server)?.entry ?? connection.entry;
-             const description = entry.config.description?.trim();
-@@ -308,11 +345,15 @@ export function createMcpExtension(options = {}) {
+             const namespace = serverNamespace(entry, connection.instructions);
+@@ -327,13 +365,15 @@ export function createMcpExtension(options = {}) {
                  return name;
              };
              for (const tool of connection.tools) {
@@ -777,13 +824,15 @@ index 8ebc6df..fd3d416 100644
                      server,
                      tool,
 -                    name: assignName(tool.name, `${server}\0${tool.name}`),
--                    exposure: getMcpToolExposure(entry.config, tool.name),
+-                    exposure: isDemoted(entry, tool)
+-                        ? "codemode"
+-                        : toToolExposure(getMcpToolExposure(entry.config, tool.name)),
 +                    name,
 +                    exposure,
                      namespace,
                      timeoutMs: connection.timeoutMs,
                      getClient: async () => {
-@@ -321,11 +362,12 @@ export function createMcpExtension(options = {}) {
+@@ -342,11 +382,12 @@ export function createMcpExtension(options = {}) {
                          const current = findServer(server);
                          if (!current || !isEnabled(current))
                              throw new Error(`MCP server "${server}" is disabled.`);
@@ -798,7 +847,7 @@ index 8ebc6df..fd3d416 100644
                              throw new Error(`MCP tool "${server}/${tool.name}" is no longer available.`);
                          }
                          return client;
-@@ -334,29 +376,39 @@ export function createMcpExtension(options = {}) {
+@@ -355,29 +396,39 @@ export function createMcpExtension(options = {}) {
                  });
                  definitions.set(definition.name, definition);
                  pi.registerTool(definition);
@@ -843,7 +892,7 @@ index 8ebc6df..fd3d416 100644
          const resourceServers = () => serversWithResources().flatMap((server) => (server.connection ? [server.connection] : []));
          /** Exposure the resource tools were last registered with; undefined until a server has resources. */
          let resourceToolsExposure;
-@@ -375,7 +427,7 @@ export function createMcpExtension(options = {}) {
+@@ -396,7 +447,7 @@ export function createMcpExtension(options = {}) {
              const resourceDefinitions = createMcpResourceToolDefinitions({ exposure: next, servers: resourceServers });
              for (const definition of resourceDefinitions)
                  pi.registerTool(definition);
@@ -852,16 +901,16 @@ index 8ebc6df..fd3d416 100644
                  const names = new Set(resourceDefinitions.map((definition) => definition.name));
                  pi.setActiveTools(pi.getActiveTools().filter((name) => !names.has(name)));
              }
-@@ -391,7 +443,7 @@ export function createMcpExtension(options = {}) {
-             // their server's exposure.
+@@ -412,7 +463,7 @@ export function createMcpExtension(options = {}) {
+             // servers' demoted tools. Resource tools share their server's exposure.
              const exposures = new Set();
              for (const server of servers) {
--                if (isEnabled(server))
-+                if (allowedServer(server))
-                     for (const exposure of configuredExposures(server.entry))
-                         exposures.add(exposure);
-             }
-@@ -436,6 +488,7 @@ export function createMcpExtension(options = {}) {
+-                if (!isEnabled(server))
++                if (!allowedServer(server))
+                     continue;
+                 for (const exposure of configuredExposures(server.entry))
+                     exposures.add(exposure);
+@@ -484,6 +535,7 @@ export function createMcpExtension(options = {}) {
              return url && credentials ? JSON.stringify(credentials.tokens(connection.name, url) ?? null) : "null";
          };
          const onConnectionChange = (connection) => {
@@ -869,7 +918,7 @@ index 8ebc6df..fd3d416 100644
              if (connection.state !== "needs-auth")
                  tokensAtSignIn.delete(connection);
              else if (!tokensAtSignIn.has(connection))
-@@ -455,7 +508,7 @@ export function createMcpExtension(options = {}) {
+@@ -509,7 +561,7 @@ export function createMcpExtension(options = {}) {
          /** Create the server's connection, loading the MCP runtime on first use. */
          const createConnection = async (server, isCurrent) => {
              const runtime = await loadMcpRuntime();
@@ -878,23 +927,48 @@ index 8ebc6df..fd3d416 100644
                  return undefined;
              const connection = new runtime.McpServerConnection({
                  entry: server.entry,
-@@ -498,6 +551,8 @@ export function createMcpExtension(options = {}) {
+@@ -554,6 +606,8 @@ export function createMcpExtension(options = {}) {
                      return;
                  await connection.getClient().catch(() => undefined);
              })();
 +            opening.add(ready);
 +            ready.finally(() => opening.delete(ready)).catch(() => undefined);
              server.ready = ready.catch(() => undefined);
+             declarePending(server, server.ready);
              return ready;
-         };
-@@ -557,40 +612,67 @@ export function createMcpExtension(options = {}) {
+@@ -618,42 +672,69 @@ export function createMcpExtension(options = {}) {
              server.entry = { ...entry, config: { ...entry.config, ...patch } };
              return undefined;
          };
+-        /** Sign in, then reconnect. Returns an error message on failure. `cancel` or the session's end stops the sign-in. */
+-        const signIn = async (server, prompt, cancel) => {
+-            const connection = server.connection;
+-            const url = connection?.oauthUrl;
+-            if (!connection || !url)
+-                return `MCP server "${server.entry.name}" does not use OAuth.`;
+-            const runtime = await loadMcpRuntime();
+-            const signal = cancel ? AbortSignal.any([session.signal, cancel]) : session.signal;
+-            try {
+-                await track(runtime.signInMcpServer({
+-                    serverUrl: url,
+-                    store: getCredentials(runtime).forServer(server.entry.name, url),
+-                    settings: connection.oauthSettings(),
+-                    challenge: connection.challenge,
+-                    prompt,
+-                    signal,
+-                }));
+-            }
+-            catch (error) {
+-                if (error instanceof runtime.McpSignInCancelledError)
+-                    return "Sign-in cancelled.";
+-                return `Sign-in failed: ${errorMessage(error)}`;
 +        const cancelLogin = (name) => {
 +            for (const [serverName, login] of logins) {
 +                if (name === undefined || name === serverName) login.abort.abort();
-+            }
+             }
+-            // The challenge that asked for this sign-in (for example for more scope) is answered.
+-            connection.challenge = undefined;
+-            try {
 +        };
 +        const login = (name, input = {}) => {
 +            if (logins.has(name)) return Promise.reject(new Error(`MCP server "${name}" already has a pending sign-in`));
@@ -929,43 +1003,21 @@ index 8ebc6df..fd3d416 100644
 +                check();
 +                if (!currentConnection(connection)) throw new Error(`MCP server "${name}" is no longer permitted`);
 +                connection.challenge = undefined;
-+                await connection.reconnect();
+                 const attempt = connection.reconnect();
+                 declarePendingReconnect(server, attempt.catch(() => undefined));
+                 await attempt;
+-            }
+-            catch (error) {
+-                return `Signed in, but ${errorMessage(error)}`;
 +            })().finally(() => {
 +                if (logins.get(name) === operation) logins.delete(name);
 +                emitChange();
 +            }));
 +            return operation.promise;
 +        };
-         /** Sign in, then reconnect. Returns an error message on failure. `cancel` or the session's end stops the sign-in. */
-         const signIn = async (server, prompt, cancel) => {
--            const connection = server.connection;
--            const url = connection?.oauthUrl;
--            if (!connection || !url)
--                return `MCP server "${server.entry.name}" does not use OAuth.`;
--            const runtime = await loadMcpRuntime();
--            const signal = cancel ? AbortSignal.any([session.signal, cancel]) : session.signal;
--            try {
--                await track(runtime.signInMcpServer({
--                    serverUrl: url,
--                    store: getCredentials(runtime).forServer(server.entry.name, url),
--                    settings: connection.oauthSettings(),
--                    challenge: connection.challenge,
--                    prompt,
--                    signal,
--                }));
--            }
--            catch (error) {
--                if (error instanceof runtime.McpSignInCancelledError)
--                    return "Sign-in cancelled.";
--                return `Sign-in failed: ${errorMessage(error)}`;
--            }
--            // The challenge that asked for this sign-in (for example for more scope) is answered.
--            connection.challenge = undefined;
-             try {
--                await connection.reconnect();
--            }
--            catch (error) {
--                return `Signed in, but ${errorMessage(error)}`;
++        /** Sign in, then reconnect. Returns an error message on failure. `cancel` or the session's end stops the sign-in. */
++        const signIn = async (server, prompt, cancel) => {
++            try {
 +                await login(server.entry.name, {
 +                    openUrl: (url) => prompt.showAuthorizationUrl(new URL(url)),
 +                    promptForRedirectUrl: prompt.promptForRedirectUrl,
@@ -982,7 +1034,7 @@ index 8ebc6df..fd3d416 100644
              const connection = server.connection;
              const url = connection?.oauthUrl;
              if (!connection || !url)
-@@ -600,6 +682,7 @@ export function createMcpExtension(options = {}) {
+@@ -663,6 +744,7 @@ export function createMcpExtension(options = {}) {
              return removed;
          };
          const reconnect = async (server) => {
@@ -990,7 +1042,7 @@ index 8ebc6df..fd3d416 100644
              const connection = server.connection;
              if (!connection)
                  return `MCP server "${server.entry.name}" is disabled.`;
-@@ -680,7 +763,7 @@ export function createMcpExtension(options = {}) {
+@@ -744,7 +826,7 @@ export function createMcpExtension(options = {}) {
                  label: server.entry.name,
                  description: `${describeState(server)} · ${exposureOf(server.entry)} · ${server.entry.override ? "global, project override" : (server.entry.scope ?? server.entry.source)}`,
              })),
@@ -999,7 +1051,7 @@ index 8ebc6df..fd3d416 100644
              confirmLabel: "manage",
              cancelLabel: "close",
          });
-@@ -882,7 +965,7 @@ export function createMcpExtension(options = {}) {
+@@ -946,7 +1028,7 @@ export function createMcpExtension(options = {}) {
          // ---------------------------------------------------------------------------------------
          const formatStatus = () => {
              if (servers.length === 0 && configErrors.length === 0 && overridden.length === 0) {
@@ -1008,7 +1060,7 @@ index 8ebc6df..fd3d416 100644
              }
              const lines = servers.map((server) => {
                  const { name } = server.entry;
-@@ -969,7 +1052,8 @@ export function createMcpExtension(options = {}) {
+@@ -1033,7 +1115,8 @@ export function createMcpExtension(options = {}) {
              ctx.ui.notify(`Signed in to MCP server "${name}" (${server.connection?.tools.length ?? 0} tools).`, "info");
          };
          pi.on("session_start", (_event, ctx) => {
@@ -1018,7 +1070,7 @@ index 8ebc6df..fd3d416 100644
              configErrors = loaded.errors;
              projectConfig = loaded.projectConfig;
              autoEnableCodemode = loaded.autoEnableCodemode ?? true;
-@@ -987,7 +1071,7 @@ export function createMcpExtension(options = {}) {
+@@ -1051,7 +1134,7 @@ export function createMcpExtension(options = {}) {
              // Codemode or tool_search is activated from the config: the first prompt does not wait for
              // servers whose tools are not declared to the model, and scripts or searches wait for them.
              ensureDiscoveryActive(ctx);
@@ -1027,16 +1079,16 @@ index 8ebc6df..fd3d416 100644
              if (enabled.length === 0) {
                  reportProblems(ctx);
                  return;
-@@ -1035,7 +1119,7 @@ export function createMcpExtension(options = {}) {
-         pi.on("before_agent_start", async (event, ctx) => {
-             await waitForDirectServers(ctx);
+@@ -1114,7 +1197,7 @@ export function createMcpExtension(options = {}) {
+             // A connected server's demoted tools need codemode.
+             ensureDiscoveryActive(ctx);
              const { sections } = event.systemPromptOptions;
--            const section = renderServersSection(servers);
-+            const section = renderServersSection(servers.filter(allowedServer));
+-            const section = renderServersSection(servers.filter((server) => !listed.has(mcpNamespace(server.entry.name))));
++            const section = renderServersSection(servers.filter((server) => allowedServer(server) && !listed.has(mcpNamespace(server.entry.name))));
              if (section)
                  sections[MCP_SERVERS_SECTION] = section;
              else
-@@ -1086,14 +1170,16 @@ export function createMcpExtension(options = {}) {
+@@ -1165,14 +1248,16 @@ export function createMcpExtension(options = {}) {
              const removed = servers.filter((server) => server.entry.scope === "extension" &&
                  next.get(server.entry.name)?.registeredConfig !== server.registeredConfig);
              servers = servers.filter((server) => !removed.includes(server));
@@ -1055,7 +1107,7 @@ index 8ebc6df..fd3d416 100644
              if (signal.aborted || connecting.length === 0)
                  return;
              try {
-@@ -1111,13 +1197,79 @@ export function createMcpExtension(options = {}) {
+@@ -1190,13 +1275,79 @@ export function createMcpExtension(options = {}) {
                  return;
              reportProblems(ctx, connecting);
          });
@@ -1137,7 +1189,7 @@ index 8ebc6df..fd3d416 100644
          pi.registerCommand("mcp", {
              description: "Manage MCP servers: sign in, reconnect, enable or disable, and change exposure",
              getArgumentCompletions: (prefix) => {
-@@ -1198,8 +1350,5 @@ export function createMcpExtension(options = {}) {
+@@ -1277,8 +1428,5 @@ export function createMcpExtension(options = {}) {
          });
      };
  }
@@ -1148,47 +1200,32 @@ index 8ebc6df..fd3d416 100644
  //# sourceMappingURL=index.js.map
 \ No newline at end of file
 diff --git a/dist/extensions/mcp/oauth.js b/dist/extensions/mcp/oauth.js
-index 24852eb..172255f 100644
+index 1b0ce1a..b3886f8 100644
 --- a/dist/extensions/mcp/oauth.js
 +++ b/dist/extensions/mcp/oauth.js
-@@ -316,6 +316,15 @@ function responseFromRedirectUrl(input, state, redirectUrl) {
- async function waitForAuthorizationResponse(callback, state, redirectUrl, prompt, signal) {
-     const controller = new AbortController();
-     const promptSignal = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
-+    // A prompt that ignores its signal must not keep a cancelled sign-in waiting.
-+    let onAbort;
-+    const cancelled = new Promise((_, reject) => {
-+        onAbort = () => reject(new McpSignInCancelledError());
-+        if (promptSignal.aborted)
-+            onAbort();
-+        else
-+            promptSignal.addEventListener("abort", onAbort, { once: true });
-+    });
-     const fromBrowser = callback.waitForCallback(state, redirectUrl.pathname);
-     const fromUser = prompt.promptForRedirectUrl(promptSignal).then((input) => {
-         if (!input?.trim())
-@@ -323,13 +332,15 @@ async function waitForAuthorizationResponse(callback, state, redirectUrl, prompt
-         return responseFromRedirectUrl(input, state, redirectUrl);
-     });
-     try {
--        return await Promise.race([fromBrowser, fromUser]);
-+        return await Promise.race([fromBrowser, fromUser, cancelled]);
-     }
-     finally {
-         // The losing side rejects once the prompt is aborted or the callback server closes.
-+        promptSignal.removeEventListener("abort", onAbort);
-         controller.abort();
-         fromBrowser.catch(() => undefined);
-         fromUser.catch(() => undefined);
-+        cancelled.catch(() => undefined);
-     }
- }
- /** Listen on `port`, or on a free port when it is taken and not `required`. */
+@@ -17,6 +17,7 @@ import { mcpNamespace } from "@earendil-works/pi-mcp";
+ import { completeMcpSignIn, createMcpAuthProvider as createAuthProvider, listenForLoopbackSignIn, McpRefreshLockBusyError, startMcpSignIn, waitForLoopbackSignIn, } from "@earendil-works/pi-mcp/oauth";
+ import lockfile from "proper-lockfile";
+ import { APP_NAME, getAgentDir } from "../../config.js";
++import { raceWithAbortSignal } from "../../utils/abort.js";
+ import { FileAuthStorageBackend } from "../../core/auth-storage.js";
+ import { isClientMetadataDocumentCallback } from "../../core/mcp-servers.js";
+ /** A refresh lock that its holder stopped renewing (the process was killed) is taken over after this. */
+@@ -176,7 +177,8 @@ export async function signInMcpServer(options) {
+         const response = await waitForLoopbackSignIn({
+             callback,
+             authorization,
+-            promptForRedirectUrl: (promptSignal) => prompt.promptForRedirectUrl(promptSignal),
++            // A host prompt may ignore cancellation. Let pi-mcp finish and close its loopback listener.
++            promptForRedirectUrl: (promptSignal) => raceWithAbortSignal(prompt.promptForRedirectUrl(promptSignal), promptSignal),
+             signal,
+         });
+         await completeMcpSignIn({ ...signIn, authorization, response });
 diff --git a/dist/extensions/mcp/runtime.d.ts b/dist/extensions/mcp/runtime.d.ts
-index 07ef63a..48ccc33 100644
+index f152687..7dcdebd 100644
 --- a/dist/extensions/mcp/runtime.d.ts
 +++ b/dist/extensions/mcp/runtime.d.ts
-@@ -59,6 +59,7 @@ export declare class McpServerConnection implements McpToolCaller, McpResourceSe
+@@ -60,6 +60,7 @@ export declare class McpServerConnection implements McpToolCaller, McpResourceSe
          /** Receives the server's log messages (`notifications/message`). */
          log?: McpServerLog;
      });
@@ -1197,10 +1234,18 @@ index 07ef63a..48ccc33 100644
      private get closed();
      get timeoutMs(): number;
 diff --git a/dist/extensions/mcp/runtime.js b/dist/extensions/mcp/runtime.js
-index 833ea47..b6de0a8 100644
+index 2041fff..5fa748d 100644
 --- a/dist/extensions/mcp/runtime.js
 +++ b/dist/extensions/mcp/runtime.js
-@@ -102,6 +102,7 @@ export class McpServerConnection {
+@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
+ import { JSON_RPC_ERROR_CODES, McpAuthRequiredError, McpClient, McpError, McpHttpError, McpInitializeRejectedError, McpSessionExpiredError, McpTimeoutError, STATELESS_PROTOCOL_VERSION, StdioTransport, StreamableHttpTransport, } from "@earendil-works/pi-mcp";
+ import { McpOAuthAuthorizationRequiredError, } from "@earendil-works/pi-mcp/oauth";
+ import { VERSION } from "../../config.js";
++import { raceWithAbortSignal } from "../../utils/abort.js";
+ import { resolveConfigValueOrThrow, resolveHeadersOrThrow } from "../../core/resolve-config-value.js";
+ import { sliceTail } from "../../core/tools/truncate.js";
+ import { createMcpAuthProvider } from "./oauth.js";
+@@ -115,6 +116,7 @@ export class McpServerConnection {
      opening;
      /** Aborted by `close()`; cancels a connect in progress, including the wait between retries. */
      shutdown = new AbortController();
@@ -1208,7 +1253,7 @@ index 833ea47..b6de0a8 100644
      /** Stderr of the last stdio server that failed to connect. */
      stderrTail;
      cwd;
-@@ -133,6 +134,7 @@ export class McpServerConnection {
+@@ -146,6 +148,7 @@ export class McpServerConnection {
                      { token: async () => options.providerToken?.(provider), settled: async () => { } }
                  : undefined;
      }
@@ -1216,7 +1261,7 @@ index 833ea47..b6de0a8 100644
      get name() {
          return this.entry.name;
      }
-@@ -174,34 +176,55 @@ export class McpServerConnection {
+@@ -187,34 +190,39 @@ export class McpServerConnection {
          return this.opening;
      }
      callTool(name, args, options) {
@@ -1252,26 +1297,10 @@ index 833ea47..b6de0a8 100644
 +        // Closing the connection cancels its in-flight requests, including the wait for a client.
 +        const signal = options.signal ? AbortSignal.any([options.signal, this.shutdown.signal]) : this.shutdown.signal;
 +        const request = { ...options, signal };
-+        const wait = async (promise) => {
-+            signal.throwIfAborted();
-+            let abort;
-+            try {
-+                return await Promise.race([promise, new Promise((_, reject) => {
-+                    abort = () => reject(signal.reason);
-+                    signal.addEventListener("abort", abort, { once: true });
-+                    if (signal.aborted)
-+                        abort();
-+                })]);
-+            }
-+            finally {
-+                if (abort)
-+                    signal.removeEventListener("abort", abort);
-+            }
-+        };
          for (let attempt = 1;; attempt++) {
 -            const client = await this.getClient();
 +            signal.throwIfAborted();
-+            const client = await wait(this.getClient());
++            const client = await raceWithAbortSignal(this.getClient(), signal);
              try {
 -                return await run(client);
 +                return await run(client, request);
@@ -1281,15 +1310,15 @@ index 833ea47..b6de0a8 100644
                  if (readOnly && attempt === 1 && error instanceof McpHttpError && isTransientError(error)) {
                      await new Promise((resolve) => setTimeout(resolve, CONNECT_RETRY_DELAYS_MS[0]));
                      continue;
-@@ -346,6 +369,7 @@ export class McpServerConnection {
+@@ -384,6 +392,7 @@ export class McpServerConnection {
          this.client = undefined;
          this.state = "disconnected";
-         const stderr = stdio?.stderr.trim().slice(-STDERR_TAIL_CHARS);
+         const stderr = stdio ? sliceTail(stdio.stderr.trim(), STDERR_TAIL_CHARS) : undefined;
 +        this.stderrTail = stderr || undefined;
          this.error = stderr ? `Connection closed\n${stderr}` : "Connection closed";
          this.changed();
      }
-@@ -363,16 +387,21 @@ export class McpServerConnection {
+@@ -432,16 +441,21 @@ export class McpServerConnection {
          this.changed();
      }
      /** Resolves once no transport of this server is open, including one that was still connecting. */
@@ -1319,7 +1348,7 @@ index 833ea47..b6de0a8 100644
  //# sourceMappingURL=runtime.js.map
 \ No newline at end of file
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 3821d9f..0d1179a 100644
+index d597472..274bcb7 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -1,9 +1,9 @@
@@ -1333,23 +1362,22 @@ index 3821d9f..0d1179a 100644
 -export { type BranchPreparation, type BranchSummaryResult, type CollectEntriesResult, type CompactionResult, type CutPointResult, calculateContextTokens, collectEntriesForBranchSummary, compact, DEFAULT_COMPACTION_SETTINGS, estimateTokens, type FileOperations, findCutPoint, findTurnStartIndex, type GenerateBranchSummaryOptions, generateBranchSummary, generateSummary, generateSummaryWithUsage, getLastAssistantUsage, prepareBranchEntries, serializeConversation, shouldCompact, } from "./core/compaction/index.ts";
 +export { type BranchPreparation, type BranchSummaryResult, type CollectEntriesResult, type CompactionPreparation, type CompactionResult, type CutPointResult, calculateContextTokens, collectEntriesForBranchSummary, compact, DEFAULT_COMPACTION_SETTINGS, estimateTokens, type FileOperations, findCutPoint, findTurnStartIndex, type GenerateBranchSummaryOptions, generateBranchSummary, generateSummary, generateSummaryWithUsage, getLastAssistantUsage, prepareBranchEntries, prepareCompaction, serializeConversation, shouldCompact, } from "./core/compaction/index.ts";
  export { createEventBus, type EventBus, type EventBusController } from "./core/event-bus.ts";
- export type { AfterProviderResponseEvent, AgentActivityOutcome, AgentBeforeSettleEvent, AgentBeforeSettleEventResult, AgentEndEvent, AgentSettledEvent, AgentStartEvent, AgentToolResult, AgentToolUpdateCallback, AppKeybinding, AutocompleteProviderFactory, BashToolCallEvent, BeforeAgentStartCustomEvent, BeforeAgentStartEvent, BeforeAgentStartEventResult, BeforeAgentStartUserEvent, BeforeProviderHeadersEvent, BeforeProviderRequestEvent, BeforeProviderRequestEventResult, BoundaryContextPreview, BoundaryResult, BoundaryState, BuildSystemPromptOptions, CacheWarmingDecisionEvent, CacheWarmingDecisionEventResult, CompactionEntryDraft, CompactOptions, ContextEditEntryDraft, ContextEvent, ContextEventResult, ContextUsage, ContextWithSystemEvent, CustomEntryDraft, CustomMessageEntryDraft, CustomToolCallEvent, EditToolCallEvent, EntryRenderer, EntryRenderOptions, ExecOptions, ExecResult, ExecuteToolOptions, Extension, ExtensionActions, ExtensionAPI, ExtensionCommandContext, ExtensionCommandContextActions, ExtensionContext, ExtensionContextActions, ExtensionError, ExtensionEvent, ExtensionFactory, ExtensionFlag, ExtensionHandler, ExtensionRuntime, ExtensionShortcut, ExtensionToolContext, ExtensionUIContext, ExtensionUIDialogOptions, ExtensionVirtualModel, ExtensionWidgetOptions, FindToolCallEvent, GrepToolCallEvent, InlineExtension, InputEvent, InputEventResult, InputSource, KeybindingsManager, LoadExtensionsResult, LsToolCallEvent, MarkdownTransformContext, MarkdownTransformer, McpServersChangeEvent, MessageEndEvent, MessageEndEventResult, MessageRenderer, MessageRenderOptions, MessageStartEvent, MessageUpdateEvent, ModelSelectEvent, ModelSelectSource, NormalizedBuildSystemPromptOptions, PowerShellToolCallEvent, ProjectTrustContext, ProjectTrustEvent, ProjectTrustEventDecision, ProjectTrustEventResult, ProjectTrustHandler, ProviderConfig, ProviderModelConfig, ProviderStreamEvent, ReadToolCallEvent, RegisteredCommand, RegisteredTool, ResolvedCommand, ResourcesDiscoverEvent, ResourcesDiscoverResult, SessionBeforeCompactEvent, SessionBeforeCompactResult, SessionBeforeForkEvent, SessionBeforeForkResult, SessionBeforeSwitchEvent, SessionBeforeSwitchResult, SessionBeforeTreeEvent, SessionBeforeTreeResult, SessionBoundaryDraft, SessionCompactEvent, SessionCompactFailedEvent, SessionInfoChangedEvent, SessionShutdownEvent, SessionStartEvent, SessionTreeEvent, SlashCommandInfo, SlashCommandSource, SourceInfo, TerminalInputHandler, ThinkingLevelSelectEvent, ToolAnnotations, ToolCallEvent, ToolCallEventResult, ToolDefinition, ToolExecutionEndEvent, ToolExecutionMode, ToolExecutionStartEvent, ToolExecutionUpdateEvent, ToolExposure, ToolInfo, ToolLoadout, ToolLoadoutChanges, ToolNamespace, ToolRendererResolver, ToolRenderers, ToolRenderResultOptions, ToolResultEvent, ToolResultEventResult, TurnEndEvent, TurnEndEventResult, TurnStartEvent, UIPromptEndEvent, UIPromptKind, UIPromptStartEvent, UserBashEvent, UserBashEventResult, WidgetPlacement, WorkingIndicatorOptions, WriteToolCallEvent, } from "./core/extensions/index.ts";
+ export type { AfterProviderResponseEvent, AgentActivityOutcome, AgentBeforeSettleEvent, AgentBeforeSettleEventResult, AgentEndEvent, AgentSettledEvent, AgentStartEvent, AgentToolResult, AgentToolUpdateCallback, AppKeybinding, AutocompleteProviderFactory, BashToolCallEvent, BeforeAgentStartCustomEvent, BeforeAgentStartEvent, BeforeAgentStartEventResult, BeforeAgentStartUserEvent, BeforeProviderHeadersEvent, BeforeProviderRequestEvent, BeforeProviderRequestEventResult, BoundaryContextPreview, BoundaryResult, BoundaryState, BuildSystemPromptOptions, CacheWarmingDecisionEvent, CacheWarmingDecisionEventResult, CompactionEntryDraft, CompactOptions, ContextEditEntryDraft, ContextEvent, ContextEventResult, ContextUsage, ContextWithSystemEvent, CustomEntryDraft, CustomMessageEntryDraft, CustomToolCallEvent, EditToolCallEvent, EntryRenderer, EntryRenderOptions, ExecOptions, ExecResult, ExecuteToolOptions, Extension, ExtensionActions, ExtensionAPI, ExtensionCommandContext, ExtensionCommandContextActions, ExtensionContext, ExtensionContextActions, ExtensionError, ExtensionEvent, ExtensionFactory, ExtensionFlag, ExtensionHandler, ExtensionRuntime, ExtensionShortcut, ExtensionToolContext, ExtensionUIContext, ExtensionUIDialogOptions, ExtensionVirtualModel, ExtensionWidgetOptions, FindToolCallEvent, GrepToolCallEvent, InlineExtension, InputEvent, InputEventResult, InputSource, KeybindingHints, KeybindingsManager, LoadExtensionsResult, LsToolCallEvent, MarkdownMessageType, MarkdownTransformContext, MarkdownTransformer, MarkdownTransformerOptions, MarkdownTransformerRegistration, McpServersChangeEvent, MessageEndEvent, MessageEndEventResult, MessageRenderer, MessageRenderOptions, MessageStartEvent, MessageUpdateEvent, ModelSelectEvent, ModelSelectSource, NormalizedBuildSystemPromptOptions, PendingNamespace, PowerShellToolCallEvent, ProjectTrustContext, ProjectTrustEvent, ProjectTrustEventDecision, ProjectTrustEventResult, ProjectTrustHandler, ProviderConfig, ProviderModelConfig, ProviderStreamEvent, ReadToolCallEvent, RegisteredCommand, RegisteredTool, ResolvedCommand, ResourcesDiscoverEvent, ResourcesDiscoverResult, SessionBeforeCompactEvent, SessionBeforeCompactResult, SessionBeforeForkEvent, SessionBeforeForkResult, SessionBeforeSwitchEvent, SessionBeforeSwitchResult, SessionBeforeTreeEvent, SessionBeforeTreeResult, SessionBoundaryDraft, SessionCompactEvent, SessionCompactFailedEvent, SessionInfoChangedEvent, SessionShutdownEvent, SessionStartEvent, SessionTreeEvent, SlashCommandInfo, SlashCommandSource, SourceInfo, SystemPromptModel, TerminalInputHandler, ThinkingLevelSelectEvent, ToolAnnotations, ToolCallEvent, ToolCallEventResult, ToolDefinition, ToolExecutionEndEvent, ToolExecutionMode, ToolExecutionStartEvent, ToolExecutionUpdateEvent, ToolExposure, ToolInfo, ToolLoadout, ToolLoadoutChanges, ToolNamespace, ToolRendererResolver, ToolRenderers, ToolRenderResultOptions, ToolResultEvent, ToolResultEventResult, TurnEndEvent, TurnEndEventResult, TurnStartEvent, UIPromptEndEvent, UIPromptKind, UIPromptStartEvent, UsageRecord, UserBashEvent, UserBashEventResult, WidgetPlacement, WorkingIndicatorOptions, WriteToolCallEvent, } from "./core/extensions/index.ts";
  export { createExtensionRuntime, defineTool, discoverAndLoadExtensions, ExtensionRunner, isBashToolResult, isEditToolResult, isFindToolResult, isGrepToolResult, isLsToolResult, isPowerShellToolResult, isReadToolResult, isToolCallEventType, isWriteToolResult, wrapRegisteredTool, wrapRegisteredTools, } from "./core/extensions/index.ts";
-@@ -42,4 +42,9 @@ export { convertToPng } from "./utils/image-convert.ts";
+@@ -42,4 +42,10 @@ export { convertToPng } from "./utils/image-convert.ts";
  export { formatDimensionNote, type ResizedImage, resizeImage } from "./utils/image-resize.ts";
  export { detectSupportedImageMimeTypeFromFile } from "./utils/mime.ts";
- export { getPowerShellConfig, getShellConfig } from "./utils/shell.ts";
--//# sourceMappingURL=index.d.ts.map
-\ No newline at end of file
-+//# sourceMappingURL=index.d.ts.map
+ export { getPowerShellConfig, getShellConfig, SHELL_COMMAND_ENV_VAR, type ShellConfig } from "./utils/shell.ts";
 +export { loadMcpConfig } from "./extensions/mcp/config.ts";
 +export { validateMcpServerConfig } from "./core/mcp-servers.ts";
-+export { McpOAuthCredentialStore, McpSignInCancelledError, signInMcpServer } from "./extensions/mcp/oauth.ts";
++export { McpOAuthCredentialStore, signInMcpServer } from "./extensions/mcp/oauth.ts";
 +export type { McpController, McpSnapshot, McpServerSnapshot, McpToolSnapshot, McpLoginOptions } from "./extensions/mcp/index.ts";
 +export type { McpHttpServerConfig, McpStdioServerConfig, McpOAuthConfig, McpServerConfigPatch } from "./extensions/mcp/config.ts";
++export { McpSignInCancelledError } from "@earendil-works/pi-mcp/oauth";
+ //# sourceMappingURL=index.d.ts.map
 \ No newline at end of file
 diff --git a/dist/index.js b/dist/index.js
-index ab5cfcc..a217b61 100644
+index 592c645..e63709d 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -3,9 +3,9 @@ export { parseArgs } from "./cli/args.js";
@@ -1364,14 +1392,13 @@ index ab5cfcc..a217b61 100644
  export { createEventBus } from "./core/event-bus.js";
  export { createExtensionRuntime, defineTool, discoverAndLoadExtensions, ExtensionRunner, isBashToolResult, isEditToolResult, isFindToolResult, isGrepToolResult, isLsToolResult, isPowerShellToolResult, isReadToolResult, isToolCallEventType, isWriteToolResult, wrapRegisteredTool, wrapRegisteredTools, } from "./core/extensions/index.js";
  export { convertToLlm } from "./core/messages.js";
-@@ -51,4 +51,7 @@ export { formatDimensionNote, resizeImage } from "./utils/image-resize.js";
+@@ -51,4 +51,8 @@ export { formatDimensionNote, resizeImage } from "./utils/image-resize.js";
  export { detectSupportedImageMimeTypeFromFile } from "./utils/mime.js";
  // Shell utilities
- export { getPowerShellConfig, getShellConfig } from "./utils/shell.js";
--//# sourceMappingURL=index.js.map
-\ No newline at end of file
-+//# sourceMappingURL=index.js.map
+ export { getPowerShellConfig, getShellConfig, SHELL_COMMAND_ENV_VAR } from "./utils/shell.js";
 +export { loadMcpConfig } from "./extensions/mcp/config.js";
 +export { validateMcpServerConfig } from "./core/mcp-servers.js";
-+export { McpOAuthCredentialStore, McpSignInCancelledError, signInMcpServer } from "./extensions/mcp/oauth.js";
++export { McpOAuthCredentialStore, signInMcpServer } from "./extensions/mcp/oauth.js";
++export { McpSignInCancelledError } from "@earendil-works/pi-mcp/oauth";
+ //# sourceMappingURL=index.js.map
 \ No newline at end of file

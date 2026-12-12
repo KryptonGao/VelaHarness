@@ -14,11 +14,9 @@ export class OAuthMCPManager {
     const key = JSON.stringify([server, serverUrl]);
     const pending = this.logins.get(key);
     if (pending) return pending.work;
-    // signInMcpServer can itself use a refresh grant. Share the same lock as transport refreshes.
+    // Pi acquires the store's non-reentrant refresh lock during sign-in.
     const deadline = signal ? AbortSignal.any([signal, AbortSignal.timeout(300_000)]) : AbortSignal.timeout(300_000);
-    const work = this.credentials.forServer(server, serverUrl).withRefreshLock(() => controller.login(server, {
-      onUrl: this.openUrl, signal: deadline,
-    }));
+    const work = controller.login(server, { onUrl: this.openUrl, signal: deadline });
     this.logins.set(key, { server, controller, work });
     void work.finally(() => { if (this.logins.get(key)?.work === work) this.logins.delete(key); }).catch(() => undefined);
     return work;

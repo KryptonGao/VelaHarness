@@ -241,7 +241,15 @@ export function createPromptAssembly(options: PromptAssemblyOptions): PromptAsse
         const text = module.section ? prompt.sections[module.section]?.trim() : undefined;
         if (text) live.set(module.id, text);
       }
-      if (options.visualCheck && !(ctx.model?.input.includes("image") ?? false)) live.set("model_capabilities", noImageInputText);
+      // Pi's model section follows the current selection. Keep it out of the sealed prefix.
+      const modelInfo: string[] = [];
+      if (prompt.model) {
+        const { name, id, provider } = prompt.model;
+        modelInfo.push(`Current model: ${name} (id: ${id}, provider: ${provider}).`);
+        prompt.model = undefined;
+      }
+      if (options.visualCheck && !ctx.model?.input.includes("image")) modelInfo.push(noImageInputText);
+      if (modelInfo.length) live.set("model_capabilities", modelInfo.join("\n"));
       if (!snapshot) {
         try {
           snapshot = seal(prompt.sections, {

@@ -1,6 +1,6 @@
 # MCP 服务器
 
-Vela 通过 Pi 1.0 的 MCP 扩展接入 Model Context Protocol 服务器，并在主进程侧实现配置、信任、只读授权和会话生命周期。协议、OAuth 与连接管理复用 Pi；Vela 负责桌面宿主适配。首版支持 stdio 与 Streamable HTTP，不包含 Codemode、旧 SSE、MCP Apps、提示词工作流和插件市场。
+Vela uses Pi’s Model Context Protocol (MCP) extension for protocol handling, OAuth, and connections. The desktop main process manages configuration, project trust, read-only permissions, and session lifecycles. Vela supports stdio and Streamable HTTP. The initial integration excludes Codemode, legacy SSE, MCP Apps, prompt workflows, and the plugin marketplace.
 
 ## 配置
 
@@ -42,8 +42,8 @@ Vela 通过 Pi 1.0 的 MCP 扩展接入 Model Context Protocol 服务器，并�
 
 ## 实现与验收
 
-- Pi 适配补丁为 `patches/@earendil-works__pi-coding-agent@1.3.0.patch`，由 `pnpm-workspace.yaml` 的 `patchedDependencies` 绑定精确 `1.3.0`。补丁为 MCP 扩展增加 `agentDir` 参数、`allowServer` / `allowTool` 策略守卫，以及 controller 的状态快照、订阅、重连、登录、取消登录、退出登录、工具曝光刷新和关闭等结构化接口；升级 Pi 时需要重新验收。
-- 1.3.0 起 Pi 自己支持 OAuth 登录取消，补丁只保留「prompt 不响应也能取消登录」这一层；连接时不再逐个列出资源，快照里用 `hasResources` 取代原来的资源与模板计数。
+- `pnpm-workspace.yaml` pins the [Pi SDK patch](../../patches/@earendil-works__pi-coding-agent@1.10.0.patch) to `1.10.0`. It adds `agentDir`, the `allowServer` and `allowTool` policy checks, and a controller for snapshots, subscriptions, reconnecting, signing in and out, cancelling sign-in, refreshing tool exposure, and closing connections. Revalidate these APIs on each Pi upgrade.
+- Pi 1.10.0 acquires the refresh lock during sign-in. Vela lets Pi own that lock and patches the redirect prompt so cancellation works even when the host does not respond. Resource lists are fetched on demand, so snapshots report `hasResources` instead of counts.
 - Vela 侧实现位于 `packages/agent` 的 `McpConfigService`、`McpSessionBridge`，以及 `apps/desktop` 的 `McpHost` 与 `McpSettingsSection`。
 - 定向测试：
   - `pnpm --filter @vela/agent test:mcp`：配置、策略、补丁接口与真实运行时（stdio、HTTP、OAuth fixture、发现、资源读取、认证刷新、取消、意外断连与重连、请求超时、关闭）。

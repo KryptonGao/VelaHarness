@@ -16,7 +16,7 @@ Both modes use the built-in catalog if Pi cannot return a usable list. Local def
 
 ## Upgrading Pi
 
-The [Pi SDK patch](../../patches/@earendil-works__pi-coding-agent@1.3.0.patch) changes how `remote-catalog-provider.js` selects a catalog. Preserve this behavior when upgrading `@earendil-works/pi-ai`, `@earendil-works/pi-agent-core`, and `@earendil-works/pi-coding-agent` together.
+The [Pi SDK patch](../../patches/@earendil-works__pi-coding-agent@1.10.0.patch) changes how `remote-catalog-provider.js` selects a catalog. Preserve this behavior when upgrading `@earendil-works/pi-ai`, `@earendil-works/pi-agent-core`, and `@earendil-works/pi-coding-agent` together.
 
 1. Migrate the patch and update `pnpm-workspace.yaml`. See [MCP servers](../features/mcp.md).
 2. Check [model-refresh.test.ts](../../packages/agent/test/model-refresh.test.ts) and update the pinned Pi versions in the Electron smoke tests.

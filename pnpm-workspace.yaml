@@ -14,8 +14,16 @@ allowBuilds:
   node-pty: true
 
 patchedDependencies:
-  '@earendil-works/pi-coding-agent@1.3.0': patches/@earendil-works__pi-coding-agent@1.3.0.patch
+  '@earendil-works/pi-coding-agent@1.10.0': patches/@earendil-works__pi-coding-agent@1.10.0.patch
   glisse@1.0.1: patches/glisse@1.0.1.patch
 
 minimumReleaseAgeExclude:
   - glisse@1.0.1
+  - '@earendil-works/pi-agent-core@1.10.0'
+  - '@earendil-works/pi-ai@1.10.0'
+  - '@earendil-works/pi-codemode@1.10.0'
+  - '@earendil-works/pi-coding-agent@1.10.0'
+  - '@earendil-works/pi-mcp@1.10.0'
+  - '@earendil-works/pi-schema@1.10.0'
+  - '@earendil-works/pi-telemetry@1.10.0'
+  - '@earendil-works/pi-tui@1.10.0'

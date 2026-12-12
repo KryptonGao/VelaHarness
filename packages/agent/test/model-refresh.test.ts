@@ -200,6 +200,21 @@ describe("Pi provider catalogs", () => {
     assert.equal(request.mock.callCount(), 1);
   });
 
+  it("migrates old OpenRouter image APIs in both parts of a saved account catalog", async t => {
+    const { dir, directory } = await connected(t, { openrouter: { type: "api_key", key: "test" } });
+    const image = directory.runtime.getAllModels("openrouter").find(model => model.api === "openrouter-chat-images");
+    assert.ok(image);
+    const old = { ...image, api: "openrouter-images" };
+    await writeFile(join(dir, "models-store.json"), JSON.stringify({
+      openrouter: { models: [old], allowedBuiltins: [{ ...old, id: "extra-image" }] },
+    }));
+    const reopened = await ModelDirectory.open(dir);
+    const apis = () => reopened.runtime.getAllModels("openrouter").map(model => model.api);
+    assert.deepEqual(apis(), ["openrouter-chat-images"]);
+    await reopened.setProviderCatalogMode("openrouter", "merged");
+    assert.deepEqual(apis(), ["openrouter-chat-images", "openrouter-chat-images"]);
+  });
+
   it("applies the OpenRouter account filter to both catalog modes, including after restart", async t => {
     const { dir, directory } = await connected(t, { openrouter: { type: "api_key", key: "test" } });
     const local = directory.runtime.getModels("openrouter")[0]!;

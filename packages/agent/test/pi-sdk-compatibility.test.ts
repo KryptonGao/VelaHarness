@@ -406,11 +406,16 @@ describe("released Pi SDK compatibility", () => {
     assert.ok(!f.session.getActiveToolNames().includes("tool_search"), "MCP discovery stays inactive without enabled servers");
     const work = ["read", "bash", "edit", "write", "spawn_agent", "send_message", "followup_task", "submit_outcome", "ask_user_question", "show_visual"];
     const memory = ["memory_read", "memory_update"];
-    assert.deepEqual(f.session.getActiveToolNames(), [...work, ...memory]);
+    function checkLoadout(expected: string[]) {
+      // Vela orders the display list. Pi retains active tools in their previous order for prompt caching.
+      assert.deepEqual(f.runtime.getSnapshot(f.id).tools, expected);
+      assert.deepEqual(f.session.getActiveToolNames().sort(), expected.toSorted());
+    }
+    checkLoadout([...work, ...memory]);
     await f.runtime.setMode(f.id, "goal");
-    assert.deepEqual(f.session.getActiveToolNames(), [...work.filter(name => name !== "ask_user_question" && name !== "submit_outcome" && name !== "show_visual"), "record_goal_validation", "submit_outcome", "update_goal", "show_visual", ...memory]);
+    checkLoadout([...work.filter(name => name !== "ask_user_question" && name !== "submit_outcome" && name !== "show_visual"), "record_goal_validation", "submit_outcome", "update_goal", "show_visual", ...memory]);
     await f.runtime.setMode(f.id, "plan");
-    assert.deepEqual(f.session.getActiveToolNames(), ["read", "bash", "ask_user_question", "show_visual", "memory_read"]);
+    checkLoadout(["read", "bash", "ask_user_question", "show_visual", "memory_read"]);
     // Even if a tool was activated externally, the final mode guard must reject it.
     f.session.setActiveToolsByName(["read", "bash", "write", "ask_user_question"]);
     let approvals = 0;
@@ -423,7 +428,7 @@ describe("released Pi SDK compatibility", () => {
     await assert.rejects(readFile(join(f.cwd, "forbidden.txt")), { code: "ENOENT" });
     await assert.rejects(readFile(join(f.cwd, "forbidden-shell.txt")), { code: "ENOENT" });
     await f.runtime.setMode(f.id, "agent");
-    assert.deepEqual(f.session.getActiveToolNames(), [...work, ...memory]);
+    checkLoadout([...work, ...memory]);
   });
 
   it("keeps the Codex instructions and declared tools in sync from Run View through Plan approval and Goal completion", async t => {

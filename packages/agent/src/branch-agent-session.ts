@@ -1,4 +1,5 @@
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { CURRENT_SESSION_VERSION, SessionManager, type FileEntry, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { emptyAgentUsage, type AgentUsage, type ToolStep } from "@vela/shared";
 import { lastAssistantModel, type StoredAgent } from "./agent-history";
@@ -37,6 +38,7 @@ export function cloneBranchedAgentSession(
   const header = destination.getHeader();
   if (!file || !header) throw new Error("无法创建分支会话");
   const jsonl = [header, ...selected.branch].map(entry => JSON.stringify(entry)).join("\n");
+  if (!existsSync(dirname(file))) mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, `${jsonl}\n`, { flag: "wx", mode: 0o600 });
   if (shouldCopyPromptSnapshot(sourceFile, selected, selection)) copyPromptSnapshot(sourceFile, file);
   return { ...clone, sessionFile: file };

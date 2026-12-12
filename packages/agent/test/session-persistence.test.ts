@@ -12,7 +12,7 @@ async function tempDir(): Promise<string> {
 }
 
 describe("createPersistedSession：新对话立即落盘", () => {
-  it("Pi 1.0 itself persists the first user message before any assistant reply", async t => {
+  it("Pi persists the first user message before any assistant reply", async t => {
     const dir = await tempDir();
     t.after(() => rm(dir, { recursive: true, force: true }));
     const manager = SessionManager.create("/tmp/workspace", dir);
@@ -50,8 +50,10 @@ describe("createPersistedSession：新对话立即落盘", () => {
     assert.equal(SessionManager.open(fork, dir).buildSessionProjection().messages.length, 1);
   });
 
-  it("新建的空会话在磁盘上有文件,重启后能用同一个 id 打开", async () => {
-    const dir = await tempDir();
+  it("persists an empty session in a new directory and reopens it with the same ID", async t => {
+    const root = await tempDir();
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const dir = join(root, "sessions");
     const manager = createPersistedSession("/tmp/workspace", dir);
     const file = manager.getSessionFile();
     assert.ok(file);

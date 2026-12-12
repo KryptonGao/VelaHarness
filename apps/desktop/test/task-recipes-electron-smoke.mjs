@@ -21,8 +21,8 @@ let requests = 0;
 const server = createServer(async (req, res) => {
   let raw = ''; for await (const data of req) raw += data; const input = JSON.parse(raw); requests++;
   const messageText = ({ content }) => typeof content === 'string' ? content : (content ?? []).filter(part => part.type === 'text').map(part => part.text).join('\n');
-  // The runtime may append its task clock as a user message. Match the current stage, not an older turn.
-  const last = input.messages.findLast(message => message.role === 'user' && !messageText(message).trimStart().startsWith('Task time context:'));
+  // The task clock and live model context can follow the stage as separate user messages.
+  const last = input.messages.findLast(message => message.role === 'user' && messageText(message).includes('Current stage:'));
   if (last && /Current stage: P2 inspect \[[^\]\n]+\] · attempt 1(?:\r?\n|$)/.test(messageText(last))) {
     res.writeHead(503, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { message: 'P2 confirmed synthetic provider failure' } })); return;
   }

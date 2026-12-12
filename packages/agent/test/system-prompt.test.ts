@@ -198,7 +198,7 @@ async function scenarios(t: TestContext, profile?: SystemPromptProfile): Promise
     general: await f.child("general"), explore: await f.child("explore") };
 }
 
-const knownSections = new Set(["preamble", "tools", "rules", "docs", "addendum", "project_context", "skills", "cwd",
+const knownSections = new Set(["preamble", "tools", "rules", "docs", "addendum", "project_context", "skills", "model", "cwd",
   "vela_rules", "vela_mode", "vela_intelligent_ui", "vela_web_tools", "vela_workspace_folders", "vela_ultra", "vela_subagent_models", "vela_global_prompt"]);
 
 describe("system prompt in real sessions", () => {
@@ -242,10 +242,11 @@ describe("system prompt in real sessions", () => {
     const prompts = await scenarios(t, "v2-visual");
     for (const [name, prompt] of Object.entries(prompts)) {
       assert.ok(prompt.startsWith(velaPreamble), `${name} starts with the Vela preamble`);
-      assert.equal(prompt.includes("operating inside pi"), false, name);
+      assert.equal(prompt.includes("running inside pi"), false, name);
       assert.equal(prompt.includes("Pi documentation"), false, name);
       const sections = splitSystemPrompt(prompt);
       assert.deepEqual(Object.keys(sections).filter(section => !knownSections.has(section)), [], `${name} has no unknown sections`);
+      assert.match(sections.model!, /prompt-model/, name);
       assert.equal(sections.tools, undefined, name);
       assert.equal(sections.docs, undefined, name);
       if (name === "explore" || name === "general") {
@@ -345,7 +346,7 @@ describe("system prompt in real sessions", () => {
   it("keeps Pi's original prompt in v1", { timeout: 20_000 }, async t => {
     const prompts = await scenarios(t, "v1");
     for (const [name, prompt] of Object.entries(prompts)) {
-      assert.ok(prompt.includes("operating inside pi"), name);
+      assert.ok(prompt.includes("running inside pi"), name);
       assert.equal(prompt.includes("Working rules"), false, name);
       assert.equal(prompt.includes(intelligentUiScopeNote), false, name);
     }
