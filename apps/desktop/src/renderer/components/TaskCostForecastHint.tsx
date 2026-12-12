@@ -1,4 +1,4 @@
-import { formatCost, type SessionSnapshot, type TaskCostForecast } from "@vela/shared";
+import { formatCost, type ModelCatalog, type SessionSnapshot, type TaskCostForecast } from "@vela/shared";
 import { useEffect, useState } from "react";
 import { activeIntlLocale, tr, trf } from "../locale";
 import { useModelPrices } from "../model-prices";
@@ -14,17 +14,16 @@ function money(forecast: TaskCostForecast, amount: number): string {
 }
 
 /**
- * 开跑前的费用预估：按同类历史任务的实际用量，用现在登记的价格换算。
- * 样本不足、没登记价格时什么都不显示，不给没有依据的数。任务进行中和到达上限后不显示。
+ * 开跑前的费用预估：按同类历史任务的实际用量，用当前价格换算。
+ * 样本不足、没有价格时什么都不显示，不给没有依据的数。任务进行中和到达上限后不显示。
  */
-export function TaskCostForecastHint({ session }: { session: SessionSnapshot | null | undefined }) {
+export function TaskCostForecastHint({ session, catalog }: { session: SessionSnapshot | null | undefined; catalog?: ModelCatalog | null }) {
   const prices = useModelPrices();
   const [forecast, setForecast] = useState<TaskCostForecast | null>(null);
   const [dismissed, setDismissed] = useState(readDismissed);
   const conversationId = session?.id ?? null;
   const idle = session?.status === "ready" && (!session.taskBudget || session.taskBudget.phase === "ok");
   // 任务结束、换模型或改价格后重新取；切换对话时先清掉旧值，避免短暂显示别的对话的预估。
-  const key = `${conversationId}|${session?.modelProvider}/${session?.modelId}|${idle}|${prices.length}`;
   useEffect(() => {
     const api = window.vela;
     setForecast(null);
@@ -35,7 +34,7 @@ export function TaskCostForecastHint({ session }: { session: SessionSnapshot | n
       () => undefined,
     );
     return () => { active = false; };
-  }, [key, dismissed]);
+  }, [conversationId, session?.modelProvider, session?.modelId, idle, dismissed, prices, catalog]);
   if (!forecast || !idle || dismissed) return null;
   const dismiss = () => {
     try { window.localStorage.setItem(dismissedKey, "1"); } catch { /* 存不下就只在本次运行内隐藏 */ }

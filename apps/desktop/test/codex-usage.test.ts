@@ -7,7 +7,7 @@ import { zstdCompressSync } from "node:zlib";
 import type { CodexUsageBucket } from "@vela/shared";
 import { syncCodexUsage } from "../src/main/codex-usage-index.ts";
 import { codexUsageRecord } from "../src/renderer/components/usage/codex-usage-model.ts";
-import { filterUsageRequests, summarizeCost, summarizeUsage } from "../src/renderer/components/usage/usage-model.ts";
+import { filterUsageRequests, summarizeCost, summarizeUsage, usagePrices } from "../src/renderer/components/usage/usage-model.ts";
 
 function row(type: string, payload: object, ordinal: number) {
   return JSON.stringify({ timestamp: new Date(Date.UTC(2026, 6, 1, 12, 0, ordinal)).toISOString(), ordinal, type, payload }) + "\n";
@@ -148,6 +148,58 @@ test("combines every speed for the same provider/model while preserving each rat
   assert.deepEqual(cost.byModel.get("other/org/model"), { USD: 3 });
   assert.deepEqual(cost.total, { USD: 5, CNY: 5 });
   assert.deepEqual(cost.unpriced.sort(), ["openai/org/model [?]", "openai/org/model [ultrafast]"]);
+});
+
+test("matches Codex OpenAI speeds to Pi by model while preserving exact saved tier prices", () => {
+  const base: CodexUsageBucket = {
+    provider: "openai", model: "gpt-6.2-astra", tier: "default", complete: true, requests: 1, timestamp: 1000,
+    usage: { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 1_000_000 },
+  };
+  const key = "openai/gpt-6.2-astra";
+  const cost = { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 };
+  const catalog = [{ provider: "openai-codex", id: base.model!, cost }];
+  const records = ["default", "priority", "ultrafast", null].map(tier => codexUsageRecord({ ...base, tier }));
+  const stats = summarizeUsage([...records, codexUsageRecord({ ...base, complete: false })]);
+  const fallback = summarizeCost(stats.models, usagePrices([], catalog));
+  assert.deepEqual(fallback.total, { USD: 32 });
+  assert.deepEqual(fallback.byModel.get(key), fallback.total);
+  assert.deepEqual(fallback.unpriced, []);
+
+  const prices = usagePrices([
+    { ...cost, model: key, currency: "CNY", input: 1 },
+    { ...cost, model: key + " [priority]", currency: "CNY", input: 0 },
+    { ...cost, model: key + " [?]", currency: "CNY", input: 3 },
+  ], [...catalog, { provider: "openai", id: base.model!, cost: { ...cost, input: 7 } }]);
+  assert.deepEqual(summarizeCost(stats.models, prices).total, { CNY: 4, USD: 7 });
+});
+
+test("recognizes a fully qualified routed model without matching unrelated providers by short name", () => {
+  const bucket = {
+    provider: "openai", model: "opencode-go/deepseek-v4.1-flash", tier: null, complete: true, requests: 2, timestamp: 1000,
+    usage: { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 1_000_000 },
+  };
+  const stats = summarizeUsage([codexUsageRecord(bucket), codexUsageRecord({ ...bucket, model: "deepseek-v4.1-flash" })]);
+  const prices = usagePrices([], [{ provider: "opencode-go", id: "deepseek-v4.1-flash",
+    cost: { input: 0.15, output: 0, cacheRead: 0, cacheWrite: 0 } }]);
+  const result = summarizeCost(stats.models, prices);
+  assert.deepEqual(result.byModel.get("openai/opencode-go/deepseek-v4.1-flash"), { USD: 0.15 });
+  assert.deepEqual(result.unpriced, ["openai/deepseek-v4.1-flash [?]"]);
+});
+
+test("limits OpenAI fallback to Codex imports, even in a combined model row", () => {
+  const bucket = {
+    provider: "openai", model: "codex-only", tier: "default", complete: true, requests: 1, timestamp: 1000,
+    usage: { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 1_000_000 },
+  };
+  const imported = codexUsageRecord(bucket);
+  const native = { id: "vela", model: imported.model, startedAt: 1, completedAt: 2, usage: bucket.usage };
+  const stats = summarizeUsage([imported, native, codexUsageRecord({ ...bucket, provider: "openai@work" }),
+    codexUsageRecord({ ...bucket, model: "codex-only-new" })]);
+  const prices = usagePrices([], [{ provider: "openai-codex", id: "codex-only",
+    cost: { input: 2, output: 0, cacheRead: 0, cacheWrite: 0 } }]);
+  const result = summarizeCost(stats.models, prices);
+  assert.deepEqual(result.total, { USD: 2 });
+  assert.deepEqual(result.unpriced.sort(), ["openai/codex-only", "openai/codex-only-new", "openai@work/codex-only"]);
 });
 
 test("groups missing model names as not reported and keeps their metered tokens", () => {

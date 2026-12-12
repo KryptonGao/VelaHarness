@@ -4,6 +4,7 @@ import {
   customModelApis,
   defaultProjectInstructionSettings,
   maxProviderNoteLength,
+  parseCatalogCost,
   parseProjectInstructionSettings,
   type ProjectInstructionSettings,
   parseProviderProfile,
@@ -337,6 +338,13 @@ export class ModelDirectory {
     const { provider, modelId } = this.selection;
     if (!provider || !modelId) return undefined;
     return this.runtime.getModel(provider, modelId);
+  }
+
+  /** Model IDs may themselves contain slashes (e.g. OpenRouter). */
+  catalogCost(key: string) {
+    const separator = key.indexOf("/");
+    if (separator < 1) return undefined;
+    return parseCatalogCost(this.runtime.getModel(key.slice(0, separator), key.slice(separator + 1))?.cost);
   }
 
   availableSelection(): Model<Api> | undefined {
@@ -989,6 +997,7 @@ function baseName(model: { name?: string; provider: string; id: string }): strin
 
 function summarizeModel(model: Model<Api>, providerName: string, available: boolean, custom: boolean): ModelSummary {
   const levels = supportedLevels(model);
+  const cost = parseCatalogCost(model.cost);
   return {
     provider: model.provider,
     providerName,
@@ -997,6 +1006,7 @@ function summarizeModel(model: Model<Api>, providerName: string, available: bool
     reasoning: model.reasoning,
     vision: model.input?.includes("image") ?? false,
     contextWindow: model.contextWindow,
+    ...(cost && { cost }),
     available,
     custom,
     thinkingLevels: levels,

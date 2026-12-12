@@ -1364,7 +1364,7 @@ export function App() {
                         conversationWorkbenchTabs={preferences.conversationWorkbenchTabs && !!conversationKey}
                         emptyConversation={conversationEmpty}
                         renderConversationDetail={view => <ConversationDetailView view={view} state={session.state} agents={allAgents} messageStore={session.messageStore}
-                          providers={models.catalog?.providers ?? []} onAbort={session.abort}
+                          catalog={models.catalog} onAbort={session.abort}
                           pendingInteraction={pendingConversationInteraction} onConversation={focusMainChat} />}
                         renderChat={(tab, visible) => <WorkbenchChatView key={tab.conversationId} visible={chatsVisible && visible}
                           conversationId={tab.conversationId} preferences={preferences} project={project}

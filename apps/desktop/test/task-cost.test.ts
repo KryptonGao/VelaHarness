@@ -104,6 +104,21 @@ describe("同类任务费用预估", () => {
 });
 
 describe("任务费用历史解析", () => {
+  it("restores request boundaries for tiered estimates and uses base rates for old or damaged totals", () => {
+    const price = { ...usd, tiers: [{ inputTokensAbove: 100_000, input: 5, output: 1, cacheRead: 0, cacheWrite: 0 }] };
+    const base = { ...record(1, usd.model, 300_000), requests: 2 };
+    const estimate = (perRequest?: unknown) => {
+      const history = parseTaskCostHistory([1, 2, 3].map(at => ({
+        ...base, at, usageByModel: { [usd.model]: { ...usage(300_000), perRequest } },
+      })));
+      return estimateTaskCost(history, [price], { kind: "chat", model: usd.model })?.median;
+    };
+    assert.equal(estimate([[100_000, 0, 0, 0], [200_000, 0, 0, 0]]), 1.1);
+    assert.equal(estimate(), 0.3);
+    assert.equal(estimate([[400_000, 0, 0, 0]]), 0.3);
+    assert.equal(estimate([[200_000, 0, 0, "bad"]]), 0.3);
+  });
+
   it("丢弃损坏的条目，保留合法的，并限制数量", () => {
     const good = record(5, "p/a", 1000);
     const parsed = parseTaskCostHistory([good, null, "x", { ...good, kind: "" }, { ...good, at: "no" }, { ...good, usageByModel: {} }, { ...good, usageByModel: [] }]);

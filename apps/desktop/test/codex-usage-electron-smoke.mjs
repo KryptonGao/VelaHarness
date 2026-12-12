@@ -15,6 +15,17 @@ process.env.PI_OFFLINE = "1";
 delete process.env.ELECTRON_RENDERER_URL;
 mkdirSync(home);
 mkdirSync(join(process.env.CODEX_HOME, "archived_sessions"), { recursive: true });
+// Pi can price historical usage even with no active credentials for this provider.
+writeFileSync(join(home, "models.json"), JSON.stringify({ providers: {
+  "offline-provider": {
+    api: "openai-completions", baseUrl: "http://127.0.0.1:1/v1",
+    models: [{ id: "desktop-only", cost: { input: 3, output: 0, cacheRead: 1, cacheWrite: 0 } }],
+  },
+  "openai-codex": {
+    api: "openai-codex-responses", baseUrl: "http://127.0.0.1:1/v1",
+    models: [{ id: "codex-catalog-only", cost: { input: 4, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+  },
+} }));
 writeFileSync(join(home, "ui-state.json"), JSON.stringify({
   "vela.onboarding.complete": "true", "vela.locale": "en", "vela.settingsPage": '"usage"',
   "vela.navLayout": '"classic"', "vela.borderlessInterface": "false",
@@ -68,10 +79,13 @@ async function runSmoke() {
     const labels = await run(`${options}.map(n => n.textContent)`);
     assert.equal(labels.filter(text => text === option).length, 1, `${label} options: ${labels.join(", ")}`);
     await run(`${options}.find(n => n.textContent === '${option}').closest('[role=option]').click()`);
+    await until(() => run(`${trigger}?.querySelector('.settings-select-value')?.textContent === ${JSON.stringify(option)}`), `${label} selection`);
   }
   const warning = "document.querySelector('.usage-incomplete-warning')";
   await until(() => run(`Boolean(${warning})`), "incomplete metering warning");
-  assert.equal(await run(`${warning} === document.querySelector('.settings-usage').lastElementChild
+  const footer = "document.querySelector('.settings-usage > .usage-footer')";
+  assert.equal(await run(`${footer} === document.querySelector('.settings-usage').lastElementChild
+    && ${warning}.nextElementSibling === ${footer}
     && ${toggle}.closest('.settings-group') === ${warning}.previousElementSibling`), true);
   assert.equal(await run(`getComputedStyle(${warning}).borderRadius`), await run(`getComputedStyle(${warning}).getPropertyValue('--radius-lg').trim()`));
   assert.equal(await run(`${warning}.querySelector('button').textContent`), "Ignore");
@@ -84,6 +98,9 @@ async function runSmoke() {
   assert.deepEqual(await run("[...document.querySelectorAll('.usage-model-table tbody th')].map(n => n.textContent)"), ["desktop-only", "Not reported"]);
   assert.equal(await run("[...document.querySelectorAll('.usage-summary-card')].find(n => n.querySelector('span').textContent === 'Not reported').querySelector('strong').textContent"), "1");
   assert.equal(await run(`${row}.cells[4].textContent`), "2");
+  const estimate = "[...document.querySelectorAll('.usage-summary-card')].find(n => n.querySelector('span').textContent === 'Estimated cost').querySelector('strong').textContent";
+  await until(() => run(`${estimate} === '$2.50'`), "Pi estimate for the standard tier");
+  assert.equal(await run("window.vela.getModelPrices()"), null);
   assert.equal(await run(`Boolean(${warning})`), false);
   const refresh = "document.querySelector('.usage-heading button')";
   await run(`${refresh}.click()`);
@@ -96,16 +113,30 @@ async function runSmoke() {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, i === 0 ? '${price}' : '0');
       el.dispatchEvent(new Event('input', { bubbles:true }));
     })`);
+    await run("new Promise(resolve => requestAnimationFrame(() => resolve(true)))");
     await run("document.querySelector('.pricing-form [type=submit]').click()");
   }
   await pick("Model", "desktop-only");
   await registerInputPrice(2);
   await until(() => run(`${row}?.textContent.includes('¥1.50')`), "registered standard tier estimate");
+  assert.equal(await run(estimate), "¥1.50");
   await pick("Model", "desktop-only");
   await pick("Response speed", "Fast");
   await registerInputPrice(4);
   await until(() => run(`${row}?.textContent.includes('¥4.50')`), "one model estimate across speed tiers");
   assert.deepEqual(await run("[...document.querySelectorAll('.pricing-table tbody th')].map(cell => cell.rowSpan)"), [2]);
+  await run("document.querySelector('.pricing-table tbody tr .pricing-row-actions button:last-child').click()");
+  await until(() => run(`${estimate} === '¥3.00 · $2.50'`), "deleting the standard override restores Pi pricing and keeps Fast pricing");
+  const openai = [
+    ["session_meta", { originator: "Codex Desktop", id: "codex-import", model_provider: "openai" }],
+    ["turn_context", { turn_id: "codex-import-turn", model: "codex-catalog-only", service_tier: "priority" }],
+    ["event_msg", { type: "token_count", info: { last_token_usage: usage, total_token_usage: usage } }],
+  ].map(([type, payload], ordinal) => JSON.stringify({ timestamp: new Date().toISOString(), ordinal, type, payload }));
+  writeFileSync(join(process.env.CODEX_HOME, "archived_sessions", "openai.jsonl"), openai.join("\n") + "\n");
+  await run(`${refresh}.click()`);
+  const openaiRow = "[...document.querySelectorAll('.usage-model-table tbody tr')].find(tr => tr.cells[0].textContent === 'codex-catalog-only')";
+  await until(() => run(`${openaiRow}?.lastElementChild.textContent === '$3.00' && ${estimate} === '¥3.00 · $5.50'`),
+    "OpenAI Fast usage matched to Pi's Codex catalog");
   await run(`${toggle}.click()`);
   await until(() => run(`!${row}`), "import hidden when disabled");
   assert.deepEqual(await run("window.vela.getCodexAppUsage()"), { buckets: [], incompleteFiles: 0 });

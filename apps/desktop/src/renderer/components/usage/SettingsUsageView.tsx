@@ -15,7 +15,7 @@ type Range = "all" | "30" | "7" | "custom";
 export function SettingsUsageView({ conversations, providers, models = [] }: {
   conversations: ConversationSummary[];
   providers: Pick<ProviderSummary, "id" | "name" | "authenticated">[];
-  models?: Pick<ModelSummary, "provider" | "providerName" | "id" | "name">[];
+  models?: Pick<ModelSummary, "provider" | "providerName" | "id" | "name" | "cost">[];
 }) {
   const id = useId();
   const codex = useCodexAppUsage();
@@ -128,17 +128,19 @@ export function SettingsUsageView({ conversations, providers, models = [] }: {
       {trf("{0} 个请求缺少日期，未纳入日期筛选；可在「可用历史」中查看。", "{0} undated requests are excluded from date filters. Select All history to include them.", missingDates)}
     </p> : null}
     <UsageReport requests={requests} imported={filteredImported} agentRequests={agentRequests} summaries={summaryRequests} providers={providers} loading={history.loading} settings
-      start={filterStart} end={filterEnd} />
-    <ModelPricingEditor candidates={priceable} />
-    <SettingsGroup>
-      <SettingsBlock layout="inline" title={syncLabel}
-        hint={tr("仅统计本机桌面会话及归档中有计量记录的请求。费用按登记单价估算。", "Includes metered requests from local desktop sessions and archives. Costs are estimated using registered prices.")}>
-        <SettingsSwitch label={syncLabel} checked={codex.enabled} onChange={next => { codex.toggle(next); changeSource(""); }} />
-      </SettingsBlock>
-    </SettingsGroup>
-    {showCodex && codex.showIncompleteWarning ? <div className="usage-warning usage-incomplete-warning">
-      <span role="status">{trf("{0} 个 Codex 文件的计量记录不完整，统计仅包含可恢复的用量。", "{0} Codex files have incomplete metering records. Totals include recoverable usage.", codex.report.incompleteFiles)}</span>
-      <button type="button" className="settings-secondary" onClick={codex.dismissIncompleteWarning}>{tr("忽略", "Ignore")}</button>
-    </div> : null}
+      catalogModels={models} start={filterStart} end={filterEnd}>
+      <ModelPricingEditor candidates={priceable} />
+      <SettingsGroup>
+        <SettingsBlock layout="inline" title={syncLabel}
+          hint={tr("仅统计本机桌面会话及归档中有计量记录的请求。未单独定价的 OpenAI 响应速度档位按 Pi 的模型参考价估算。",
+            "Includes metered requests from local desktop sessions and archives. OpenAI speed tiers without a custom price use Pi’s model rate.")}>
+          <SettingsSwitch label={syncLabel} checked={codex.enabled} onChange={next => { codex.toggle(next); changeSource(""); }} />
+        </SettingsBlock>
+      </SettingsGroup>
+      {showCodex && codex.showIncompleteWarning ? <div className="usage-warning usage-incomplete-warning">
+        <span role="status">{trf("{0} 个 Codex 文件的计量记录不完整，统计仅包含可恢复的用量。", "{0} Codex files have incomplete metering records. Totals include recoverable usage.", codex.report.incompleteFiles)}</span>
+        <button type="button" className="settings-secondary" onClick={codex.dismissIncompleteWarning}>{tr("忽略", "Ignore")}</button>
+      </div> : null}
+    </UsageReport>
   </section>;
 }

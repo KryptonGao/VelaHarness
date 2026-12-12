@@ -1,12 +1,12 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { providerDisplayName, formatCost, hasCost, type CostByCurrency, type ProviderSummary, type TraceAgentRequest, type TraceRequest, type TraceSummaryRequest } from "@vela/shared";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { providerDisplayName, formatCost, type CostByCurrency, type ModelCatalog, type ModelSummary, type ProviderSummary, type TraceAgentRequest, type TraceRequest, type TraceSummaryRequest } from "@vela/shared";
 import { useTrace } from "../../hooks/useTrace";
 import { useModelPrices } from "../../model-prices";
 import { localizeError, tr, trf, activeIntlLocale, getActiveLocale } from "../../locale";
 import { useSlidingTabIndicator } from "../useSlidingTabIndicator";
 import {
   formatHeatmapTokens, formatUsageNumber, formatUsagePercent, latestTaskAgentRequests, latestTaskRequests, summarizeCost, summarizeUsage, usageCacheHitRate,
-  usageCalendar, usageCoverage, usageInputTokens, type CostSummary, type UsageTotals, type UsageRecord,
+  usageCalendar, usageCoverage, usageInputTokens, usagePrices, type CostSummary, type UsageTotals, type UsageRecord,
 } from "./usage-model";
 import "./usage.css";
 
@@ -20,7 +20,7 @@ function TokenValue({ value, metered }: { value: number; metered: number }) {
 
 function ModelCostValue({ cost, metered, priceable }: { cost: CostByCurrency | undefined; metered: number; priceable?: boolean }) {
   if (priceable === false) return <span title={tr("计价信息不完整", "Missing pricing details")}>—</span>;
-  if (!cost) return <span title={metered > 0 ? tr("未登记价格", "No price registered") : undefined}>—</span>;
+  if (!cost) return <span title={metered > 0 ? tr("暂无价格", "Price unavailable") : undefined}>—</span>;
   return <CostValue total={cost} />;
 }
 
@@ -36,8 +36,8 @@ function CostValue({ total, empty = "—" }: { total: CostByCurrency; empty?: st
   return <>{formatCost(total, activeIntlLocale()) ?? empty}</>;
 }
 
-function UsageOverview({ totals, activeDays, undated, settings, cost, taskCost }: {
-  totals: UsageTotals; activeDays: number; undated: number; settings: boolean;
+function UsageOverview({ totals, activeDays, undated, cost, taskCost }: {
+  totals: UsageTotals; activeDays: number; undated: number;
   cost: CostSummary; taskCost: CostSummary | null;
 }) {
   const cards = [
@@ -50,57 +50,52 @@ function UsageOverview({ totals, activeDays, undated, settings, cost, taskCost }
     [tr("预估费用", "Estimated cost"), <CostValue total={cost.total} />],
     ...(taskCost ? [[tr("最近一次任务费用", "Latest task cost"), <CostValue total={taskCost.total} />] as const] : []),
   ] as const;
-  return <>
-    <div className="usage-summary-grid">
-      {cards.map(([label, value]) => <div className="usage-summary-card" key={label}>
-        <span>{label}</span><strong>{value}</strong>
-      </div>)}
-    </div>
-    <p className="usage-note">{settings
-      ? tr("已计量表示提供方返回了 Token 用量；覆盖率 = 已计量请求数 / 请求总数。分支对话复制的历史请求只计一次。", "Metered requests have token usage reported by the provider; coverage = metered requests / all requests. History copied into conversation branches is counted once.")
-      : tr("统计当前对话中的模型请求。已计量表示提供方返回了 Token 用量；覆盖率 = 已计量请求数 / 请求总数。", "Model requests in this conversation. Metered requests have token usage reported by the provider; coverage = metered requests / all requests.")}
-      {undated > 0 ? ` ${trf("{0} 个请求缺少日期，未计入活跃天数。", "{0} requests have no date and are excluded from active days.", undated)}` : ""}
-    </p>
-    <p className="usage-note">{costNote(cost, taskCost, settings)}</p>
-  </>;
+  return <div className="usage-summary-grid">
+    {cards.map(([label, value]) => <div className="usage-summary-card" key={label}>
+      <span>{label}</span><strong>{value}</strong>
+    </div>)}
+  </div>;
 }
 
 function costNote(cost: CostSummary, taskCost: CostSummary | null, settings: boolean): string {
-  const parts = [settings
-    ? tr("费用按「模型价格」里登记的单价计算，人民币与美元不换算、分别汇总。", "Costs use the prices registered under Model pricing; CNY and USD are never converted and are totalled separately.")
-    : tr("费用按设置 › 使用统计 › 模型价格里登记的单价计算，人民币与美元不换算、分别汇总。最近一次任务指最后一次发送消息后产生的全部请求。", "Costs use the prices registered under Settings › Usage statistics › Model pricing; CNY and USD are never converted and are totalled separately. The latest task is every request made since the last message you sent.")];
+  const parts = [tr("预估费用优先使用自定义价格，其余按 Pi 的美元参考价计算。",
+    "Estimates use your prices first, then Pi’s USD rates.")];
+  if (!settings) parts.push(tr("最近一次任务包含最后一次发送消息后的所有请求。", "The latest task includes all requests since your last message."));
   const missing = new Set([...cost.unpriced, ...(taskCost?.unpriced ?? [])]);
-  if (missing.size > 0) parts.push(trf("以下模型还没有登记价格，未计入费用：{0}。", "These models have no registered price and are left out of costs: {0}.", [...missing].join(tr("、", ", "))));
-  else if (!hasCost(cost.total)) parts.push(tr("还没有可计算的费用：请先登记模型价格。", "No cost to show yet: register model prices first."));
+  if (missing.size > 0) parts.push(trf("{0} 暂无价格，未计入费用。", "The estimate excludes {0} because prices are unavailable.", [...missing].join(tr("、", ", "))));
   return parts.join(" ");
 }
 
-export function UsageView({ conversationId, providers }: {
+export function UsageView({ conversationId, catalog }: {
   conversationId: string | null;
-  providers: Pick<ProviderSummary, "id" | "name">[];
+  catalog: ModelCatalog | null;
 }) {
   const { trace, loading, error } = useTrace(conversationId);
-  return <UsageReport requests={trace.requests} agentRequests={trace.agentRequests} summaries={trace.summaries} providers={providers} loading={loading} error={error} warning={trace.warning} />;
+  return <UsageReport requests={trace.requests} agentRequests={trace.agentRequests} summaries={trace.summaries}
+    providers={catalog?.providers ?? []} catalogModels={catalog?.models} loading={loading} error={error} warning={trace.warning} />;
 }
 
 const noImportedUsage: UsageRecord[] = [];
 
-export function UsageReport({ requests, imported = noImportedUsage, agentRequests = [], summaries = [], providers, loading = false, error = null, warning = null, settings = false, start = "", end = "" }: {
+export function UsageReport({ requests, imported = noImportedUsage, agentRequests = [], summaries = [], providers, catalogModels, loading = false, error = null, warning = null, settings = false, start = "", end = "", children }: {
   requests: TraceRequest[];
   imported?: UsageRecord[];
   /** 子代理的请求：与主代理请求一起计入模型、提供方和费用统计。 */
   agentRequests?: TraceAgentRequest[];
   summaries?: TraceSummaryRequest[];
   providers: Pick<ProviderSummary, "id" | "name">[];
+  catalogModels?: readonly Pick<ModelSummary, "provider" | "id" | "cost">[];
   loading?: boolean;
   error?: string | null;
   warning?: string | null;
   settings?: boolean;
   start?: string;
   end?: string;
+  children?: ReactNode;
 }) {
   const stats = useMemo(() => summarizeUsage([...requests, ...agentRequests, ...imported]), [requests, agentRequests, imported]);
-  const prices = useModelPrices();
+  const overrides = useModelPrices();
+  const prices = useMemo(() => usagePrices(overrides, catalogModels), [overrides, catalogModels]);
   const cost = useMemo(() => summarizeCost(stats.models, prices), [stats.models, prices]);
   // 只有单个对话的视图才有「最近一次任务」；设置页汇总了所有对话，没有这个概念。
   const taskCost = useMemo(() => {
@@ -127,7 +122,16 @@ export function UsageReport({ requests, imported = noImportedUsage, agentRequest
     { key: "providers", label: tr("提供方", "Providers"), value: String(stats.providers.length) },
     { key: "coverage", label: tr("覆盖率明细", "Coverage details"), value: formatUsagePercent(usageCoverage(stats.totals)) },
   ];
-  return <section className="usage-view" aria-label={tr("使用统计", "Usage statistics")} aria-busy={loading}>
+  const showReport = !error || stats.totals.requests > 0;
+  const overviewNotes = !loading && showReport && tab === "overview" ? <>
+    <p className="usage-note">{settings
+      ? tr("已计量表示提供方返回了 Token 用量；覆盖率 = 已计量请求数 / 请求总数。分支对话复制的历史请求只计一次。", "Metered requests have token usage reported by the provider; coverage = metered requests / all requests. History copied into conversation branches is counted once.")
+      : tr("统计当前对话中的模型请求。已计量表示提供方返回了 Token 用量；覆盖率 = 已计量请求数 / 请求总数。", "Model requests in this conversation. Metered requests have token usage reported by the provider; coverage = metered requests / all requests.")}
+      {stats.undated > 0 ? ` ${trf("{0} 个请求缺少日期，未计入活跃天数。", "{0} requests have no date and are excluded from active days.", stats.undated)}` : ""}
+    </p>
+    <p className="usage-note">{costNote(cost, taskCost, settings)}</p>
+  </> : null;
+  const report = <section className="usage-view" aria-label={tr("使用统计", "Usage statistics")} aria-busy={loading}>
     <nav className="usage-tabs" role="tablist" aria-label={tr("使用统计页面", "Usage pages")}
       ref={tabIndicator.navRef} onPointerMove={tabIndicator.onPointerMove} onPointerLeave={tabIndicator.onPointerLeave}>
       {tabs.map(({ key, label, value }, index) => <button key={key} id={`${id}-${key}`} type="button"
@@ -149,8 +153,9 @@ export function UsageReport({ requests, imported = noImportedUsage, agentRequest
       {loading ? <p className="usage-empty" role="status">{tr("正在加载使用统计…", "Loading usage statistics…")}</p> : <>
         {error ? <p className="usage-warning" role="alert">{tr("使用统计加载失败：", "Could not load usage statistics: ")}{localizeError(error)}</p> : null}
         {warning ? <p className="usage-warning" role="status">{localizeError(warning)}</p> : null}
-        {!error || stats.totals.requests > 0 ? <>
-          {tab === "overview" ? <UsageOverview totals={stats.totals} activeDays={stats.activeDays} undated={stats.undated} settings={settings} cost={cost} taskCost={taskCost} /> : null}
+        {showReport ? <>
+          {tab === "overview" ? <UsageOverview totals={stats.totals} activeDays={stats.activeDays} undated={stats.undated} cost={cost} taskCost={taskCost} /> : null}
+          {!settings ? overviewNotes : null}
           {settings && tab === "overview" ? <UsageActivity days={stats.days} start={start} end={end} /> : null}
           {stats.totals.requests === 0 && summaryStats.totals.requests === 0 ? <p className="usage-empty">{settings
             ? tr("所选范围内没有模型请求。可调整时间范围或提供方。", "No model requests in this range. Try a different date range or provider.")
@@ -181,7 +186,8 @@ export function UsageReport({ requests, imported = noImportedUsage, agentRequest
                     <td><TokenValue value={model.cacheRead} metered={model.detailed} /></td>
                     <td><TokenValue value={model.cacheWrite} metered={model.detailed} /></td>
                     <td>{formatUsagePercent(usageCacheHitRate(model))}</td>
-                    <td><ModelCostValue cost={cost.byModel.get(model.key)} metered={model.metered} priceable={model.metered === 0 || Object.keys(model.usageByPrice).length > 0} /></td>
+                    <td><ModelCostValue cost={cost.byModel.get(model.key)} metered={model.metered}
+                      priceable={model.metered === 0 || !!model.codexUsageByPrice || Object.keys(model.usageByPrice).length > 0} /></td>
                   </tr>)}</tbody>
                 </table>
                 {models.length === 0 ? <p className="usage-empty">{tr("没有匹配的模型", "No matching models")}</p> : null}
@@ -276,6 +282,11 @@ export function UsageReport({ requests, imported = noImportedUsage, agentRequest
       </>}
     </div>
   </section>;
+  return <>
+    {report}
+    {children}
+    {settings && overviewNotes ? <footer className="usage-footer">{overviewNotes}</footer> : null}
+  </>;
 }
 
 const HEATMAP_TOOLTIP_GAP = 8;

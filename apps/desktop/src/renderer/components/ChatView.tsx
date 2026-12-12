@@ -1185,7 +1185,7 @@ export function ChatView({
       {showViewTabs && <ConversationViewTabs idPrefix={tabIdPrefix} view={view} showVersionControl={hasWorkspace && !embedded} emptyConversation={emptyConversation} onChange={setView} />}
       {isConversationDetail(view) ? (
         <div className="conversation-view-panel" role="tabpanel" id={conversationPanelId(tabIdPrefix, view)} aria-labelledby={conversationTabId(tabIdPrefix, view)}>
-          <ConversationDetailView key={viewKey} view={view} state={state} agents={roster} messageStore={messageStore} providers={models.catalog?.providers ?? []}
+          <ConversationDetailView key={viewKey} view={view} state={state} agents={roster} messageStore={messageStore} catalog={models.catalog}
             onConversation={() => setView("chat")} onAbort={onAbort} pendingInteraction={pendingInteraction} />
         </div>
       ) : null}
@@ -1433,7 +1433,7 @@ export function ChatView({
         <JumpOrb activity={jumpActivity} commandKey={runningBash?.id} running={showJumpToLatest && view === "chat"} />
       </button>
       <TaskBudgetBanner budget={session?.taskBudget} conversationId={state?.activeConversationId} />
-      <TaskCostForecastHint session={session} />
+      <TaskCostForecastHint session={session} catalog={models.catalog} />
       <Composer
         conflictBanner={<ConflictBanner conversationId={state?.activeConversationId} turnStartedAt={session?.turnStartedAt} />}
         changeSummary={showChangeSummary && liveReview && onReviewTurn ? (

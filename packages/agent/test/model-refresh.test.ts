@@ -36,6 +36,19 @@ async function connected(t: TestContext, extra = {}) {
 }
 
 describe("Pi provider catalogs", () => {
+  it("publishes refreshed costs for usage reports and task estimates under the exact provider/model key", async t => {
+    const { dir, directory, builtin } = await connected(t);
+    const rates = { input: 2, output: 8, cacheRead: 0.5, cacheWrite: 0 };
+    const cost = { ...rates, tiers: [{ ...rates, inputTokensAbove: 100_000, input: 5 }] };
+    const id = "org/remote-model";
+    t.mock.method(globalThis, "fetch", async () => Response.json([{ ...builtin[0], id, cost }]));
+    const { catalog } = await directory.refreshCatalogNow();
+    assert.deepEqual(catalog.models.find(m => m.provider === codex && m.id === id)?.cost, cost);
+    assert.deepEqual(directory.catalogCost(`${codex}/${id}`), cost);
+    assert.equal(directory.catalogCost(`other/${id}`), undefined);
+    assert.deepEqual((await ModelDirectory.open(dir)).catalogCost(`${codex}/${id}`), cost);
+  });
+
   it("replaces the built-ins in settings and model selection, including after restart and HTTP 304", async t => {
     const { dir, directory, builtin } = await connected(t);
     const [removed, kept] = builtin;

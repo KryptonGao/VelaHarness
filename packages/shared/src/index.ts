@@ -39,7 +39,7 @@ export function parseProjectInstructionSettings(raw: unknown): ProjectInstructio
 import type { ContextLimitSettings, ConversationContextLimit } from "./context-limit";
 import type { MarketplaceSkillEntry, MarketplaceSkillId } from "./marketplace-protocol";
 import type { ConversationTaskBudget, TaskBudgetSettings, TaskBudgetState } from "./task-budget";
-import type { ModelPrice } from "./model-pricing";
+import type { ModelCost, ModelPrice } from "./model-pricing";
 import type { TaskCostForecast } from "./task-cost";
 export * from "./outcome";
 export * from "./recommended-actions";
@@ -637,6 +637,8 @@ export interface ModelSummary {
   /** 模型能读图片输入。Pi 没给出输入类型时缺省。 */
   vision?: boolean;
   contextWindow: number;
+  /** Pi's current rates in USD per million tokens, before local pricing overrides. */
+  cost?: ModelCost;
   available: boolean;
   custom: boolean;
   reasoningEfforts?: CustomReasoningEffort[];

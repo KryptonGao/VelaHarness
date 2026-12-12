@@ -1,5 +1,8 @@
-import { intlLocale, type AppLocale } from "@vela/shared";
-import { addCost, addUsageByModel, hasCost, ledgerCost, pricingCurrencies, type CostByCurrency, type ModelPrice, type UsageByModel, type TraceRequest, type TraceUsage } from "@vela/shared";
+import {
+  addCost, addUsageByModel, hasCost, intlLocale, ledgerCost, pricingCurrencies, withCatalogPrices,
+  type AppLocale, type CostByCurrency, type ModelPrice, type ModelPrices, type ModelSummary,
+  type UsageByModel, type TraceRequest, type TraceUsage,
+} from "@vela/shared";
 
 /** Minimal shape shared by turn requests and standalone summary requests. */
 export interface UsageRecord {
@@ -11,7 +14,7 @@ export interface UsageRecord {
   /** Imported daily buckets represent multiple metered requests. */
   requestCount?: number;
   missingBreakdown?: boolean;
-  /** Undefined uses the model's registered rate, null marks an unpriceable record. */
+  /** Codex imports use a speed-specific key or null for missing details. Native requests omit this field. */
   priceKey?: string | null;
 }
 
@@ -72,6 +75,8 @@ export interface UsageTotals extends TraceUsage {
 
 export interface ModelUsage extends UsageTotals {
   usageByPrice: UsageByModel;
+  /** Keep Codex lookups separate when a native request shares its provider/model. */
+  codexUsageByPrice?: UsageByModel;
   key: string;
   model: string;
   provider: string;
@@ -139,7 +144,10 @@ export function summarizeUsage(requests: UsageRecord[]) {
     if (model && request.usage) {
       reportedRequests += request.requestCount ?? 1;
       if (!request.missingBreakdown && request.priceKey !== null) {
-        addUsageByModel(modelUsage.usageByPrice, request.priceKey ?? request.model, request.usage);
+        const ledger = request.priceKey === undefined
+          ? modelUsage.usageByPrice
+          : (modelUsage.codexUsageByPrice ??= Object.create(null));
+        addUsageByModel(ledger, request.priceKey ?? request.model, request.usage, (request.requestCount ?? 1) === 1);
       }
     }
     addRequest(providerUsage, request);
@@ -170,19 +178,44 @@ export interface CostSummary {
   unpriced: string[];
 }
 
-export function summarizeCost(models: readonly ModelUsage[], prices: readonly ModelPrice[]): CostSummary {
+export function usagePrices(overrides: readonly ModelPrice[], models: readonly Pick<ModelSummary, "provider" | "id" | "cost">[] = []) {
+  const costs = new Map(models.map(model => [`${model.provider}/${model.id}`, model.cost]));
+  const native = withCatalogPrices(overrides, key => costs.get(key));
+  const codex = withCatalogPrices(overrides, key => {
+    const exact = costs.get(key);
+    if (exact) return exact;
+    // Codex Desktop reports OpenAI even when only Pi's Codex catalog has this model.
+    // The speed suffix identifies a saved rate. Pi quotes the underlying model.
+    const match = /^openai\/(\S+)(?: \[\S+\])?$/i.exec(key);
+    if (!match) return undefined;
+    const id = match[1];
+    // Some routed requests already carry a complete provider/model ID.
+    return costs.get(`openai/${id}`) ?? costs.get(`openai-codex/${id}`) ?? costs.get(id);
+  });
+  return { native, codex };
+}
+
+export function summarizeCost(
+  models: readonly ModelUsage[], prices: ModelPrices | ReturnType<typeof usagePrices>,
+): CostSummary {
+  const { native, codex } = "native" in prices ? prices : { native: prices, codex: prices };
   let total: CostByCurrency = {};
   const byModel = new Map<string, CostByCurrency>();
   const unpriced: string[] = [];
   for (const model of models) {
-    const result = ledgerCost(model.usageByPrice, prices);
-    unpriced.push(...result.unpriced);
-    if (!hasCost(result.cost)) continue;
-    byModel.set(model.key, result.cost);
-    for (const currency of pricingCurrencies) {
-      const amount = result.cost[currency];
-      if (amount !== undefined) total = addCost(total, currency, amount);
+    const results = [ledgerCost(model.usageByPrice, native)];
+    if (model.codexUsageByPrice) results.push(ledgerCost(model.codexUsageByPrice, codex));
+    let subtotal: CostByCurrency = {};
+    for (const result of results) {
+      unpriced.push(...result.unpriced);
+      for (const currency of pricingCurrencies) {
+        const amount = result.cost[currency];
+        if (amount === undefined) continue;
+        subtotal = addCost(subtotal, currency, amount);
+        total = addCost(total, currency, amount);
+      }
     }
+    if (hasCost(subtotal)) byModel.set(model.key, subtotal);
   }
   return { total, byModel, unpriced };
 }

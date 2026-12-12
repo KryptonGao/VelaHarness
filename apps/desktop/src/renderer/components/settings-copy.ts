@@ -159,7 +159,7 @@ const zh = {
   },
   modelPricing: {
     title: "模型价格",
-    hint: "手动登记每个模型的价格，用于计算费用。",
+    hint: "为模型设置自定义价格，覆盖 Pi 的参考价。",
   },
   chromeImport: {
     title: "导入 Chrome 网站数据",
@@ -1281,7 +1281,7 @@ const en: typeof zh = {
   },
   modelPricing: {
     title: "Model pricing",
-    hint: "Register model prices to calculate costs.",
+    hint: "Set custom prices to override Pi’s rates.",
   },
   chromeImport: {
     title: "Import Chrome site data",

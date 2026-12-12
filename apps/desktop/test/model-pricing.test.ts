@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  costOfUsage, formatCost, parseModelPrice, parseModelPrices, removeModelPrice, serializeModelPrices, upsertModelPrice,
+  costOfUsage, formatCost, parseCatalogCost, parseModelPrice, parseModelPrices, removeModelPrice, serializeModelPrices, upsertModelPrice,
   type ModelPrice, type TraceRequest,
 } from "@vela/shared";
-import { latestTaskRequests, summarizeCost, summarizeUsage } from "../src/renderer/components/usage/usage-model.ts";
+import { latestTaskRequests, summarizeCost, summarizeUsage, usagePrices } from "../src/renderer/components/usage/usage-model.ts";
 
 const cny: ModelPrice = { model: "openai/model-a", currency: "CNY", input: 2, output: 8, cacheWrite: 2.5, cacheRead: 0.2 };
 const usd: ModelPrice = { model: "other/model-b", currency: "USD", input: 3, output: 15, cacheWrite: 3.75, cacheRead: 0.3 };
@@ -45,6 +45,49 @@ describe("model price registration", () => {
     const list = upsertModelPrice([cny, other], { ...cny, input: 9 });
     assert.deepEqual(list.map(item => [item.model, item.input]), [["openai/model-a", 9], ["x/y", 3]]);
     assert.deepEqual(removeModelPrice(list, "x/y").map(item => item.model), ["openai/model-a"]);
+  });
+});
+
+describe("Pi catalog rates", () => {
+  const cost = { input: 2, output: 8, cacheRead: 0.2, cacheWrite: 2.5 };
+  const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const catalog = [{ provider: "openai", id: "model-a", cost }];
+
+  it("drops missing, malformed and placeholder rates and copies only valid pricing fields", () => {
+    for (const raw of [undefined, zero, { input: 1 }, { ...cost, cacheRead: -1 }, { ...cost, output: Infinity }]) {
+      assert.equal(parseCatalogCost(raw), undefined);
+    }
+    assert.deepEqual(parseCatalogCost({ ...cost, extra: true, tiers: [null, { ...cost, inputTokensAbove: -1 }] }), cost);
+  });
+
+  it("uses the exact account and model, with local prices replacing the entire catalog rate", () => {
+    const stats = summarizeUsage([request("1"), request("2", { model: "other/model-a" })]);
+    const defaults = summarizeCost(stats.models, usagePrices([], catalog));
+    assert.deepEqual(defaults.total, { USD: 6.65 });
+    assert.deepEqual(defaults.unpriced, ["other/model-a"]);
+    assert.deepEqual(summarizeCost(stats.models, usagePrices([cny], catalog)).total, { CNY: 6.65 });
+    assert.deepEqual(summarizeCost(stats.models, usagePrices([{ ...cny, ...zero }], catalog)).total, { CNY: 0 });
+    assert.deepEqual(summarizeCost(stats.models, usagePrices([], catalog)).total, defaults.total);
+  });
+
+  it("applies the highest matching tier to each whole request including cached input, never to daily totals", () => {
+    const tiers = [
+      { inputTokensAbove: 150, input: 5, output: 6, cacheRead: 7, cacheWrite: 8 },
+      { inputTokensAbove: 100, input: 3, output: 4, cacheRead: 5, cacheWrite: 6 },
+    ];
+    const models = [{ provider: "openrouter", id: "org/model", cost: { ...cost, tiers } }];
+    const model = "openrouter/org/model";
+    const row = (id: string, input: number) => request(id, { model, usage: {
+      input, output: 10, cacheRead: 40, cacheWrite: 10, totalTokens: input + 60,
+    } });
+    const stats = summarizeUsage([row("a", 50), row("b", 50), row("c", 51), row("d", 101),
+      { ...row("daily", 500), requestCount: 10 }]);
+    const result = summarizeCost(stats.models, usagePrices([], models));
+    const expected = (2 * (100 + 80 + 8 + 25) + (153 + 40 + 200 + 60)
+      + (505 + 60 + 280 + 80) + (1000 + 80 + 8 + 25)) / 1_000_000;
+    assert.ok(Math.abs(result.total.USD! - expected) < 1e-12);
+    const manual = { ...cny, model, ...zero, input: 1 };
+    assert.deepEqual(summarizeCost(stats.models, usagePrices([manual], models)).total, { CNY: 752 / 1_000_000 });
   });
 });
 

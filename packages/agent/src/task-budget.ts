@@ -49,13 +49,15 @@ export class TaskBudgetTask {
   constructor(
     private readonly baselineTokens: number,
     private readonly clock: TaskBudgetClock = Date,
+    private readonly hasPricingTiers: (model: string) => boolean = () => false,
   ) {
     this.startedAt = clock.now();
   }
 
   /** 记录一次模型请求的用量（根代理和子代理都走这里）。 */
   recordUsage(model: string, usage: Partial<TraceUsage>): void {
-    addUsageByModel(this.usageByModel, model, usage);
+    // Keep request boundaries even during a manual override so removing it can restore Pi tiers.
+    addUsageByModel(this.usageByModel, model, usage, this.hasPricingTiers(model));
     this.requests += 1;
   }
 

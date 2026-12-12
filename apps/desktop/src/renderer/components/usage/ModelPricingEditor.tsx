@@ -124,8 +124,8 @@ export function ModelPricingEditor({ candidates }: { candidates: readonly Pricea
 
   return <section className="usage-section model-pricing" data-setting-id="model-pricing" aria-labelledby={`${id}-title`}>
     <h2 id={`${id}-title`}>{tr("模型价格", "Model pricing")}</h2>
-    <p className="usage-note">{tr("手动登记每个模型的价格（每 100 万 Token），用量统计会据此计算费用。价格只保存在本机；人民币与美元不做换算，分别汇总。没有登记价格的模型不计费用，也不会显示为 0。",
-      "Register the price of each model per 1M tokens and usage statistics will calculate costs from it. Prices stay on this device. CNY and USD are never converted and are totalled separately. Models without a price are left out of costs rather than shown as 0.")}</p>
+    <p className="usage-note">{tr("自定义价格只保存在本机。删除后，预估费用会恢复使用 Pi 的参考价。没有可用价格的模型不计入预估。",
+      "Custom prices stay on this device. Delete a price to use Pi’s rates again. Estimates exclude models with no available price.")}</p>
     <form className="pricing-form" onSubmit={event => { event.preventDefault(); submit(); }} noValidate>
       <label className="pricing-model">{tr("模型", "Model")}
         <SettingsSelect
@@ -165,7 +165,7 @@ export function ModelPricingEditor({ candidates }: { candidates: readonly Pricea
       </div>
     </form>
     {error ? <p className="usage-warning" role="alert">{error}</p> : null}
-    {prices.length === 0 ? <p className="usage-empty">{tr("还没有登记任何模型价格。", "No model prices registered yet.")}</p> :
+    {prices.length === 0 ? <p className="usage-empty">{tr("尚未设置自定义价格。", "No custom prices yet.")}</p> :
       <div className="usage-table-scroll" tabIndex={0} role="region" aria-label={tr("已登记的模型价格", "Registered model prices")}>
         <table className="usage-table pricing-table">
           <thead><tr>

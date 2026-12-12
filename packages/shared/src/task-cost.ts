@@ -1,37 +1,61 @@
 /**
  * 任务费用的账本与预估。纯函数，运行时和界面共用。
- * 账本只记每个模型的 Token 用量，费用在需要时按当时登记的价格换算：
+ * 账本只记每个模型的 Token 用量，费用在需要时按当前价格换算：
  * 价格改动立即作用于进行中的任务，也作用于历史任务的预估。
  */
-import { costOfUsage, findModelPrice, type CostByCurrency, type ModelPrice, type PricingCurrency } from "./model-pricing";
+import { costOfUsage, findModelPrice, type CostByCurrency, type ModelPrice, type ModelPrices, type PricingCurrency } from "./model-pricing";
 import type { TraceUsage } from "./trace";
 
+type RequestTokens = [input: number, output: number, cacheRead: number, cacheWrite: number];
+type LedgerUsage = TraceUsage & { perRequest?: RequestTokens[] };
+
 /** 以 `provider/model` 为键的用量，与价格登记的模型标识一致。 */
-export type UsageByModel = Record<string, TraceUsage>;
+export type UsageByModel = Record<string, LedgerUsage>;
 
 export function emptyUsage(): TraceUsage {
   return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 };
 }
 
 /** 把一次请求的用量累加进账本；负数和非数字按 0 处理，账本只增不减。 */
-export function addUsageByModel(ledger: UsageByModel, model: string, usage: Partial<TraceUsage>): void {
+export function addUsageByModel(ledger: UsageByModel, model: string, usage: Partial<TraceUsage>, keepRequest = false): void {
   const count = (value: number | undefined) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
-  const total = ledger[model] ?? (ledger[model] = emptyUsage());
-  total.input += count(usage.input);
-  total.output += count(usage.output);
-  total.cacheRead += count(usage.cacheRead);
-  total.cacheWrite += count(usage.cacheWrite);
+  const total: LedgerUsage = ledger[model] ?? (ledger[model] = emptyUsage());
+  const input = count(usage.input), output = count(usage.output);
+  const cacheRead = count(usage.cacheRead), cacheWrite = count(usage.cacheWrite);
+  total.input += input;
+  total.output += output;
+  total.cacheRead += cacheRead;
+  total.cacheWrite += cacheWrite;
   total.totalTokens += count(usage.totalTokens);
+  if (keepRequest) (total.perRequest ??= []).push([input, output, cacheRead, cacheWrite]);
+}
+
+/** Old task totals and imported daily buckets lack request boundaries. Keep those at base rates. */
+function ledgerUsageCost(usage: LedgerUsage, price: ModelPrice): number {
+  let cost = costOfUsage(usage, price);
+  if (!price.tiers?.length || !usage.perRequest) return cost;
+  for (const [input, output, cacheRead, cacheWrite] of usage.perRequest) {
+    const tokens = input + cacheRead + cacheWrite;
+    let match;
+    for (const tier of price.tiers) {
+      if (tokens > tier.inputTokensAbove && (!match || tier.inputTokensAbove > match.inputTokensAbove)) match = tier;
+    }
+    if (match) {
+      const request = { input, output, cacheRead, cacheWrite };
+      cost += costOfUsage(request, match) - costOfUsage(request, price);
+    }
+  }
+  return cost;
 }
 
 export interface LedgerCost {
   /** 各币种已计入的费用。 */
   cost: CostByCurrency;
-  /** 没登记价格的模型。 */
+  /** 没有可用价格的模型。 */
   unpriced: string[];
 }
 
-export function ledgerCost(ledger: UsageByModel, prices: readonly ModelPrice[]): LedgerCost {
+export function ledgerCost(ledger: UsageByModel, prices: ModelPrices): LedgerCost {
   const cost: CostByCurrency = {};
   const unpriced: string[] = [];
   for (const [model, usage] of Object.entries(ledger)) {
@@ -40,7 +64,7 @@ export function ledgerCost(ledger: UsageByModel, prices: readonly ModelPrice[]):
       unpriced.push(model);
       continue;
     }
-    cost[price.currency] = (cost[price.currency] ?? 0) + costOfUsage(usage, price);
+    cost[price.currency] = (cost[price.currency] ?? 0) + ledgerUsageCost(usage, price);
   }
   return { cost, unpriced };
 }
@@ -48,12 +72,12 @@ export function ledgerCost(ledger: UsageByModel, prices: readonly ModelPrice[]):
 export interface CappedCost {
   /** 上限币种的已计入费用。 */
   used: number;
-  /** 没能计入的模型数：没登记价格，或登记为另一种币种（不换算汇率）。 */
+  /** 没能计入的模型数：没有可用价格，或价格为另一种币种（不换算汇率）。 */
   uncounted: number;
 }
 
-/** 只计上限币种：没登记价格和登记为另一币种的模型都不计入，沿用「没登记价格不计入」的规则。 */
-export function cappedCost(ledger: UsageByModel, prices: readonly ModelPrice[], currency: PricingCurrency): CappedCost {
+/** Count only the requested currency, without converting other prices. */
+export function cappedCost(ledger: UsageByModel, prices: ModelPrices, currency: PricingCurrency): CappedCost {
   let used = 0;
   let uncounted = 0;
   for (const [model, usage] of Object.entries(ledger)) {
@@ -62,7 +86,7 @@ export function cappedCost(ledger: UsageByModel, prices: readonly ModelPrice[], 
       uncounted += 1;
       continue;
     }
-    used += costOfUsage(usage, price);
+    used += ledgerUsageCost(usage, price);
   }
   return { used, uncounted };
 }
@@ -133,17 +157,17 @@ export interface TaskCostForecast extends TaskCostEstimate {
 export interface TaskCostEstimateQuery {
   kind: string;
   model: string | null;
-  /** 优先使用的币种（费用上限的币种）；省略时取所选模型登记的币种。 */
+  /** 优先使用的币种（费用上限的币种）；省略时取所选模型的币种。 */
   currency?: PricingCurrency | null;
 }
 
 /**
- * 按同类历史任务估算一次任务的费用，用现在登记的价格重新换算。
+ * 按同类历史任务估算一次任务的费用，用当前价格重新换算。
  * 样本不足、或没有可用的币种时返回 null，调用方什么都不显示，而不是给一个没有依据的数。
  */
 export function estimateTaskCost(
   history: readonly TaskCostRecord[],
-  prices: readonly ModelPrice[],
+  prices: ModelPrices,
   query: TaskCostEstimateQuery,
 ): TaskCostEstimate | null {
   const currency = query.currency ?? (query.model ? findModelPrice(prices, query.model)?.currency ?? null : null);
@@ -167,6 +191,20 @@ export function estimateTaskCost(
   };
 }
 
+/** Discard corrupt breakdowns without losing the model's aggregate usage. */
+function validBreakdown(rows: unknown, total: TraceUsage): rows is RequestTokens[] {
+  if (!Array.isArray(rows) || !rows.length) return false;
+  const remaining = [total.input, total.output, total.cacheRead, total.cacheWrite];
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 4) return false;
+    for (let i = 0; i < remaining.length; i++) {
+      if (!Number.isSafeInteger(row[i]) || row[i] < 0 || row[i] > remaining[i]) return false;
+      remaining[i] -= row[i];
+    }
+  }
+  return true;
+}
+
 /** 解析磁盘上的历史记录；损坏的条目被丢弃，只保留最近的 maxRecords 条。 */
 export function parseTaskCostHistory(raw: unknown): TaskCostRecord[] {
   if (!Array.isArray(raw)) return [];
@@ -180,8 +218,10 @@ export function parseTaskCostHistory(raw: unknown): TaskCostRecord[] {
     if (!input.usageByModel || typeof input.usageByModel !== "object" || Array.isArray(input.usageByModel)) continue;
     const ledger: UsageByModel = {};
     for (const [model, usage] of Object.entries(input.usageByModel as Record<string, unknown>)) {
-      if (!usage || typeof usage !== "object") continue;
+      if (!usage || typeof usage !== "object" || Object.hasOwn(Object.prototype, model)) continue;
       addUsageByModel(ledger, model, usage as Partial<TraceUsage>);
+      const { perRequest } = usage as LedgerUsage;
+      if (validBreakdown(perRequest, ledger[model])) ledger[model].perRequest = perRequest;
     }
     if (Object.keys(ledger).length === 0) continue;
     records.push({

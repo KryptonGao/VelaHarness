@@ -1,7 +1,6 @@
 /**
  * 模型价格登记与费用计算的共享契约。
- * 价格由用户手动登记，单位是「每 100 万 Token」；Vela 不内置价目表，也不换算汇率，
- * 所以人民币与美元的费用始终分开汇总。纯函数，主进程和界面共用。
+ * 用户登记的价格优先于 Pi 目录单价。单位为每 100 万 Token，原始金额按币种分别汇总。
  */
 import type { TraceUsage } from "./trace";
 
@@ -13,15 +12,23 @@ export const pricingCurrencySymbols: Readonly<Record<PricingCurrency, string>> =
 /** 单个价格字段的上限，挡住明显的输入错误（例如多打了几个 0）。 */
 export const maxPricePerMillion = 1_000_000;
 
-export interface ModelPrice {
-  /** 与用量记录一致的完整模型标识：`provider/model`。 */
-  model: string;
-  currency: PricingCurrency;
-  /** 以下四项均为每 100 万 Token 的价格。input 指未命中缓存的输入。 */
+interface TokenRates {
+  /** Input excludes cache reads and writes. */
   input: number;
   output: number;
   cacheWrite: number;
   cacheRead: number;
+}
+
+/** Pi quotes USD per million tokens. Each threshold applies to a single request. */
+export interface ModelCost extends TokenRates {
+  tiers?: (TokenRates & { inputTokensAbove: number })[];
+}
+
+export interface ModelPrice extends ModelCost {
+  /** 与用量记录一致的完整模型标识：`provider/model`。 */
+  model: string;
+  currency: PricingCurrency;
 }
 
 export type PriceField = "input" | "output" | "cacheWrite" | "cacheRead";
@@ -38,21 +45,39 @@ function validPrice(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= maxPricePerMillion;
 }
 
+function tokenRates(raw: unknown): TokenRates | null {
+  if (!raw || typeof raw !== "object") return null;
+  const { input, output, cacheRead, cacheWrite } = raw as Partial<TokenRates>;
+  return validPrice(input) && validPrice(output) && validPrice(cacheRead) && validPrice(cacheWrite)
+    ? { input, output, cacheRead, cacheWrite } : null;
+}
+
+/** Keep only pricing fields from the catalog. Pi uses all zeros for unspecified custom rates. */
+export function parseCatalogCost(raw: unknown): ModelCost | undefined {
+  const rates = tokenRates(raw);
+  if (!rates) return undefined;
+  const tiers = (raw as ModelCost).tiers;
+  const validTiers: NonNullable<ModelCost["tiers"]> = [];
+  if (Array.isArray(tiers)) {
+    for (const tier of tiers) {
+      const tierRates = tokenRates(tier);
+      if (tierRates && Number.isSafeInteger(tier.inputTokensAbove) && tier.inputTokensAbove >= 0) {
+        validTiers.push({ inputTokensAbove: tier.inputTokensAbove, ...tierRates });
+      }
+    }
+  }
+  if (!priceFields.some(field => rates[field] > 0 || validTiers.some(tier => tier[field] > 0))) return undefined;
+  return validTiers.length ? { ...rates, tiers: validTiers } : rates;
+}
+
 /** 校验一条价格；不合法返回 null，调用方决定是丢弃还是提示。 */
 export function parseModelPrice(raw: unknown): ModelPrice | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const input = raw as Record<string, unknown>;
   const model = typeof input.model === "string" ? input.model.trim() : "";
   if (!model || model.length > 300 || !isPricingCurrency(input.currency)) return null;
-  if (!priceFields.every(field => validPrice(input[field]))) return null;
-  return {
-    model,
-    currency: input.currency,
-    input: input.input as number,
-    output: input.output as number,
-    cacheWrite: input.cacheWrite as number,
-    cacheRead: input.cacheRead as number,
-  };
+  const rates = tokenRates(input);
+  return rates && { model, currency: input.currency, ...rates };
 }
 
 /** 读取已保存的价格；损坏的条目被跳过，同一个模型只保留最后一条。 */
@@ -88,15 +113,30 @@ export function removeModelPrice(prices: readonly ModelPrice[], model: string): 
   return prices.filter(item => item.model !== model);
 }
 
-export function findModelPrice(prices: readonly ModelPrice[], model: string): ModelPrice | null {
-  return prices.find(item => item.model === model) ?? null;
+export type ModelPrices = readonly ModelPrice[] | ((model: string) => ModelPrice | null);
+
+/** One snapshot per estimate or catalog revision. Manual prices replace the entire Pi rate. */
+export function withCatalogPrices(overrides: readonly ModelPrice[], lookup: (model: string) => ModelCost | undefined) {
+  const resolved = new Map<string, ModelPrice | null>(overrides.map(price => [price.model, price]));
+  return (model: string): ModelPrice | null => {
+    const saved = resolved.get(model);
+    if (saved !== undefined) return saved;
+    const cost = lookup(model);
+    const price: ModelPrice | null = cost ? { ...cost, model, currency: "USD" } : null;
+    resolved.set(model, price);
+    return price;
+  };
+}
+
+export function findModelPrice(prices: ModelPrices, model: string): ModelPrice | null {
+  return typeof prices === "function" ? prices(model) : prices.find(item => item.model === model) ?? null;
 }
 
 /**
  * 一组 Token 用量的费用。input 是未命中缓存的部分，缓存读取和写入各按自己的单价算，
  * 所以四项相加即可，不会重复计入。
  */
-export function costOfUsage(usage: Pick<TraceUsage, PriceField>, price: ModelPrice): number {
+export function costOfUsage(usage: Pick<TraceUsage, PriceField>, price: TokenRates): number {
   return (usage.input * price.input + usage.output * price.output
     + usage.cacheWrite * price.cacheWrite + usage.cacheRead * price.cacheRead) / 1_000_000;
 }

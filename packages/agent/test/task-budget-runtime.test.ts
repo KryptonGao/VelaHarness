@@ -287,6 +287,34 @@ describe("AgentRuntime 费用上限", { timeout: 60_000 }, () => {
     await delay(500);
   });
 
+  it("reprices history with current Pi tiers unless a saved price overrides them", async t => {
+    const f = await fixture(t);
+    const provider = f.session().modelRuntime.getProvider("budget-fixture")!;
+    const models = provider.getModels();
+    const base = { input: 1, output: 2, cacheWrite: 0, cacheRead: 0 };
+    const tier = { ...base, inputTokensAbove: 7999, input: 2, output: 4 };
+    t.mock.method(provider, "getModels", () => models.map(model => ({ ...model, cost: { ...base, tiers: [tier] } })));
+    f.script();
+    for (let run = 0; run < 3; run++) {
+      await f.runtime.prompt(f.id, `任务 ${run}`);
+      await untilEnded(f);
+    }
+    const forecast = () => f.runtime.estimateTaskCost(f.id);
+    assert.equal(f.runtime.getModelPrices(), null);
+    assert.equal(forecast()?.currency, "USD");
+    assert.equal(forecast()?.median, 0.024);
+    f.runtime.setModelPrices([fixturePrice]);
+    assert.equal(forecast()?.currency, "CNY");
+    assert.equal(forecast()?.median, 1);
+    tier.input = 3;
+    assert.equal(forecast()?.median, 1);
+    f.runtime.setModelPrices([{ ...fixturePrice, input: 0, output: 0 }]);
+    assert.equal(forecast(), null);
+    f.runtime.setModelPrices([]);
+    assert.equal(forecast()?.median, 0.032);
+    assert.deepEqual(f.runtime.getModelPrices(), []);
+  });
+
   it("同类任务做过 3 次后才给预估，并带上本对话的费用上限", async (t) => {
     const f = await fixture(t);
     f.runtime.setModelPrices([fixturePrice]);
