@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  '@earendil-works/pi-coding-agent@1.3.0': fcfa88f2137d20346a9322755c22f6a7392350e90ef486263b8bd69f38dedf1b
+  '@earendil-works/pi-coding-agent@1.3.0': 33a574de6405d8964dac189dd4a584b9fda035079fd3a9ad57bd0051c0de5e35
   glisse@1.0.1: b228c1f05a570d5ab9b961b9dc8d99ab35169716ab25529dfab12b8280791f97
 
 importers:
@@ -29,7 +29,7 @@ importers:
         version: 1.3.0(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.3)(supports-color@7.2.0)(undici@8.10.2)(ws@8.21.3)
       '@earendil-works/pi-coding-agent':
         specifier: 1.3.0
-        version: 1.3.0(patch_hash=fcfa88f2137d20346a9322755c22f6a7392350e90ef486263b8bd69f38dedf1b)(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.3)(supports-color@7.2.0)(ws@8.21.3)
+        version: 1.3.0(patch_hash=33a574de6405d8964dac189dd4a584b9fda035079fd3a9ad57bd0051c0de5e35)(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.3)(supports-color@7.2.0)(ws@8.21.3)
       '@vela/agent':
         specifier: workspace:*
         version: link:../../packages/agent
@@ -150,7 +150,7 @@ importers:
         version: 1.3.0(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.3)(supports-color@7.2.0)(undici@8.10.2)(ws@8.21.3)
       '@earendil-works/pi-coding-agent':
         specifier: 1.3.0
-        version: 1.3.0(patch_hash=fcfa88f2137d20346a9322755c22f6a7392350e90ef486263b8bd69f38dedf1b)(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.3)(supports-color@7.2.0)(ws@8.21.3)
+        version: 1.3.0(patch_hash=33a574de6405d8964dac189dd4a584b9fda035079fd3a9ad57bd0051c0de5e35)(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.3)(supports-color@7.2.0)(ws@8.21.3)
       '@vela/shared':
         specifier: workspace:*
         version: link:../shared
@@ -181,7 +181,7 @@ importers:
     dependencies:
       '@earendil-works/pi-coding-agent':
         specifier: 1.3.0
-        version: 1.3.0(patch_hash=fcfa88f2137d20346a9322755c22f6a7392350e90ef486263b8bd69f38dedf1b)(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.3)(supports-color@7.2.0)(ws@8.21.3)
+        version: 1.3.0(patch_hash=33a574de6405d8964dac189dd4a584b9fda035079fd3a9ad57bd0051c0de5e35)(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.3)(supports-color@7.2.0)(ws@8.21.3)
       '@vela/shared':
         specifier: workspace:*
         version: link:../shared
@@ -3687,7 +3687,7 @@ snapshots:
     dependencies:
       quickjs-wasi: 3.6.2
 
-  '@earendil-works/pi-coding-agent@1.3.0(patch_hash=fcfa88f2137d20346a9322755c22f6a7392350e90ef486263b8bd69f38dedf1b)(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.3)(supports-color@7.2.0)(ws@8.21.3)':
+  '@earendil-works/pi-coding-agent@1.3.0(patch_hash=33a574de6405d8964dac189dd4a584b9fda035079fd3a9ad57bd0051c0de5e35)(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.3)(supports-color@7.2.0)(ws@8.21.3)':
     dependencies:
       '@earendil-works/pi-agent-core': 1.3.0(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.3)(supports-color@7.2.0)(undici@8.10.2)(ws@8.21.3)
       '@earendil-works/pi-ai': 1.3.0(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.3)(supports-color@7.2.0)(undici@8.10.2)(ws@8.21.3)

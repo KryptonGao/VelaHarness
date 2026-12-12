@@ -193,10 +193,9 @@ export class ModelDirectory {
   }
 
   /**
-   * 异步拉取 Pi 的远程模型目录（https://pi.dev/api/models/providers/<id>）。
-   * 不阻塞启动：先用内置快照 + 本地 models.json 让界面立即可用，拉到新模型后再通知界面重读。
-   * 只有已经配好凭据的提供方会真的发请求，结果缓存在 models-store.json，离线也能复用。
-   * 由宿主在订阅完事件后调用，避免刷新完成早于订阅时丢掉通知。
+   * Refresh configured providers in the background after the host subscribes to events.
+   * The Pi patch replaces each built-in list on success and falls back to it on failure
+   * before applying models.json overrides.
    */
   refreshCatalogFromNetwork(): void {
     if (!this.refreshOnStart) return;
@@ -213,8 +212,8 @@ export class ModelDirectory {
   }
 
   /**
-   * 用户手动触发：忽略 Pi 对每个提供方 4 小时的检查间隔，立即重新拉取。
-   * 单个提供方失败不会抛错，而是随结果返回，已缓存的模型仍可使用。
+   * Manual refresh bypasses Pi's four-hour interval.
+   * Each provider reports its own errors without blocking the others.
    */
   async refreshCatalogNow(): Promise<ModelRefreshResult> {
     if (process.env.PI_OFFLINE !== undefined) return { catalog: await this.catalog(), offline: true, errors: [] };

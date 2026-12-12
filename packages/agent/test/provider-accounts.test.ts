@@ -131,6 +131,11 @@ test("custom provider notes can be edited and cleared independently of the conne
 });
 
 test("an account-specific cached catalog never replaces another account's models", async t => {
+  const offline = process.env.PI_OFFLINE;
+  t.after(() => {
+    if (offline === undefined) delete process.env.PI_OFFLINE;
+    else process.env.PI_OFFLINE = offline;
+  });
   const dir = await config(t);
   await writeFile(join(dir, "auth.json"), JSON.stringify({ openrouter: { type: "api_key", key: "first" } }));
   const directory = await ModelDirectory.open(dir);
@@ -141,6 +146,13 @@ test("an account-specific cached catalog never replaces another account's models
     [second]: { models: [{ ...model, id: "secondary-only" }] },
   };
   await writeFile(join(dir, "models-store.json"), JSON.stringify(cache));
+  process.env.PI_OFFLINE = "1";
+  const offlineDirectory = await ModelDirectory.open(dir);
+  for (const id of ["openrouter", second]) {
+    assert.deepEqual(offlineDirectory.runtime.getModels(id), directory.runtime.getModels(id));
+  }
+
+  delete process.env.PI_OFFLINE;
   const reopened = await ModelDirectory.open(dir);
   assert.deepEqual(reopened.runtime.getModels("openrouter").map(m => m.id), ["primary-only"]);
   assert.deepEqual(reopened.runtime.getModels(second).map(m => m.id), ["secondary-only"]);

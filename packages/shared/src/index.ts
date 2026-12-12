@@ -685,7 +685,7 @@ export interface ModelRefreshResult {
   catalog: ModelCatalog;
   /** 设置了 PI_OFFLINE，没有联网。 */
   offline: boolean;
-  /** 获取失败的提供方，已保留本地缓存的模型。 */
+  /** Providers whose catalog refresh failed. */
   errors: { provider: string; message: string }[];
 }
 
