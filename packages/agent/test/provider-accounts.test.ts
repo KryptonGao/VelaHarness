@@ -140,7 +140,10 @@ test("an account-specific cached catalog never replaces another account's models
   await writeFile(join(dir, "auth.json"), JSON.stringify({ openrouter: { type: "api_key", key: "first" } }));
   const directory = await ModelDirectory.open(dir);
   const second = await directory.addProviderAccount("openrouter");
-  const model = directory.runtime.getModels("openrouter")[0]!;
+  // Account registration starts a background refresh that can pick up the cache written below.
+  const primaryBuiltins = directory.runtime.getModels("openrouter");
+  const secondaryBuiltins = directory.runtime.getModels(second);
+  const model = primaryBuiltins[0]!;
   const cache = {
     openrouter: { models: [{ ...model, id: "primary-only" }] },
     [second]: { models: [{ ...model, id: "secondary-only" }] },
@@ -148,9 +151,8 @@ test("an account-specific cached catalog never replaces another account's models
   await writeFile(join(dir, "models-store.json"), JSON.stringify(cache));
   process.env.PI_OFFLINE = "1";
   const offlineDirectory = await ModelDirectory.open(dir);
-  for (const id of ["openrouter", second]) {
-    assert.deepEqual(offlineDirectory.runtime.getModels(id), directory.runtime.getModels(id));
-  }
+  assert.deepEqual(offlineDirectory.runtime.getModels("openrouter"), primaryBuiltins);
+  assert.deepEqual(offlineDirectory.runtime.getModels(second), secondaryBuiltins);
 
   delete process.env.PI_OFFLINE;
   const reopened = await ModelDirectory.open(dir);
