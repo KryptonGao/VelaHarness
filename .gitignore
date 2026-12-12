@@ -18,14 +18,13 @@ docs/marketing/
 .scratch-logo/
 .vela/
 .zcodeignore
-.claude/settings.local.json
+/.agent/
+/.claude/
 *.bak
 apps/desktop/.capture-*.mjs
 
 # Internal design drafts, migration logs and porting prompts
-Design/*
-!Design/pull-requests/
-!Design/pull-requests-preview.html
+/Design/
 docs/design/*
 !docs/design/task-recipes-ui.md
 docs/compact-chat-ui/PORTING_PROMPT.md
