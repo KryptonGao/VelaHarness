@@ -3,7 +3,7 @@
  * 账本只记每个模型的 Token 用量，费用在需要时按当前价格换算：
  * 价格改动立即作用于进行中的任务，也作用于历史任务的预估。
  */
-import { costOfUsage, findModelPrice, type CostByCurrency, type ModelPrice, type ModelPrices, type PricingCurrency } from "./model-pricing";
+import { costOfUsage, displayCosts, findModelPrice, type CostByCurrency, type CostConversion, type ModelPrice, type ModelPrices, type PricingCurrency } from "./model-pricing";
 import type { TraceUsage } from "./trace";
 
 type RequestTokens = [input: number, output: number, cacheRead: number, cacheWrite: number];
@@ -159,6 +159,7 @@ export interface TaskCostEstimateQuery {
   model: string | null;
   /** 优先使用的币种（费用上限的币种）；省略时取所选模型的币种。 */
   currency?: PricingCurrency | null;
+  conversion?: CostConversion;
 }
 
 /**
@@ -170,14 +171,16 @@ export function estimateTaskCost(
   prices: ModelPrices,
   query: TaskCostEstimateQuery,
 ): TaskCostEstimate | null {
-  const currency = query.currency ?? (query.model ? findModelPrice(prices, query.model)?.currency ?? null : null);
-  if (!currency) return null;
+  const originalCurrency = query.currency ?? (query.model ? findModelPrice(prices, query.model)?.currency : undefined);
+  if (!originalCurrency) return null;
+  const currency = query.conversion?.currency ?? originalCurrency;
   const sameKind = history.filter(record => record.kind === query.kind).slice(-taskCostHistoryLimits.window);
   const sameModel = query.model ? sameKind.filter(record => record.model === query.model) : [];
   const useSameModel = sameModel.length >= taskCostHistoryLimits.minSamples;
   const pool = useSameModel ? sameModel : sameKind;
+  // Convert each task before computing percentiles so mixed-currency samples stay intact.
   const costs = pool
-    .map(record => cappedCost(record.usageByModel, prices, currency).used)
+    .map(record => displayCosts(ledgerCost(record.usageByModel, prices).cost, query.conversion)[currency] ?? 0)
     .filter(cost => cost > 0)
     .sort((a, b) => a - b);
   if (costs.length < taskCostHistoryLimits.minSamples) return null;

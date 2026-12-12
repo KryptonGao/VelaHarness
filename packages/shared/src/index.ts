@@ -39,7 +39,7 @@ export function parseProjectInstructionSettings(raw: unknown): ProjectInstructio
 import type { ContextLimitSettings, ConversationContextLimit } from "./context-limit";
 import type { MarketplaceSkillEntry, MarketplaceSkillId } from "./marketplace-protocol";
 import type { ConversationTaskBudget, TaskBudgetSettings, TaskBudgetState } from "./task-budget";
-import type { ModelCost, ModelPrice } from "./model-pricing";
+import type { CostConversion, CostExchangeRate, ModelCost, ModelPrice } from "./model-pricing";
 import type { TaskCostForecast } from "./task-cost";
 export * from "./outcome";
 export * from "./recommended-actions";
@@ -315,6 +315,7 @@ export const IpcChannel = {
   getConversationTaskBudget: "task-budget:get-conversation",
   setConversationTaskBudget: "task-budget:set-conversation",
   getModelPrices: "model-prices:get",
+  getCostExchangeRate: "model-prices:exchange-rate",
   setModelPrices: "model-prices:set",
   estimateTaskCost: "task-budget:estimate-cost",
   uiSandboxIssue: "intelligent-ui:sandbox-issue",
@@ -3485,9 +3486,10 @@ export interface VelaApi extends McpApi, PluginApi, HooksApi {
   setConversationTaskBudget(conversationId: string, settings: TaskBudgetSettings | null): Promise<ConversationTaskBudget>;
   /** 模型价格同步给主进程：费用上限和开跑前预估在主进程里计算，需要知道价格。 */
   getModelPrices(): Promise<ModelPrice[] | null>;
+  getCostExchangeRate(): Promise<CostExchangeRate | null>;
   setModelPrices(prices: ModelPrice[]): Promise<void>;
   /** 开跑前按同类历史任务预估这个对话下一次任务的费用；样本不足时为 null。 */
-  estimateTaskCost(conversationId: string): Promise<TaskCostForecast | null>;
+  estimateTaskCost(conversationId: string, conversion?: CostConversion): Promise<TaskCostForecast | null>;
   /** 沙盒应用申请 capability：Main 发放一次性、限定大小的令牌（IUI-14）。 */
   uiSandboxIssue(appKey: string, capability: UiSandboxCapability, size: number): Promise<UiSandboxIssueResult>;
   /** 用户确认后兑换令牌；令牌立即作废。 */

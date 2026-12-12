@@ -37,8 +37,34 @@ export const priceFields: readonly PriceField[] = ["input", "output", "cacheWrit
 /** 各币种的费用合计；某个币种没有费用时不出现。 */
 export type CostByCurrency = Partial<Record<PricingCurrency, number>>;
 
+export interface CostExchangeRate {
+  cnyPerUsd: number;
+  date: string;
+  stale: boolean;
+}
+
+export interface CostConversion {
+  currency: PricingCurrency;
+  cnyPerUsd: number;
+}
+
 export function isPricingCurrency(value: unknown): value is PricingCurrency {
   return typeof value === "string" && (pricingCurrencies as readonly string[]).includes(value);
+}
+
+export function parseCostConversion(raw: unknown): CostConversion | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const { currency, cnyPerUsd } = raw as Partial<CostConversion>;
+  if (!isPricingCurrency(currency) || typeof cnyPerUsd !== "number" || !Number.isFinite(cnyPerUsd) || cnyPerUsd <= 0) return undefined;
+  return { currency, cnyPerUsd };
+}
+
+/** Keep missing costs distinct from explicit zero prices. Round only when formatting. */
+export function displayCosts(total: CostByCurrency, conversion?: CostConversion): CostByCurrency {
+  if (!conversion || !hasCost(total)) return total;
+  const { currency, cnyPerUsd } = conversion;
+  const { CNY = 0, USD = 0 } = total;
+  return currency === "CNY" ? { CNY: CNY + USD * cnyPerUsd } : { USD: USD + CNY / cnyPerUsd };
 }
 
 function validPrice(value: unknown): value is number {

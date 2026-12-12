@@ -102,6 +102,7 @@ export const settingsEntries: readonly SettingsEntry[] = [
 
   { id: "about-author", page: "updates", title: (copy) => copy.updates.author, hint: () => aboutAuthor.name, keywords: { zh: ["作者"], en: ["author", ...aboutAuthor.profiles.map(({ platform }) => platform)] } },
   { id: "about-opentype", page: "updates", title: () => openTypeProject.name, hint: (copy) => copy.updates.openTypeDescription },
+  { id: "about-exchange-rate", page: "updates", title: (copy) => copy.updates.exchangeRateSource, hint: () => "Frankfurter" },
 
   { id: "shortcuts", page: "shortcuts", title: (c) => c.appearance.shortcuts, hint: (c) => c.appearance.shortcutsHint, keywords: { zh: ["快捷键", "热键", "按键"], en: ["shortcut", "hotkey", "keyboard", "keybinding"] } },
 
@@ -161,6 +162,7 @@ export const settingsEntries: readonly SettingsEntry[] = [
   { id: "archived", page: "archived", title: (c) => c.archived.title, hint: (c) => c.archived.hint, keywords: { zh: ["归档", "取消归档", "恢复对话"], en: ["archive", "unarchive", "restore chat"] } },
 
   { id: "usage", page: "usage", title: (c) => c.pages.usage.label, hint: (c) => c.pages.usage.description, keywords: { zh: ["用量", "Token", "统计", "请求"], en: ["usage", "tokens", "statistics", "requests", "cost"] } },
+  { id: "cost-currency", page: "usage", title: (c) => c.modelPricing.displayCurrency, keywords: { zh: ["换算", "汇率", "人民币", "美元", "费用"], en: ["currency", "conversion", "exchange rate", "CNY", "USD", "cost"] } },
   { id: "model-pricing", page: "usage", title: (c) => c.modelPricing.title, hint: (c) => c.modelPricing.hint, keywords: { zh: ["价格", "费用", "成本", "计价", "人民币", "美元", "缓存写入", "缓存读取"], en: ["price", "pricing", "cost", "billing", "cny", "usd", "cache write", "cache read", "per million"] } },
 
   { id: "storage-overview", page: "storage", title: (c) => c.storage.overviewTitle, hint: (c) => c.storage.overviewHint, keywords: { zh: ["存储", "磁盘", "空间", "占用", "清理", "缓存", "日志", "轨迹", "更新包", "工作树", "删除文件"], en: ["storage", "disk", "space", "size", "clean", "cleanup", "cache", "logs", "trace", "worktree", "delete files"] } },

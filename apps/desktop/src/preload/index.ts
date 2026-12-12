@@ -159,6 +159,8 @@ import {
   type ConversationContextLimit,
   type TaskBudgetSettings,
   type TaskCostForecast,
+  type CostConversion,
+  type CostExchangeRate,
   type ModelPrice,
   type IntelligentUiState,
   type UiPreference,
@@ -573,9 +575,10 @@ const api: VelaApi = {
   setConversationTaskBudget: (conversationId: string, settings: TaskBudgetSettings | null) =>
     ipcRenderer.invoke(IpcChannel.setConversationTaskBudget, conversationId, settings) as Promise<ConversationTaskBudget>,
   getModelPrices: () => ipcRenderer.invoke(IpcChannel.getModelPrices) as Promise<ModelPrice[] | null>,
+  getCostExchangeRate: () => ipcRenderer.invoke(IpcChannel.getCostExchangeRate) as Promise<CostExchangeRate | null>,
   setModelPrices: (prices: ModelPrice[]) => ipcRenderer.invoke(IpcChannel.setModelPrices, prices) as Promise<void>,
-  estimateTaskCost: (conversationId: string) =>
-    ipcRenderer.invoke(IpcChannel.estimateTaskCost, conversationId) as Promise<TaskCostForecast | null>,
+  estimateTaskCost: (conversationId: string, conversion?: CostConversion) =>
+    ipcRenderer.invoke(IpcChannel.estimateTaskCost, conversationId, conversion) as Promise<TaskCostForecast | null>,
   uiSandboxIssue: (appKey, capability, size) =>
     ipcRenderer.invoke(IpcChannel.uiSandboxIssue, appKey, capability, size) as Promise<UiSandboxIssueResult>,
   uiSandboxRedeem: (token, appKey, capability, size) =>

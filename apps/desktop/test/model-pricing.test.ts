@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  costOfUsage, formatCost, parseCatalogCost, parseModelPrice, parseModelPrices, removeModelPrice, serializeModelPrices, upsertModelPrice,
+  costOfUsage, displayCosts, formatCost, parseCatalogCost, parseCostConversion, parseModelPrice, parseModelPrices, removeModelPrice, serializeModelPrices, upsertModelPrice,
   type ModelPrice, type TraceRequest,
 } from "@vela/shared";
 import { latestTaskRequests, summarizeCost, summarizeUsage, usagePrices } from "../src/renderer/components/usage/usage-model.ts";
@@ -92,6 +92,26 @@ describe("Pi catalog rates", () => {
 });
 
 describe("cost calculation", () => {
+  it("converts both directions without mutating saved rates or turning absent data into zero", () => {
+    const stats = summarizeUsage([request("1"), request("2", { model: usd.model }), request("3", { model: "p/unknown" })]);
+    const prices = usagePrices([cny], [{ provider: "other", id: "model-b", cost: usd }]);
+    const original = summarizeCost(stats.models, prices);
+    for (const currency of ["CNY", "USD"] as const) {
+      const conversion = { currency, cnyPerUsd: 7 };
+      const converted = summarizeCost(stats.models, prices, conversion);
+      const expected = currency === "CNY" ? 6.65 + 7 * 11.475 : 6.65 / 7 + 11.475;
+      assert.ok(Math.abs(converted.total[currency]! - expected) < 1e-10);
+      assert.deepEqual(Object.keys(converted.total), [currency]);
+      assert.deepEqual(converted.unpriced, ["p/unknown"]);
+      assert.deepEqual(converted.byModel.get(cny.model), { [currency]: currency === "CNY" ? 6.65 : 6.65 / 7 });
+      assert.deepEqual(displayCosts({}, conversion), {});
+      assert.deepEqual(displayCosts({ USD: 0 }, conversion), { [currency]: 0 });
+    }
+    assert.deepEqual(summarizeCost(stats.models, prices), original);
+    for (const cnyPerUsd of [NaN, Infinity, -1, 0, "7"]) assert.equal(parseCostConversion({ currency: "USD", cnyPerUsd }), undefined);
+    assert.equal(parseCostConversion({ currency: "EUR", cnyPerUsd: 7 }), undefined);
+  });
+
   it("prices each token class separately, per million tokens", () => {
     // 1M input × 2 + 0.5M output × 8 + 0.1M cache write × 2.5 + 2M cache read × 0.2
     assert.ok(Math.abs(costOfUsage(request("1").usage!, cny) - (2 + 4 + 0.25 + 0.4)) < 1e-9);

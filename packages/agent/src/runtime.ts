@@ -14,7 +14,7 @@ import { createScheduledTaskTools, scheduledTaskClockExtension, scheduledTaskIns
 import { RecipeGenerator, parseRecipeGenerateInput } from './recipe-generator';
 import type { RaceTokens, RecipeExecution, RecipeRun, RecipeStageSubmission, RecipeSubmitResult, RecipeStageEvidence, RecipeUseDraft, ScheduledTaskInput, BackgroundShellEvents, BackgroundShellExit, BackgroundShellItem, BackgroundShellOutput, ToolFactoryContext, SandboxMode, ScheduledTaskService } from "@vela/shared";
 import type { McpCatalog, McpCatalogInput, McpServerInput, McpServerTarget, McpEnabledInput, McpProjectTrustInput, McpToolReadOnlyInput, McpStatusEvent, MemoryLoadReport, SideChatEvent, SideChatRequest, SideChatResult } from "@vela/shared";
-import { defaultProjectInstructionSettings, memoryLoadReport, modelLanguageName, visualToolName, withCatalogPrices, type AppLocale, type PromptAssemblyMode } from "@vela/shared";
+import { defaultProjectInstructionSettings, displayCosts, memoryLoadReport, modelLanguageName, visualToolName, withCatalogPrices, type AppLocale, type CostConversion, type PromptAssemblyMode } from "@vela/shared";
 import { browserAnnotationInstructions, browserUseInstructions, createBrowserAnnotationTools, createBrowserTools, type BrowserAnnotationService, type BrowserReplService, type BrowserReplPermission } from "./browser-use";
 import { TurnCheckpoints, changedPaths, sharedDirectory, type TurnCheckpoint } from "./turn-checkpoints";
 import { checkpointUsage, cleanCheckpoints, defaultCheckpointPolicy, deleteAllCheckpoints } from "./checkpoint-storage";
@@ -5220,7 +5220,7 @@ export class AgentRuntime {
    * 开跑前按同类历史任务预估费用，用现在的价格重新换算。
    * 优先用费用上限的币种，没设上限就用当前模型的币种；样本不足时返回 null。
    */
-  estimateTaskCost(conversationId: unknown): TaskCostForecast | null {
+  estimateTaskCost(conversationId: unknown, conversion?: CostConversion): TaskCostForecast | null {
     const entry = this.requireBudgetEntry(conversationId);
     // snapshot.model 是显示名；用量与价格登记用的是 provider/id。
     const { modelProvider, modelId } = entry.snapshot;
@@ -5232,8 +5232,11 @@ export class AgentRuntime {
       kind: entry.recipeRunId ? taskCostKinds.recipe : taskCostKinds.chat,
       model,
       currency: limit?.currency ?? null,
+      conversion,
     });
-    return estimate ? { ...estimate, limit: limit?.amount ?? null } : null;
+    if (!estimate) return null;
+    const displayedLimit = limit && displayCosts({ [limit.currency]: limit.amount }, conversion)[estimate.currency];
+    return { ...estimate, limit: displayedLimit ?? null };
   }
 
   getTaskBudgetSettings(): TaskBudgetSettings {

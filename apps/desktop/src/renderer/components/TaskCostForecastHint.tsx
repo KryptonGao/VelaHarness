@@ -2,6 +2,7 @@ import { formatCost, type ModelCatalog, type SessionSnapshot, type TaskCostForec
 import { useEffect, useState } from "react";
 import { activeIntlLocale, tr, trf } from "../locale";
 import { useModelPrices } from "../model-prices";
+import { useCostDisplay } from "../hooks/useCostDisplay";
 
 const dismissedKey = "vela.taskCostForecast.dismissed";
 
@@ -19,6 +20,7 @@ function money(forecast: TaskCostForecast, amount: number): string {
  */
 export function TaskCostForecastHint({ session, catalog }: { session: SessionSnapshot | null | undefined; catalog?: ModelCatalog | null }) {
   const prices = useModelPrices();
+  const { conversion } = useCostDisplay();
   const [forecast, setForecast] = useState<TaskCostForecast | null>(null);
   const [dismissed, setDismissed] = useState(readDismissed);
   const conversationId = session?.id ?? null;
@@ -29,12 +31,12 @@ export function TaskCostForecastHint({ session, catalog }: { session: SessionSna
     setForecast(null);
     if (!api || !conversationId || !idle || dismissed) return;
     let active = true;
-    void api.estimateTaskCost(conversationId).then(
+    void api.estimateTaskCost(conversationId, conversion).then(
       (next) => { if (active) setForecast(next); },
       () => undefined,
     );
     return () => { active = false; };
-  }, [conversationId, session?.modelProvider, session?.modelId, idle, dismissed, prices, catalog]);
+  }, [conversationId, session?.modelProvider, session?.modelId, idle, dismissed, prices, catalog, conversion]);
   if (!forecast || !idle || dismissed) return null;
   const dismiss = () => {
     try { window.localStorage.setItem(dismissedKey, "1"); } catch { /* 存不下就只在本次运行内隐藏 */ }

@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { providerDisplayName, formatCost, type CostByCurrency, type ModelCatalog, type ModelSummary, type ProviderSummary, type TraceAgentRequest, type TraceRequest, type TraceSummaryRequest } from "@vela/shared";
 import { useTrace } from "../../hooks/useTrace";
+import { useCostDisplay } from "../../hooks/useCostDisplay";
 import { useModelPrices } from "../../model-prices";
 import { localizeError, tr, trf, activeIntlLocale, getActiveLocale } from "../../locale";
 import { useSlidingTabIndicator } from "../useSlidingTabIndicator";
@@ -66,6 +67,15 @@ function costNote(cost: CostSummary, taskCost: CostSummary | null, settings: boo
   return parts.join(" ");
 }
 
+function rateNote({ currency, rate }: ReturnType<typeof useCostDisplay>): string | null {
+  if (currency === "original") return null;
+  if (rate === undefined) return tr("正在获取汇率…", "Fetching the exchange rate…");
+  if (!rate) return tr("暂时无法获取汇率，费用按原币显示。", "Exchange rate unavailable. Costs are shown in their original currencies.");
+  const value = rate.cnyPerUsd.toLocaleString(activeIntlLocale(), { maximumSignificantDigits: 8 });
+  const label = `1 USD = ${value} CNY · Frankfurter · ${rate.date}`;
+  return rate.stale ? trf("使用缓存汇率（{0}）", "Using a cached rate ({0})", label) : label;
+}
+
 export function UsageView({ conversationId, catalog }: {
   conversationId: string | null;
   catalog: ModelCatalog | null;
@@ -95,14 +105,17 @@ export function UsageReport({ requests, imported = noImportedUsage, agentRequest
 }) {
   const stats = useMemo(() => summarizeUsage([...requests, ...agentRequests, ...imported]), [requests, agentRequests, imported]);
   const overrides = useModelPrices();
+  const display = useCostDisplay();
+  const { conversion } = display;
+  const rate = rateNote(display);
   const prices = useMemo(() => usagePrices(overrides, catalogModels), [overrides, catalogModels]);
-  const cost = useMemo(() => summarizeCost(stats.models, prices), [stats.models, prices]);
+  const cost = useMemo(() => summarizeCost(stats.models, prices, conversion), [stats.models, prices, conversion]);
   // 只有单个对话的视图才有「最近一次任务」；设置页汇总了所有对话，没有这个概念。
   const taskCost = useMemo(() => {
     if (settings) return null;
     const latest = latestTaskRequests(requests);
-    return summarizeCost(summarizeUsage([...latest, ...latestTaskAgentRequests(latest, agentRequests)]).models, prices);
-  }, [requests, agentRequests, prices, settings]);
+    return summarizeCost(summarizeUsage([...latest, ...latestTaskAgentRequests(latest, agentRequests)]).models, prices, conversion);
+  }, [requests, agentRequests, prices, settings, conversion]);
   const summaryStats = useMemo(() => summarizeUsage(summaries), [summaries]);
   const providerNames = useMemo(() => new Map(providers.map(provider => [provider.id, providerDisplayName(provider)])), [providers]);
   const providerName = (id: string) => providerNames.get(id) ?? (id && id !== "?" ? id : tr("未知提供方", "Unknown provider"));
@@ -123,6 +136,7 @@ export function UsageReport({ requests, imported = noImportedUsage, agentRequest
     { key: "coverage", label: tr("覆盖率明细", "Coverage details"), value: formatUsagePercent(usageCoverage(stats.totals)) },
   ];
   const showReport = !error || stats.totals.requests > 0;
+  const rateStatus = rate ? <p className="usage-note" role="status">{rate}</p> : null;
   const overviewNotes = !loading && showReport && tab === "overview" ? <>
     <p className="usage-note">{settings
       ? tr("已计量表示提供方返回了 Token 用量；覆盖率 = 已计量请求数 / 请求总数。分支对话复制的历史请求只计一次。", "Metered requests have token usage reported by the provider; coverage = metered requests / all requests. History copied into conversation branches is counted once.")
@@ -130,6 +144,7 @@ export function UsageReport({ requests, imported = noImportedUsage, agentRequest
       {stats.undated > 0 ? ` ${trf("{0} 个请求缺少日期，未计入活跃天数。", "{0} requests have no date and are excluded from active days.", stats.undated)}` : ""}
     </p>
     <p className="usage-note">{costNote(cost, taskCost, settings)}</p>
+    {rateStatus}
   </> : null;
   const report = <section className="usage-view" aria-label={tr("使用统计", "Usage statistics")} aria-busy={loading}>
     <nav className="usage-tabs" role="tablist" aria-label={tr("使用统计页面", "Usage pages")}
@@ -156,6 +171,7 @@ export function UsageReport({ requests, imported = noImportedUsage, agentRequest
         {showReport ? <>
           {tab === "overview" ? <UsageOverview totals={stats.totals} activeDays={stats.activeDays} undated={stats.undated} cost={cost} taskCost={taskCost} /> : null}
           {!settings ? overviewNotes : null}
+          {tab === "models" ? rateStatus : null}
           {settings && tab === "overview" ? <UsageActivity days={stats.days} start={start} end={end} /> : null}
           {stats.totals.requests === 0 && summaryStats.totals.requests === 0 ? <p className="usage-empty">{settings
             ? tr("所选范围内没有模型请求。可调整时间范围或提供方。", "No model requests in this range. Try a different date range or provider.")

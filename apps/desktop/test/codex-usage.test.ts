@@ -171,6 +171,7 @@ test("matches Codex OpenAI speeds to Pi by model while preserving exact saved ti
     { ...cost, model: key + " [?]", currency: "CNY", input: 3 },
   ], [...catalog, { provider: "openai", id: base.model!, cost: { ...cost, input: 7 } }]);
   assert.deepEqual(summarizeCost(stats.models, prices).total, { CNY: 4, USD: 7 });
+  assert.deepEqual(summarizeCost(stats.models, prices, { currency: "CNY", cnyPerUsd: 7 }).total, { CNY: 53 });
 });
 
 test("recognizes a fully qualified routed model without matching unrelated providers by short name", () => {

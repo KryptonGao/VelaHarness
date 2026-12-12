@@ -354,6 +354,10 @@ if (!process.versions.electron) {
 
       await evaluate("delete window.vela.updates; window.renderUpdates('zh-CN')");
       await until("document.querySelector('.settings-note')?.textContent === '更新功能暂不可用。'");
+      const source = `document.querySelector('[data-setting-id="about-exchange-rate"]')`;
+      assert.equal(await evaluate(`${source}.querySelector('h3').textContent`), "汇率来源");
+      assert.equal(await evaluate(`${source}.querySelector('a').href`), "https://frankfurter.dev/");
+      assert.match(await evaluate(`${source}.querySelector('a').textContent`), /Frankfurter/);
       const authorRow = '[data-setting-id="about-author"]';
       assert.equal(await evaluate(`document.querySelector('${authorRow} h3').textContent`), "作者");
       assert.equal(await evaluate(`document.querySelector('${authorRow} .settings-hint').textContent`), "KryptonGao");
@@ -398,6 +402,13 @@ if (!process.versions.electron) {
       press("Return");
       assert.equal(await projectOpen, "https://kryptongao.github.io/OpenType/");
       console.log("PASS OpenType shows its bundled icon and description and opens the project website from the keyboard");
+
+      press("Tab");
+      await until(`document.activeElement === ${source}.querySelector('a')`);
+      const rateOpen = new Promise(resolve => win.webContents.setWindowOpenHandler(({ url }) => { resolve(url); return { action: "deny" }; }));
+      press("Return");
+      assert.equal(await rateOpen, "https://frankfurter.dev/");
+      console.log("PASS exchange rate credit opens Frankfurter from the keyboard");
 
       assert.deepEqual(errors, [], "no renderer console errors");
       app.exit(0);

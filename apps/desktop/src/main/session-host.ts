@@ -3,6 +3,7 @@ import {
   IpcChannel,
   agentControlActions,
   customModelApis,
+  parseCostConversion,
   parseCustomReasoningEfforts,
   type AgentControlAction,
   type AgentStreamEvent,
@@ -389,7 +390,8 @@ export class SessionHost {
     ipcMain.handle(IpcChannel.setConversationTaskBudget, (_event, id: unknown, raw: unknown) => this.runtime.setConversationTaskBudget(id, raw));
     ipcMain.handle(IpcChannel.getModelPrices, () => this.runtime.getModelPrices());
     ipcMain.handle(IpcChannel.setModelPrices, (_event, raw: unknown) => this.runtime.setModelPrices(raw));
-    ipcMain.handle(IpcChannel.estimateTaskCost, (_event, id: unknown) => this.runtime.estimateTaskCost(id));
+    ipcMain.handle(IpcChannel.estimateTaskCost, (_event, id: unknown, conversion: unknown) =>
+      this.runtime.estimateTaskCost(id, parseCostConversion(conversion)));
     ipcMain.handle(IpcChannel.listSkills, () => this.runtime.listSkills(this.hooks.currentCwd()));
     ipcMain.handle(IpcChannel.listCustomCommands, (_event, rawConversationId?: unknown) => {
       const conversationId = rawConversationId == null ? undefined : parseId(rawConversationId, "对话");

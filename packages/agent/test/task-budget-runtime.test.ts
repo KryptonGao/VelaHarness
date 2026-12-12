@@ -333,6 +333,11 @@ describe("AgentRuntime 费用上限", { timeout: 60_000 }, () => {
     assert.equal(estimate.limit, null);
     f.runtime.setTaskBudgetSettings(costBudget(5));
     assert.equal(f.runtime.estimateTaskCost(f.id)?.limit, 5);
+    const converted = f.runtime.estimateTaskCost(f.id, { currency: "USD", cnyPerUsd: 7 });
+    assert.equal(converted?.currency, "USD");
+    assert.equal(converted?.limit, 5 / 7);
+    assert.equal(converted?.median, 1 / 7);
+    assert.deepEqual(f.runtime.getConversationTaskBudget(f.id).effective.maxCost, { currency: "CNY", amount: 5 });
     // 价格翻倍，预估跟着变；没有价格时不再给数。
     f.runtime.setModelPrices([{ ...fixturePrice, input: 200, output: 200 }]);
     assert.equal(f.runtime.estimateTaskCost(f.id)?.median, 2);

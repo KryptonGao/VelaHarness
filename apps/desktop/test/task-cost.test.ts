@@ -50,6 +50,18 @@ describe("同类任务费用预估", () => {
   // p/a 每百万输入 10 元：input 100_000 → ¥1。
   const query = { kind: "chat", model: "p/a" };
 
+  it("converts mixed-currency tasks before sorting and computing the forecast range", () => {
+    const history = [[1, 8], [2, 2], [30, 1]].map(([yuan, dollars], i) => ({
+      ...record(i, "p/a", 0), usageByModel: { "p/a": usage(yuan * 100_000), "p/usd": usage(dollars * 1_000_000) },
+    }));
+    // CNY totals are 57, 16 and 37. Converting the two separate medians would give 16.
+    const converted = estimateTaskCost(history, [cny, usd], {
+      ...query, currency: "USD", conversion: { currency: "CNY", cnyPerUsd: 7 },
+    });
+    assert.deepEqual(converted, { low: 26.5, median: 37, high: 47, currency: "CNY", samples: 3, sameModel: true });
+    assert.equal(estimateTaskCost(history, [cny, usd], query)?.median, 2);
+  });
+
   it("样本不足时不给预估", () => {
     assert.equal(estimateTaskCost([], [cny], query), null);
     assert.equal(estimateTaskCost([record(1, "p/a", 100_000), record(2, "p/a", 100_000)], [cny], query), null);

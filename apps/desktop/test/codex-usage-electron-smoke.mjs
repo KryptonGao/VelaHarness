@@ -27,6 +27,7 @@ writeFileSync(join(home, "models.json"), JSON.stringify({ providers: {
   },
 } }));
 writeFileSync(join(home, "ui-state.json"), JSON.stringify({
+  "vela.frankfurter.usdCny": JSON.stringify({ base: "USD", quote: "CNY", rate: 7, date: "2026-08-05", checkedAt: Date.now() }),
   "vela.onboarding.complete": "true", "vela.locale": "en", "vela.settingsPage": '"usage"',
   "vela.navLayout": '"classic"', "vela.borderlessInterface": "false",
 }));
@@ -127,6 +128,15 @@ async function runSmoke() {
   assert.deepEqual(await run("[...document.querySelectorAll('.pricing-table tbody th')].map(cell => cell.rowSpan)"), [2]);
   await run("document.querySelector('.pricing-table tbody tr .pricing-row-actions button:last-child').click()");
   await until(() => run(`${estimate} === '¥3.00 · $2.50'`), "deleting the standard override restores Pi pricing and keeps Fast pricing");
+  await pick("Display currency", "CNY (¥)");
+  await until(() => run(`${estimate} === '¥20.50' && ${row}.lastElementChild.textContent === '¥20.50'`), "CNY totals and model costs");
+  assert.equal(await run(`${footer}.textContent.includes('1 USD = 7 CNY · Frankfurter · 2026-08-05')`), true);
+  await pick("Display currency", "USD ($)");
+  await until(() => run(`${estimate} === '$2.93' && ${row}.lastElementChild.textContent === '$2.93'`), "USD totals and model costs");
+  assert.equal(await run("window.vela.uiStorage.getItem('vela.costDisplayCurrency')"), '"USD"');
+  assert.equal(await run("window.vela.getModelPrices().then(prices => prices[0].currency)"), "CNY");
+  await pick("Display currency", "Original currencies");
+  await until(() => run(`${estimate} === '¥3.00 · $2.50'`), "restoring original currencies");
   const openai = [
     ["session_meta", { originator: "Codex Desktop", id: "codex-import", model_provider: "openai" }],
     ["turn_context", { turn_id: "codex-import-turn", model: "codex-catalog-only", service_tier: "priority" }],

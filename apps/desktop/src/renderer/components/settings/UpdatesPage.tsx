@@ -98,6 +98,11 @@ export function UpdatesPage(props: UpdatesPageProps) {
           </div>
         </div>
       </SettingsBlock>
+      <SettingsBlock id="about-exchange-rate" title={text.exchangeRateSource} layout="inline">
+        <a className="settings-external-link" href="https://frankfurter.dev/" target="_blank" rel="noopener noreferrer">
+          Frankfurter<Icon name="external" size={12} />
+        </a>
+      </SettingsBlock>
     </SettingsGroup>
   </section>;
 }

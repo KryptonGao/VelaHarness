@@ -110,6 +110,7 @@ const zh = {
   updates: {
     title: "软件更新",
     author: "作者",
+    exchangeRateSource: "汇率来源",
     otherProjects: "作者的其他项目",
     openTypeDescription: "macOS 上的 AI 语音输入工具。用快捷键听写或翻译，文字会直接插入光标处。",
     openTypeWebsite: "访问 OpenType 官网",
@@ -159,6 +160,7 @@ const zh = {
   },
   modelPricing: {
     title: "模型价格",
+    displayCurrency: "显示币种",
     hint: "为模型设置自定义价格，覆盖 Pi 的参考价。",
   },
   chromeImport: {
@@ -1232,6 +1234,7 @@ const en: typeof zh = {
   updates: {
     title: "Software update",
     author: "Author",
+    exchangeRateSource: "Exchange rate source",
     otherProjects: "Other projects by the developer",
     openTypeDescription: "AI voice input for macOS. Use a shortcut to dictate or translate, and the text appears at your cursor.",
     openTypeWebsite: "Visit the OpenType website",
@@ -1281,6 +1284,7 @@ const en: typeof zh = {
   },
   modelPricing: {
     title: "Model pricing",
+    displayCurrency: "Display currency",
     hint: "Set custom prices to override Pi’s rates.",
   },
   chromeImport: {

@@ -2,11 +2,15 @@
 
 任务用量上限原本只按时间和 Token 计。现在可以直接按金额（人民币或美元）设上限，费用逼近上限时在收件箱提醒，并在开跑前根据同类历史任务给出费用预估。相关设置在 设置 › 默认与权限 的「任务用量上限」，单个对话可以在「用量限制」标签页里单独覆盖。
 
-## Estimated costs
+## Estimated costs and display currency
 
 Usage reports and pre-task estimates first look for a saved price under the exact `provider/model` key. A saved price replaces all four rates and the currency, even when the user enters zero. Otherwise Vela uses the current Pi catalog's USD rates per million tokens. Deleting an override restores the catalog rate. Vela treats missing or all-zero catalog rates as unavailable.
 
 For OpenAI usage imported from Codex Desktop, a saved price applies to its specific response speed. Other speeds, including unreported ones, use the same Pi reference rate without a speed surcharge. Vela checks the exact model ID in `openai` and then `openai-codex`. If the imported ID already includes a provider prefix, Vela can also match that complete catalog key. These lookups do not change how Vela prices native requests.
+
+**Settings → Usage statistics → Display currency** defaults to original currencies. Choose CNY or USD to combine costs in usage reports and forecasts. Each historical task is converted before computing percentiles. The forecast shows any limit in the same currency. Saved prices, budget enforcement and alerts keep their original currencies. Only user-entered prices count toward enforced limits.
+
+When conversion is enabled, Vela requests the [Frankfurter USD/CNY reference rate](https://frankfurter.dev/) and applies it locally, including to past usage. The app caches the rate for six hours. If a refresh fails, usage reports show the date of the cached rate or fall back to original currencies when no rate is available. **About & updates** links to the source.
 
 ## Budget enforcement
 - 一个任务从用户发出消息开始，到根代理与所有子代理都空闲为止；费用按整棵 agent 树累计。账本只记每个模型的 Token 用量，金额在评估时按**当前**登记的价格换算，所以改价格会立刻作用于进行中的任务。
@@ -26,7 +30,7 @@ For OpenAI usage imported from Codex Desktop, a saved price applies to its speci
 - 每个任务结束时，运行时记一条用量记录（`task-cost-history.json`，各模型的 Token 用量、类别、耗时），最多保留 200 条。不论是否启用上限都会记，否则永远攒不出样本。
 - 「同类」按类别划分：普通对话和任务配方分开估。优先只用同一个模型的记录；同模型样本不足时退回同类别的全部记录，并在界面标明「含其他模型，按现价换算」。
 - 至少要有 3 条同类记录才给预估，最多参考最近 30 条；样本不足、或没有可用价格时什么都不显示，不给没有依据的数。
-- Forecasts apply current prices to historical usage and show the median and the 25th to 75th percentile range. They use the cost limit's currency if set, otherwise the selected model's currency.
+- Forecasts apply current prices to historical usage and show the median and the 25th to 75th percentile range. In original currency mode they use the cost limit's currency if set, otherwise the selected model's currency.
 - For tiered models, the history keeps each request's token counts. Pi's highest threshold strictly below the request's input token count (including cache reads and writes) sets the rates for the entire request. Older totals and imported multi-request buckets without this breakdown use base rates.
 - 预估只在输入框上方、对话空闲时显示；中位数已达到本对话的费用上限时会加一行警示。
 

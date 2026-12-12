@@ -1,6 +1,7 @@
 import { useId, useMemo, useState } from "react";
 import type { ConversationSummary, ModelSummary, ProviderSummary } from "@vela/shared";
 import { useCodexAppUsage } from "../../hooks/useCodexAppUsage";
+import { refreshCostRate, setCostDisplayCurrency, useCostDisplay } from "../../hooks/useCostDisplay";
 import { codexUsageRecord } from "./codex-usage-model";
 import { SettingsBlock, SettingsGroup, SettingsSwitch } from "../settings/primitives";
 import { useUsageHistory } from "../../hooks/useUsageHistory";
@@ -19,6 +20,7 @@ export function SettingsUsageView({ conversations, providers, models = [] }: {
 }) {
   const id = useId();
   const codex = useCodexAppUsage();
+  const { currency } = useCostDisplay();
   useAppLocale();
   const imported = useMemo(() => codex.report.buckets.map(codexUsageRecord), [codex.report.buckets]);
   const [source, setSource] = useState("");
@@ -79,7 +81,7 @@ export function SettingsUsageView({ conversations, providers, models = [] }: {
       <div>
         <p className="usage-note">{tr("汇总本地所有对话（含归档）的模型请求与 Token 用量。缺失的用量不会显示为零。", "Model requests and token usage across all local conversations, including archived chats. Missing usage is never shown as zero.")}</p>
       </div>
-      <button type="button" className="settings-secondary" onClick={() => { history.refresh(); if (codex.enabled) codex.refresh(); }}
+      <button type="button" className="settings-secondary" onClick={() => { history.refresh(); void refreshCostRate(); if (codex.enabled) codex.refresh(); }}
         disabled={history.loading || codex.loading}>
         {tr("刷新", "Refresh")}
       </button>
@@ -105,6 +107,14 @@ export function SettingsUsageView({ conversations, providers, models = [] }: {
             ...available.filter(item => item.provider).map(item => ({ value: item.provider, label: providerNames.get(item.provider) ?? item.provider })),
           ]}
         />
+      </label>
+      <label className="usage-provider-filter" data-setting-id="cost-currency">{tr("显示币种", "Display currency")}
+        <SettingsSelect label={tr("显示币种", "Display currency")} value={currency} onChange={setCostDisplayCurrency}
+          options={[
+            { value: "original", label: tr("原币", "Original currencies") },
+            { value: "CNY", label: tr("人民币 (¥)", "CNY (¥)") },
+            { value: "USD", label: tr("美元 ($)", "USD ($)") },
+          ]} />
       </label>
       <div className="usage-range" role="group" aria-label={tr("时间范围", "Date range")}>
         {([ ["all", tr("可用历史", "All history")], ["30", tr("30 天", "30 days")],

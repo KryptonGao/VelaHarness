@@ -1,6 +1,6 @@
 import {
-  addCost, addUsageByModel, hasCost, intlLocale, ledgerCost, pricingCurrencies, withCatalogPrices,
-  type AppLocale, type CostByCurrency, type ModelPrice, type ModelPrices, type ModelSummary,
+  addCost, addUsageByModel, displayCosts, hasCost, intlLocale, ledgerCost, pricingCurrencies, withCatalogPrices,
+  type AppLocale, type CostByCurrency, type CostConversion, type ModelPrice, type ModelPrices, type ModelSummary,
   type UsageByModel, type TraceRequest, type TraceUsage,
 } from "@vela/shared";
 
@@ -196,7 +196,7 @@ export function usagePrices(overrides: readonly ModelPrice[], models: readonly P
 }
 
 export function summarizeCost(
-  models: readonly ModelUsage[], prices: ModelPrices | ReturnType<typeof usagePrices>,
+  models: readonly ModelUsage[], prices: ModelPrices | ReturnType<typeof usagePrices>, conversion?: CostConversion,
 ): CostSummary {
   const { native, codex } = "native" in prices ? prices : { native: prices, codex: prices };
   let total: CostByCurrency = {};
@@ -215,9 +215,9 @@ export function summarizeCost(
         total = addCost(total, currency, amount);
       }
     }
-    if (hasCost(subtotal)) byModel.set(model.key, subtotal);
+    if (hasCost(subtotal)) byModel.set(model.key, displayCosts(subtotal, conversion));
   }
-  return { total, byModel, unpriced };
+  return { total: displayCosts(total, conversion), byModel, unpriced };
 }
 
 /** 一次任务从用户发出消息开始，对应追踪里编号最大的那一轮。 */

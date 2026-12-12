@@ -11,7 +11,7 @@ import {
   WorkspaceManager,
   createWorktree, removeWorktree,
 } from "@vela/workspace";
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, powerSaveBlocker, protocol, session, shell, Tray, utilityProcess, webContents } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerMonitor, powerSaveBlocker, protocol, session, shell, Tray, utilityProcess, webContents } from "electron";
 import type { BrowserWindowConstructorOptions } from "electron";
 import { asyncCompactionEnabledKey, codexUsageEnabledKey, type CodexUsageReport, createLogger, IpcChannel, isAgentBusy, isAppLocale, localizeZh, raceEnabledStorageKey, type ResidentSettings } from "@vela/shared";
 import { existsSync, readFileSync, statSync, watch as fsWatch, writeFileSync } from "node:fs";
@@ -68,6 +68,7 @@ import { TerminalHost } from "./terminal-host";
 import { configureVelaProfile, noWorkspaceCwd, prepareVelaHome } from "./vela-home";
 import { registerDevelopmentIpc } from "./development-host";
 import { UiStorage } from "./ui-storage";
+import { CostExchangeRates } from "./cost-exchange-rate";
 import { globalPromptPreferenceKey, parseGlobalPrompt, readPromptAssemblyPreference, readPromptPreference } from "../system-prompt-preference";
 import { SideChatHost } from "./side-chat-host";
 import { SideChatStore } from "./side-chat-store";
@@ -330,6 +331,8 @@ async function start(): Promise<void> {
   let globalPrompt = "";
   try { globalPrompt = parseGlobalPrompt(uiStorage.getItem(globalPromptPreferenceKey)); }
   catch (error) { log.warn("Could not read global prompt preference", error); }
+  const costRates = new CostExchangeRates(uiStorage, (url, init) => net.fetch(url, init));
+  ipcMain.handle(IpcChannel.getCostExchangeRate, () => costRates.get());
   let usageScan: Promise<CodexUsageReport> | undefined;
   let usageWorker: Electron.UtilityProcess | undefined;
   ipcMain.handle(IpcChannel.codexAppUsage, () => {
