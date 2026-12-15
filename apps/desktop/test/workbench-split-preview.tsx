@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import type { BackgroundShellItem } from "@vela/shared";
 import { AppLocaleProvider, setActiveLocale, type AppLocale } from "../src/renderer/locale";
 import { WorkbenchPanel, type WorkbenchTab } from "../src/renderer/components/WorkbenchPanel";
+import { conversationDetailKeys, conversationDetails } from "../src/renderer/components/conversation-detail";
 import { ContextPanel } from "../src/renderer/components/ContextPanel";
 import { PanelLayoutActions } from "../src/renderer/components/PanelLayoutActions";
 import { FilePreviewProvider, useFilePreview } from "../src/renderer/components/preview/FilePreviewContext";
@@ -57,10 +58,11 @@ function Fixture() {
   const [tabs, setTabs] = useState<WorkbenchTab[]>(["A", "B", "C", "D"].map(id => ({ id, kind: "chat", label: id, conversationId: id })));
   const [active, setActive] = useState<string | null>("A"), [visible, setVisible] = useState<string[]>([]), [scope, setScope] = useState(0), [collapsed, setCollapsed] = useState(false);
   const [split, setSplit] = useState(true), [fullscreen, setFullscreen] = useState(false);
+  const [chat, setChat] = useState(false);
   const [borderless, setBorderless] = useState(false);
   const [shells, setShells] = useState<BackgroundShellItem[]>([]);
   fixture.clearShells = () => setShells([]);
-  fixture.setFullscreen = (value: boolean) => flushSync(() => setFullscreen(value));
+  fixture.setFullscreen = (value: boolean) => flushSync(() => { setFullscreen(value); setChat(false); });
   const [contextEnabled, setContextEnabled] = useState(false), [contextCollapsed, setContextCollapsed] = useState(false);
   const [locale, setLocale] = useState<AppLocale>("zh-CN");
   fixture.setLocale = (next: AppLocale) => flushSync(() => { setActiveLocale(next); document.documentElement.lang = next; setLocale(next); });
@@ -71,17 +73,23 @@ function Fixture() {
   const seq = useRef(0);
   fixture.visible = visible;
   fixture.reset = (kind = "chat", borderless = false) => flushSync(() => {
-    setScope(n => n + 1); setCollapsed(false); setBorderless(borderless);
+    setScope(n => n + 1); setCollapsed(false); setBorderless(borderless); setChat(false);
     if (kind === "background") setShells(Array.from({ length: 36 }, (_, i) => ({
       id: `task-${i}`, command: `task ${i}`, status: "exited", exitCode: 0, startedAt: scope * 100 + i, endedAt: scope * 100 + i + 1,
     })));
     const next: WorkbenchTab[] = kind === "browser" ? [...browserTabs.map(tab => ({ ...tab, kind: "browser" as const, label: tab.id })), { id: "A", kind: "chat", label: "A", conversationId: "A" }]
+      : kind === "preview" ? [...conversationDetailKeys.map(view => ({ id: view, kind: "conversation-detail" as const, view, label: conversationDetails[view].label() })),
+        { id: "start", kind: "start", label: "新标签页" }]
       : kind === "background" ? [{ id: "background", kind: "background", label: "后台任务" }]
       : kind === "terminal" || kind === "terminal-only" ? [{ id: "terminal-1", kind: "terminal", sessionId: "session-1", label: "Terminal" }, ...(kind === "terminal" ? [{ id: "A", kind: "chat" as const, label: "A", conversationId: "A" }] : [])]
       : ["A", "B", "C", "D"].map(id => ({ id, kind: "chat", label: id, conversationId: id }));
     setTabs(next); setActive(next[0].id);
   });
-  fixture.add = () => flushSync(() => { const id = `new-${++seq.current}`; setTabs(current => [...current, { id, kind: "chat", label: id, conversationId: id }]); setActive(id); });
+  const add = (id: string) => {
+    const label = `new-${++seq.current}`;
+    setTabs(current => [...current, { id, kind: "chat", label, conversationId: id }]); setActive(id); setChat(false);
+  };
+  fixture.add = () => flushSync(() => add(`new-${seq.current + 1}`));
   fixture.requestLateTab = () => {
     flushSync(() => setActive("late-tab"));
     setTimeout(() => setTabs(current => [...current, { id: "late-tab", kind: "chat", label: "late-tab", conversationId: "late-tab" }]), 40);
@@ -95,21 +103,23 @@ function Fixture() {
     <Controls /><BrowserViewHost tabs={browserTabs} activeTabId={active} visibleTabIds={visible} visible={!collapsed} hosted command={command} />
     <div className={`vela-window ${borderless ? "borderless-interface" : ""} ${fullscreen ? "workbench-fullscreen" : ""} ${rail ? "nav-rail-layout platform-darwin" : "left-collapsed"}`} style={{ height: "100vh", display: "flex", background: rail ? "linear-gradient(135deg, #b7c7db, #dfc9b5)" : undefined, "--context-panel-overlay-width": "min(var(--sidebar-right-width), calc(100vw - 24px))" } as React.CSSProperties}>
       {rail && <div style={{ width: 306, flex: "none" }} />}
-      <div className={rail ? "main-stage" : undefined} style={{ display: "flex", flex: 1, minWidth: 0 }}><div className="main-stage-pane" style={{ display: "flex", flex: 1, minWidth: 0 }}>
-      <main className="main-chat-view" style={{ flex: 1, minWidth: 0 }}><header className="main-chat-header"><h2>主对话</h2></header></main>
+      <div className={rail ? "main-stage" : undefined} style={{ display: "flex", flex: 1, minWidth: 0 }}><div className={`main-stage-pane${chat ? " showing-pinned-chat" : ""}`} style={{ display: "flex", flex: 1, minWidth: 0 }}>
+      <main className="main-chat-view" style={{ flex: 1, minWidth: 0, display: fullscreen && !chat ? "none" : undefined }}><header className="main-chat-header"><h2>主对话</h2></header></main>
       <WorkbenchPanel splitEnabled={split} fullscreen={fullscreen} tabs={tabs} borderless={borderless}
+        showingChat={chat} onShowChat={() => setChat(true)} onToggleFullscreen={() => { setFullscreen(!fullscreen); setChat(false); }}
+        pinnedChatTitle="工作面板分屏与交互细节" onRenamePinnedChat={noop}
         conversationId="fixture" backgroundShells={shells}
         onTabOrderChange={order => setTabs(current => order.map(id => current.find(tab => tab.id === id)!))} layoutKey={String(scope)} activeTabId={active} onVisibleTabsChange={setVisible} collapsed={collapsed}
         contextOpen={contextOpen} leftOpen={rail} resize={resize} project={{ git: null, openFile: noop } as any} busy={false} execution={null} onRevise={noop} onExecutePlan={noop}
         initialDiffPath={null} initialDiffPathRequestKey={0} agents={[]} ensureAgentMessages={noop} onControlAgent={noop} onOpenAgent={noop}
-        onNewTab={() => fixture.add()} onStartAction={noop} gitAvailable={false} onActivateTab={tab => setActive(tab.id)}
+        onNewTab={add} onStartAction={noop} gitAvailable={false} onActivateTab={tab => { setActive(tab.id); setChat(false); }}
         onTabCloseRequested={tab => fixture.closeRequests.push(tab.id)}
         onCloseTab={tab => { setTabs(current => current.filter(t => t.id !== tab.id)); setActive(null); }} renderChat={tab => <Draft id={tab.id} />} />
       {contextEnabled && <ContextPanel collapsed={contextCollapsed} leftOpen={false} resize={resize} state={null} planDraft={null}
         project={{ git: null } as any} onOpenPlan={noop} onResumeGoal={noop} onOpenChanges={noop} />}
-      <PanelLayoutActions platform="darwin" workbenchOpen={tabs.length > 0 && !collapsed}
+      {!fullscreen && <PanelLayoutActions platform="darwin" workbenchOpen={tabs.length > 0 && !collapsed}
         onToggleWorkbench={() => { if (tabs.length) setCollapsed(value => !value); else { setCollapsed(false); fixture.add(); } }}
-        contextOpen={contextOpen} onToggleContext={contextEnabled ? () => setContextCollapsed(value => !value) : undefined} />
+        contextOpen={contextOpen} onToggleContext={contextEnabled ? () => setContextCollapsed(value => !value) : undefined} />}
     </div></div></div>
   </FilePreviewProvider></AppLocaleProvider>;
 }

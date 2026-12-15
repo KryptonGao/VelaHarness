@@ -5,11 +5,22 @@ import { tr, trf } from "../locale";
 import { useReducedMotion } from "../hooks/useMotionPresence";
 import { reconcileMotionItems, type MotionEntry } from "./list-motion";
 import type { WorkbenchTab } from "./WorkbenchPanel";
-import type { WorkbenchDropEdge } from "./workbench-layout";
+import type { WorkbenchDropEdge, WorkbenchSplitEdge } from "./workbench-layout";
 import { Icon } from "./icons";
 
 const tabKey = (tab: WorkbenchTab) => tab.id;
 const exitMs = 140;
+const splitKeys: Record<string, WorkbenchSplitEdge> = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "top", ArrowDown: "bottom" };
+export function workbenchDropLabel(edge: WorkbenchDropEdge) {
+  switch (edge) {
+    case "left": return tr("向左分屏", "Split left");
+    case "right": return tr("向右分屏", "Split right");
+    case "top": return tr("向上分屏", "Split up");
+    case "bottom": return tr("向下分屏", "Split down");
+    case "center": return tr("互换标签", "Swap tabs");
+    case "tabbar": return tr("移到此标签栏", "Move to this tab bar");
+  }
+}
 
 /** Retain only the visual tab, never its panel or its keyboard/close targets. */
 function useTabEntries(tabs: WorkbenchTab[], allTabs: WorkbenchTab[], replacement?: { from: string; to: string } | null) {
@@ -40,15 +51,16 @@ function useTabEntries(tabs: WorkbenchTab[], allTabs: WorkbenchTab[], replacemen
 }
 
 export function WorkbenchTabStrip({ tabs, allTabs, replacement, splitEnabled, draggingId, selected, split, maximized, renderLabel, tabButtonId, tabPanelId,
-  fullscreen, showingChat, pinnedChatTitle = tr("新对话", "New chat"), onRenamePinnedChat, chatActionsRef, onShowChat, onToggleFullscreen, onActivate, onClose, onNewTab, onMerge, onMaximize, onPlace, onEqualize, onSplit, onReorder, onTabPointerDown,
+  fullscreen, showingChat, splitPreview, pinnedChatTitle = tr("新对话", "New chat"), onRenamePinnedChat, chatActionsRef, onShowChat, onToggleFullscreen, onActivate, onClose, onNewTab, onMerge, onMergeAll, onMaximize, onPlace, onEqualize, onSplit, onReorder, onTabPointerDown,
 }: {
   tabs: WorkbenchTab[]; allTabs: WorkbenchTab[]; replacement?: { from: string; to: string } | null; splitEnabled: boolean; draggingId: string | null; selected: string; split: boolean; maximized: boolean;
   pinnedChatTitle?: string; onRenamePinnedChat?: () => void; chatActionsRef?: (node: HTMLElement | null) => void;
-  fullscreen: boolean; showingChat: boolean; onShowChat?: () => void; onToggleFullscreen?: () => void;
+  fullscreen: boolean; showingChat: boolean; splitPreview?: WorkbenchTab[]; onShowChat?: () => void; onToggleFullscreen?: () => void;
   renderLabel: (tab: WorkbenchTab) => ReactNode; tabButtonId: (tab: WorkbenchTab) => string; tabPanelId: (tab: WorkbenchTab) => string;
   onActivate: (tab: WorkbenchTab) => void; onClose: (tab: WorkbenchTab) => void; onNewTab: () => void;
   onMerge: () => void; onMaximize: () => void; onPlace: () => void; onEqualize: () => void;
-  onSplit: (tab: WorkbenchTab, edge: WorkbenchDropEdge) => void;
+  onMergeAll?: () => void;
+  onSplit: (tab: WorkbenchTab, edge: WorkbenchSplitEdge) => void;
   onReorder: (tab: WorkbenchTab, slot: number) => void;
   onTabPointerDown: (event: ReactPointerEvent<HTMLButtonElement>, tab: WorkbenchTab) => void;
 }) {
@@ -59,8 +71,10 @@ export function WorkbenchTabStrip({ tabs, allTabs, replacement, splitEnabled, dr
   const hovered = useRef(false), previousCount = useRef(tabs.length);
   const [tabWidth, setTabWidth] = useState(0), [pinned, setPinned] = useState<number | null>(null);
   const [positions, setPositions] = useState<Record<string, { left: number; top: number; clipped: boolean }>>({});
-  const [menu, setMenu] = useState<{ left: number; top: number } | null>(null);
+  const [menu, setMenu] = useState(false);
   const menuId = useId(), menuRef = useRef<HTMLDivElement>(null), menuButton = useRef<HTMLButtonElement>(null);
+  const previewing = !!splitPreview;
+  const otherTabs = splitPreview && tabs.filter(tab => !splitPreview.includes(tab));
   const measure = useCallback((count: number, pin: number | null) => {
     if (pin !== null) return pin;
     const list = listRef.current, lane = laneRef.current, add = addRef.current;
@@ -113,32 +127,54 @@ export function WorkbenchTabStrip({ tabs, allTabs, replacement, splitEnabled, dr
     const observer = new ResizeObserver(() => { reveal(); schedule(); setTabWidth(measure(tabs.length, pinned)); });
     observer.observe(laneRef.current!); observer.observe(list); observer.observe(bar); buttons.current.forEach(b => observer.observe(b));
     return () => { observer.disconnect(); cancelAnimationFrame(frame); list.removeEventListener("scroll", schedule); lane.removeEventListener("wheel", onWheel); };
-  }, [tabs, selected, pinned, measure]);
-  useEffect(() => {
+  }, [tabs, selected, pinned, measure, previewing]);
+  useLayoutEffect(() => { setMenu(false); }, [fullscreen, showingChat, splitEnabled, maximized, selected, otherTabs?.length]);
+  useLayoutEffect(() => {
     if (!menu) return;
+    const popover = menuRef.current, trigger = menuButton.current;
+    if (!popover || !trigger) return;
+    const anchor = trigger.getBoundingClientRect();
+    if (previewing) popover.style.maxHeight = `${innerHeight - anchor.bottom - 13}px`;
+    const width = popover.offsetWidth, height = popover.offsetHeight;
+    const top = anchor.bottom + 5 + height <= innerHeight - 8 ? anchor.bottom + 5 : anchor.top - height - 5;
+    popover.style.left = `${Math.max(8, Math.min(innerWidth - width - 8, anchor.right - width))}px`;
+    popover.style.top = `${Math.max(8, top)}px`;
     const close = (event: PointerEvent) => {
-      if (!menuRef.current?.contains(event.target as Node) && !menuButton.current?.contains(event.target as Node)) setMenu(null);
+      if (!popover.contains(event.target as Node) && !trigger.contains(event.target as Node)) setMenu(false);
     };
-    const key = (event: KeyboardEvent) => { if (event.key === "Escape") { event.stopPropagation(); setMenu(null); menuButton.current?.focus(); } };
-    const resize = () => setMenu(null);
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape" || event.key === "Tab") {
+        event.stopPropagation(); setMenu(false); trigger.focus(); return;
+      }
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+      event.preventDefault(); event.stopPropagation();
+      const items = Array.from(popover.querySelectorAll("button"));
+      const index = items.findIndex(item => item === document.activeElement);
+      const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 :
+        (index + (event.key === "ArrowUp" ? -1 : 1) + items.length) % items.length;
+      items[next]?.focus();
+    };
+    const resize = () => setMenu(false);
     // 菜单固定在按钮旁:标签栏自动滚动到选中标签、菜单自身滚动都不会让它错位,不应把它关掉。
     const scroll = (event: Event) => {
       const target = event.target instanceof Node ? event.target : null;
       if (target && (listRef.current?.contains(target) || menuRef.current?.contains(target))) return;
-      setMenu(null);
+      setMenu(false);
     };
     document.addEventListener("pointerdown", close); document.addEventListener("keydown", key, true);
     window.addEventListener("resize", resize); window.addEventListener("scroll", scroll, true);
-    menuRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    popover.querySelector<HTMLButtonElement>("button")?.focus();
     return () => { document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", key, true); window.removeEventListener("resize", resize); window.removeEventListener("scroll", scroll, true); };
-  }, [menu]);
-  const activate = (tab: WorkbenchTab) => { onActivate(tab); requestAnimationFrame(() => buttons.current.get(tab.id)?.focus()); };
+  }, [menu, previewing]);
+  const activate = (tab: WorkbenchTab) => {
+    onActivate(tab);
+    requestAnimationFrame(() => document.getElementById(tabButtonId(tab))?.focus({ preventScroll: true }));
+  };
   const platform = window.vela?.platform ?? "darwin";
   const overrides = useShortcutOverrides();
-  const shortcutsEnabled = !split && !!onToggleFullscreen;
+  const shortcutsEnabled = (fullscreen || !split) && !!onToggleFullscreen && !menu && !draggingId;
   const shortcutAvailable = (digit: number) => shortcutsEnabled && digit <= 9 &&
     !Object.values(overrides).some(bindings => bindings?.includes(`Mod+${digit}`));
-  const chatButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!shortcutsEnabled) return;
     const key = (event: KeyboardEvent) => {
@@ -146,26 +182,43 @@ export function WorkbenchTabStrip({ tabs, allTabs, replacement, splitEnabled, dr
       const modOnly = platform === "darwin" ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
       if (!digit || !modOnly || event.altKey || event.shiftKey || event.defaultPrevented || event.isComposing || !shortcutAvailable(digit)) return;
       const panel = barRef.current?.closest(".workbench-panel");
-      if (!panel || panel.closest("[inert], .is-hidden") || document.querySelector("dialog[open], .sheet-presence") || isShortcutRecording()) return;
+      if (!panel || panel.closest("[inert], .is-hidden") || document.querySelector("dialog[open], .sheet-presence, .workbench-pane-menu") || isShortcutRecording()) return;
       if (!fullscreen && !panel.contains(document.activeElement)) return;
-      const tab = tabs[digit - (fullscreen ? 2 : 1)];
+      const tab = fullscreen ? allTabs[digit - 2] : tabs[digit - 1];
       if (!tab && !(fullscreen && digit === 1)) return;
       event.preventDefault();
       event.stopPropagation();
       if (tab) activate(tab);
-      else { onShowChat?.(); chatButton.current?.focus(); }
+      else {
+        onShowChat?.();
+        requestAnimationFrame(() => panel.querySelector<HTMLButtonElement>(".workbench-pinned-chat")?.focus());
+      }
     };
     document.addEventListener("keydown", key, true);
     return () => document.removeEventListener("keydown", key, true);
   });
   const restoreLabel = tr("回到分栏模式", "Return to split view");
   const fullscreenLabel = tr("全屏显示工作面板", "Show workbench in fullscreen");
+  const menuLabel = otherTabs ? trf("其他标签页（{0}）", "Other tabs ({0})", otherTabs.length) : tr("窗格操作", "Pane actions");
+  const maximizeLabel = maximized ? tr("还原此窗格", "Restore pane") : tr("放大此窗格", "Maximize pane");
+  const mergeLabel = tr("关闭此窗格，保留标签", "Close pane and keep tabs");
+  const paneMenuButton = (splitEnabled || onMergeAll) && <button ref={menuButton} className="workbench-group-action workbench-pane-actions"
+    type="button" aria-label={menuLabel} title={onMergeAll ? tr("空间不足，已暂时收起分屏", "Split view is paused until there’s more room") : menuLabel}
+    aria-haspopup="menu" aria-expanded={menu} aria-controls={menu ? menuId : undefined} onClick={() => setMenu(!menu)}>
+    <Icon name={onMergeAll ? "panel-columns" : "more"} size={14} /></button>;
+  const currentTab = tabs.find(t => t.id === selected);
+  function runMenuAction(action: () => void) {
+    setMenu(false);
+    menuButton.current?.focus({ preventScroll: true });
+    action();
+  }
   return <div className="workbench-tabbar" ref={barRef}
-    onPointerEnter={event => { if (event.pointerType !== "touch") { hovered.current = true; setPinned(current => current ?? tabWidth); } }}
+    onPointerEnter={event => { if (!previewing && event.pointerType !== "touch") { hovered.current = true; setPinned(current => current ?? tabWidth); } }}
     onPointerLeave={() => { hovered.current = false; setPinned(null); }}>
-    {fullscreen && <>
+    {fullscreen && onToggleFullscreen && <>
       <div className="workbench-pinned-chat-group">
-        <button ref={chatButton} className="workbench-pinned-chat" type="button" aria-pressed={showingChat} title={pinnedChatTitle} onClick={onShowChat}>
+        <button className="workbench-pinned-chat" type="button" aria-label={pinnedChatTitle} aria-pressed={showingChat} title={pinnedChatTitle} onClick={onShowChat}>
+          <Icon name="chat" size={16} />
           <span className="overflow-fade-text">{pinnedChatTitle}</span>
         </button>
         {onRenamePinnedChat && <button type="button" className="workbench-group-action workbench-pinned-rename"
@@ -177,6 +230,18 @@ export function WorkbenchTabStrip({ tabs, allTabs, replacement, splitEnabled, dr
       </button>
     </>}
     <div className="workbench-tab-lane" ref={laneRef}>
+    {splitPreview ? <div className="workbench-split-preview" role="group" aria-label={tr("分屏标签页组", "Split tab group")}>
+      <Icon name="panel-columns" size={14} />
+      <div className="workbench-preview-tabs">
+        {splitPreview.map(tab => <button key={tab.id} id={tabButtonId(tab)} type="button" className="workbench-tab"
+          title={tab.title ?? tab.label} aria-controls={tabPanelId(tab)} onClick={() => activate(tab)}>
+          {renderLabel(tab)}
+        </button>)}
+      </div>
+      {!!otherTabs?.length && <button ref={menuButton} type="button" className="workbench-preview-more"
+        title={menuLabel} aria-label={menuLabel} aria-haspopup="menu" aria-expanded={menu} aria-controls={menu ? menuId : undefined}
+        onClick={() => setMenu(!menu)}>+{otherTabs.length}</button>}
+    </div> : <>
     <nav className="workbench-tablist" role="tablist" ref={listRef} aria-label={tr("工作面板标签", "Workbench tabs")}
       style={{ "--tab-exit": `${exitMs}ms` } as CSSProperties}>
       {entries.map(({ item: tab, present, entering }) => <button key={tab.id} ref={node => { if (node) buttons.current.set(tab.id, node); else buttons.current.delete(tab.id); }}
@@ -184,14 +249,20 @@ export function WorkbenchTabStrip({ tabs, allTabs, replacement, splitEnabled, dr
         data-kind={tab.kind} type="button" role={present ? "tab" : undefined} draggable={false} data-dragging={tab.id === draggingId || undefined}
         inert={!present} disabled={!present} aria-hidden={!present || undefined}
         aria-selected={present ? !showingChat && tab.id === selected : undefined} aria-controls={present ? tabPanelId(tab) : undefined} tabIndex={present && tab.id === selected ? 0 : -1}
-        aria-keyshortcuts="Shift+ArrowLeft Shift+ArrowRight" title={tab.title ?? tab.label} style={!present ? { width: 0 } : tabWidth ? { width: tabWidth } : undefined}
+        aria-keyshortcuts={splitEnabled ? "Shift+ArrowLeft Shift+ArrowRight Alt+Shift+ArrowLeft Alt+Shift+ArrowRight Alt+Shift+ArrowUp Alt+Shift+ArrowDown" : "Shift+ArrowLeft Shift+ArrowRight"}
+        title={tab.title ?? tab.label} style={!present ? { width: 0 } : tabWidth ? { width: tabWidth } : undefined}
         onTransitionEnd={!present ? event => { if (event.target === event.currentTarget && event.propertyName === "width") finishExit(tab.id); } : undefined}
         onClick={() => onActivate(tab)} onPointerDown={event => onTabPointerDown(event, tab)} onDragStart={event => event.preventDefault()}
         onKeyDown={event => {
-          const edges: Record<string, WorkbenchDropEdge> = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "top", ArrowDown: "bottom" };
-          if (splitEnabled && event.altKey && event.shiftKey && edges[event.key]) { event.preventDefault(); onSplit(tab, edges[event.key]); return; }
+          if (event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || draggingId) return;
+          if (splitEnabled && event.altKey && event.shiftKey && splitKeys[event.key]) {
+            event.preventDefault(); event.stopPropagation();
+            if (!event.repeat) onSplit(tab, splitKeys[event.key]);
+            return;
+          }
+          if (event.altKey) return;
           const index = tabs.findIndex(t => t.id === tab.id);
-          if (event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+          if (event.shiftKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
             event.preventDefault(); event.stopPropagation(); onReorder(tab, index + (event.key === "ArrowLeft" ? -1 : 2)); return;
           }
           const target = event.key === "ArrowRight" ? tabs[(index + 1) % tabs.length] : event.key === "ArrowLeft" ? tabs[(index - 1 + tabs.length) % tabs.length]
@@ -201,31 +272,49 @@ export function WorkbenchTabStrip({ tabs, allTabs, replacement, splitEnabled, dr
     </nav>
     <div className="workbench-tab-close-layer">{entries.map(({ item: tab, present, entering }) => {
       const p = positions[tab.id]; if (!present || !p) return null;
-      return <button key={tab.id} data-entering={entering && !reduced || undefined} type="button" className={`workbench-tab-close${p.clipped ? " is-clipped" : ""}`}
+      return <button key={tab.id} id={`close-${tabButtonId(tab)}`} data-entering={entering && !reduced || undefined} type="button" className={`workbench-tab-close${p.clipped ? " is-clipped" : ""}`}
         style={{ left: p.left, top: p.top }} aria-label={trf("关闭 {0}", "Close {0}", tab.label)} title={tr("关闭标签", "Close tab")}
         onClick={() => onClose(tab)}><Icon name="close" size={12} /></button>;
     })}</div>
+    </>}
     <button ref={addRef} className="workbench-new-tab" type="button" aria-label={tr("新建标签页", "New tab")} title={tr("新建标签页", "New tab")} onClick={onNewTab}><Icon name="plus" size={14} /></button>
     </div>
-    {split && <button className="workbench-group-action is-secondary" type="button" aria-label={maximized ? tr("还原窗口", "Restore pane") : tr("放大窗口", "Maximize pane")}
-      title={maximized ? tr("还原窗口", "Restore pane") : tr("放大窗口", "Maximize pane")} aria-pressed={maximized} onClick={onMaximize}>
-      <Icon name={maximized ? "minimize" : "maximize"} size={14} /></button>}
-    {splitEnabled && <button ref={menuButton} className="workbench-group-action" type="button" aria-label={tr("窗口操作", "Pane actions")} title={tr("窗口操作", "Pane actions")}
-      aria-haspopup="menu" aria-expanded={!!menu} aria-controls={menu ? menuId : undefined} onClick={event => {
-        if (menu) { setMenu(null); return; }
-        const r = event.currentTarget.getBoundingClientRect();
-        setMenu({ left: Math.max(8, Math.min(innerWidth - 228, r.right - 220)), top: Math.max(8, Math.min(innerHeight - 190, r.bottom + 5)) });
-      }}><Icon name="more" size={14} /></button>}
-    {split && <button className="workbench-group-action is-secondary" type="button" aria-label={tr("关闭窗口，保留标签", "Close pane and keep tabs")}
-      title={tr("关闭窗口，保留标签", "Close pane and keep tabs")} onClick={onMerge}><Icon name="close" size={12} /></button>}
+    {split ? <div className="workbench-pane-controls" role="group" aria-label={menuLabel}>
+      <button className="workbench-group-action is-secondary" type="button" aria-label={maximizeLabel}
+        title={maximizeLabel} aria-pressed={maximized} onClick={onMaximize}>
+        <Icon name={maximized ? "minimize" : "maximize"} size={14} />
+      </button>
+      {paneMenuButton}
+      <button className="workbench-group-action is-secondary" type="button" aria-label={mergeLabel} title={mergeLabel} onClick={onMerge}>
+        <Icon name="close" size={12} />
+      </button>
+    </div> : paneMenuButton}
     {!fullscreen && onToggleFullscreen && <button className="workbench-group-action workbench-fullscreen-button" type="button"
       title={fullscreenLabel} aria-label={fullscreenLabel} onClick={onToggleFullscreen}><Icon name="maximize" size={14} /></button>}
     {fullscreen && showingChat && chatActionsRef && <div className="workbench-chat-actions" ref={chatActionsRef} />}
-    {splitEnabled && menu && createPortal(<div ref={menuRef} id={menuId} className="workbench-pane-menu" role="menu" style={menu}>
-      <button type="button" role="menuitem" onClick={() => { setMenu(null); onPlace(); }}>{tr("移动当前标签", "Move current tab")}</button>
-      {split && <><button type="button" role="menuitem" onClick={() => { setMenu(null); onMaximize(); }}>{maximized ? tr("还原窗口", "Restore pane") : tr("放大窗口", "Maximize pane")}</button>
-        <button type="button" role="menuitem" onClick={() => { setMenu(null); onEqualize(); }}>{tr("均分窗口尺寸", "Equalize pane sizes")}</button>
-        <button type="button" role="menuitem" onClick={() => { setMenu(null); onMerge(); }}>{tr("关闭窗口，保留标签", "Close pane and keep tabs")}</button></>}
+    {menu && createPortal(<div ref={menuRef} id={menuId} className="workbench-pane-menu" role="menu" aria-label={menuLabel}>
+      {otherTabs ? otherTabs.map(tab => <button key={tab.id} type="button" role="menuitem" title={tab.title ?? tab.label}
+        onClick={() => runMenuAction(() => activate(tab))}>{renderLabel(tab)}</button>)
+      : onMergeAll ? <button type="button" role="menuitem" onClick={() => runMenuAction(onMergeAll)}>
+        <Icon name="stack" />{tr("合并所有窗格", "Merge all panes")}</button> : <>
+        {currentTab && (["right", "bottom"] as const).map(edge =>
+          <button type="button" role="menuitem" key={edge} onClick={() => runMenuAction(() => onSplit(currentTab, edge))}>
+            <Icon name="panel-columns" className={edge === "bottom" ? "is-horizontal" : undefined} />
+            {workbenchDropLabel(edge)}
+            <kbd aria-hidden="true">{platform === "darwin" ? "⌥⇧" : "Alt+Shift+"}{edge === "right" ? "→" : "↓"}</kbd>
+          </button>)}
+        {allTabs.length > 1 && <button type="button" role="menuitem" onClick={() => runMenuAction(onPlace)}>
+          <Icon name="grip" />{tr("移动当前标签", "Move current tab")}</button>}
+        {split && <>
+          <div role="separator" />
+          <button type="button" role="menuitem" onClick={() => runMenuAction(onMaximize)}>
+            <Icon name={maximized ? "minimize" : "maximize"} />{maximizeLabel}</button>
+          {!maximized && <button type="button" role="menuitem" onClick={() => runMenuAction(onEqualize)}>
+            <Icon name="grid" />{tr("均分窗格尺寸", "Equalize pane sizes")}</button>}
+          <button type="button" role="menuitem" onClick={() => runMenuAction(onMerge)}>
+            <Icon name="close" />{mergeLabel}</button>
+        </>}
+      </>}
     </div>, document.body)}
   </div>;
 }

@@ -481,11 +481,11 @@ export function App() {
   }, [workspaceKey, updateFileTabs, setActiveWorkbenchTabId]);
 
   /** 新建起始标签页;⌘T 和标签栏的 + 都走这里。 */
-  const openStartTab = useCallback(() => {
-    const id = `start:${crypto.randomUUID()}`;
+  const addStartTab = useCallback((id: string) => {
     setStartTabState((current) => current.some((tab) => tab.id === id) ? current : [...current, { id }]);
     focusWorkbenchTab(id);
-  }, [focusWorkbenchTab]);
+  }, [focusWorkbenchTab, setStartTabState]);
+  const openStartTab = useCallback(() => addStartTab(`start:${crypto.randomUUID()}`), [addStartTab]);
 
   const openTerminalTab = useCallback(() => {
     tabSeq.current += 1;
@@ -1357,7 +1357,7 @@ export function App() {
                         onSendAgentMessage={session.sendAgentMessage}
                         onOpenAgent={openAgentPane}
                         onOpenAgentDirectory={openAgentDirectory}
-                        onNewTab={openStartTab}
+                        onNewTab={addStartTab}
                         onStartAction={handleStartAction}
                         onStartBrowse={handleStartBrowse}
                         pendingStartTabIds={pendingChatTabs}

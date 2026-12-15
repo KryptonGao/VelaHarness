@@ -14,7 +14,9 @@ export function TerminalCloseDialog({ onCancel, onConfirm }: { onCancel: () => v
     cancelRef.current?.focus();
     return () => {
       dialog?.close();
-      if (opener instanceof HTMLElement && opener.isConnected && !opener.closest("[inert]")) opener.focus();
+      // Resizing while the dialog is open can move the tab into a combined strip.
+      const target = opener?.isConnected ? opener : opener?.id ? document.getElementById(opener.id) : null;
+      if (target instanceof HTMLElement && !target.closest("[inert]")) target.focus();
     };
   }, []);
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dropWorkbenchTab, emptyWorkbenchLayout, isWorkbenchLayout, mergeWorkbenchPane, reconcileWorkbenchLayout, replaceWorkbenchTab, resizeWorkbenchDivider,
+import { collapseWorkbenchLayout, dropWorkbenchTab, emptyWorkbenchLayout, insertWorkbenchPane, isWorkbenchLayout, mergeWorkbenchPane, reconcileWorkbenchLayout, replaceWorkbenchTab, resizeWorkbenchDivider,
   selectWorkbenchTab, workbenchDropTarget, workbenchFits, workbenchGeometry, workbenchPaneOrder, workbenchRatioBounds, reorderWorkbenchTab, reorderWorkbenchStrip,
   WORKBENCH_MIN_PANE_HEIGHT, WORKBENCH_MIN_PANE_WIDTH, type WorkbenchLayout } from "../src/renderer/components/workbench-layout.ts";
 const initial = () => reconcileWorkbenchLayout(emptyWorkbenchLayout(), ["browser", "code", "terminal", "agent"]);
@@ -170,8 +170,34 @@ test("内部比例夹紧、非有限值忽略、外层尺寸变化不改变布�
   let s = dropWorkbenchTab(initial(), "code", "pane-1", "right"); const id = workbenchGeometry(s, 1000, 800).dividers[0].id;
   assert.equal(resizeWorkbenchDivider(s, id, NaN), s);
   s = resizeWorkbenchDivider(s, id, 1.2); assert.equal(workbenchGeometry(s, 1000, 800).dividers[0].ratio, .75);
-  s = resizeWorkbenchDivider(s, id, -.3); assert.equal(workbenchGeometry(s, 600, 800).dividers[0].ratio, .25);
+  s = resizeWorkbenchDivider(s, id, -.3); assert.equal(workbenchGeometry(s, 1000, 800).dividers[0].ratio, .25);
+  assert.ok(Math.abs(workbenchGeometry(s, 600, 800).panes[owner(s, "browser")].width - WORKBENCH_MIN_PANE_WIDTH) < 1e-9);
   const before = structuredClone(s); workbenchGeometry(s, 1400, 300); assert.deepEqual(s, before);
+});
+test("rendered divider limits protect nested panes and window controls without changing the stored proportions", () => {
+  const two = dropWorkbenchTab(initial(), "code", "pane-1", "right");
+  const three = dropWorkbenchTab(two, "terminal", owner(two, "code"), "right");
+  const wide = resizeWorkbenchDivider(three, "split-2", .6);
+  const before = structuredClone(wide);
+  const narrow = workbenchGeometry(wide, 872, 720, 380);
+  assert.equal(narrow.fits, true);
+  assert.equal(narrow.panes[owner(wide, "browser")].width, 384);
+  assert.equal(narrow.panes[owner(wide, "terminal")].width, WORKBENCH_MIN_PANE_WIDTH);
+  assert.equal(narrow.dividers[0].ratio, narrow.dividers[0].bounds[1]);
+  assert.equal(workbenchFits(wide, 860, 720, 380), false);
+  assert.equal(workbenchGeometry(wide, 1600, 720, 380).dividers[0].ratio, .6);
+  assert.deepEqual(workbenchDropTarget(wide, 872, 720, 400, 300, undefined, 380), { pane: owner(wide, "code"), edge: "left" });
+  assert.deepEqual(wide, before);
+});
+test("a fresh pane keeps the only tab mounted and closing its sibling exits maximization", () => {
+  const one = reconcileWorkbenchLayout(emptyWorkbenchLayout(), ["a"]);
+  const two = insertWorkbenchPane(one, "b", "pane-1", "bottom");
+  assertInvariant(two, ["a", "b"]);
+  assert.equal(two.focused, owner(two, "b"));
+  assert.equal(insertWorkbenchPane(two, "a", "pane-1", "top"), two);
+  const back = reconcileWorkbenchLayout({ ...two, maximized: two.focused }, ["b"]);
+  assert.equal(back.maximized, null);
+  assert.equal(insertWorkbenchPane(back, "c", back.focused!, "right").panes.length, 2);
 });
 test("落点命中左右上下及中心，越界/分隔缝/放大模式不产生落点", () => {
   const s = initial(); for (const [x,y,edge] of [[1,400,"left"],[999,400,"right"],[500,53,"top"],[500,799,"bottom"],[500,400,"center"],[500,1,"tabbar"]] as const)
@@ -205,9 +231,12 @@ test("同一窗口内重排标签:落在第几个标签之前,选中被拖标签
   assert.deepEqual(reorderWorkbenchTab(s, "code", 99).panes[0].tabs, ["browser", "terminal", "agent", "code"]);
   assert.equal(dropWorkbenchTab(s, "code", id, "tabbar"), s);
 });
-test("pane and fullscreen sorting share shortcut order without moving content between panes", () => {
+test("pane and combined strip sorting share shortcut order without moving content between panes", () => {
   const order = initial().panes[0].tabs;
   const split = dropWorkbenchTab(initial(), "code", "pane-1", "right");
+  assert.deepEqual(collapseWorkbenchLayout(split, order).panes[0].tabs, order);
+  assert.equal(collapseWorkbenchLayout(split, order).panes[0].selected, "code");
+  assert.deepEqual(collapseWorkbenchLayout(split).panes[0].tabs, ["browser", "terminal", "agent", "code"]);
   const local = reorderWorkbenchStrip(split, order, "agent", 0, false)!;
   assert.deepEqual(local.order, ["agent", "code", "browser", "terminal"]);
   const full = reorderWorkbenchStrip(local.layout, local.order, "agent", 4, true)!;

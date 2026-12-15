@@ -31,6 +31,10 @@ if (!process.versions.electron) {
     win.webContents.session.webRequest.onBeforeRequest({ urls: ["http://*/*", "https://*/*"] }, (_, callback) => callback({ cancel: true }));
     const js = code => win.webContents.executeJavaScript(code);
     const pause = () => new Promise(done => setTimeout(done, 150));
+    const captureSplit = async (name, rect) => {
+      if (!process.env.VELA_WORKBENCH_SPLIT_CAPTURE) return;
+      writeFileSync(`${process.env.VELA_WORKBENCH_SPLIT_CAPTURE}-${name}.png`, (await win.webContents.capturePage(rect)).toPNG());
+    };
     const until = async code => { const deadline = Date.now() + 7000; while (Date.now() < deadline) { if (await js(code)) return; await new Promise(done => setTimeout(done, 25)); } throw new Error(`Timed out: ${code}\n${errors.join("\n")}`); };
     const click = selector => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
     const tabExpr = name => `Array.from(document.querySelectorAll('.workbench-tab')).find(t=>t.textContent.trim()===${JSON.stringify(name)})`;
@@ -193,7 +197,9 @@ if (!process.versions.electron) {
       await reset(); await drop("B", "A", "right"); await drop("C", "B", "bottom"); a = await box("A"); b = await box("B"); assert.ok(a.height > b.height * 1.9);
       await drop("D", "A", "bottom"); assert.equal(await count(), 4);
       await js("splitFixture.add()"); await until("document.querySelectorAll('.workbench-tab').length===5");
-      await hover("new-1", "D", "left"); assert.equal(await js("Boolean(document.querySelector('.workbench-drop-preview'))"), false); await key("body", "Escape"); await releasePointer();
+      await hover("new-1", "D", "left"); assert.equal(await js("Boolean(document.querySelector('.workbench-drop-preview'))"), false);
+      assert.match(await js("document.querySelector('.workbench-drop-hint').textContent"), /4/);
+      await key("body", "Escape"); await releasePointer();
       await drop("B", "C", "left"); assert.equal(await count(), 4);
       const oldAPane = await js(`${paneExpr("A")}.dataset.workbenchPane`), oldCPane = await js(`${paneExpr("C")}.dataset.workbenchPane`);
       const windowRects = await js("[...document.querySelectorAll('.workbench-group')].map(e=>{const r=e.getBoundingClientRect();return {id:e.dataset.workbenchPane,x:r.x,y:r.y,w:r.width,h:r.height}})");
@@ -234,12 +240,12 @@ if (!process.versions.electron) {
         const view=host.firstChild,inner=view.firstChild;view.scrollTop=0;const ok=inner.getBoundingClientRect().top>=view.getBoundingClientRect().top;host.remove();return ok})()`), true);
       console.log("PASS Split panes via real mouse down/move/up, accent-colored drop target, every three-pane direction, four-pane limit, and stable draft DOM");
       console.log("PASS Transparent title bar, original 52px height, capsule size, and spacing");
-      await click('.workbench-group .workbench-group-action[aria-label="放大窗口"]'); await pause();
+      await click('.workbench-group .workbench-group-action[aria-label="放大此窗格"]'); await pause();
       assert.equal(await js("document.querySelectorAll('.workbench-group:not([hidden])').length"), 1);
       const headerAndBody = await js("(()=>{const g=document.querySelector('.workbench-group:not([hidden])'),id=g.dataset.workbenchPane;return {bar:g.querySelector('.workbench-tabbar').getBoundingClientRect().bottom,body:[...document.querySelectorAll('[data-workbench-content-pane]')].find(e=>e.dataset.workbenchContentPane===id&&!e.classList.contains('is-inactive')).getBoundingClientRect().top}})()");
       assert.ok(Math.abs(headerAndBody.bar - headerAndBody.body) < 1);
       await key("body", "Escape"); await pause(); assert.equal(await js("document.querySelectorAll('.workbench-group:not([hidden])').length"), 4);
-      const beforeMerge = await names(); await click('.workbench-group-action[aria-label="关闭窗口，保留标签"]'); await pause(); assert.equal(await count(), 3); assert.deepEqual(await names(), beforeMerge);
+      const beforeMerge = await names(); await click('.workbench-group-action[aria-label="关闭此窗格，保留标签"]'); await pause(); assert.equal(await count(), 3); assert.deepEqual(await names(), beforeMerge);
       await pointerDrag(".workbench-split-handle", 40, 35); assert.equal(await js("document.documentElement.dataset.resizing"), undefined);
       const minmax = await js("Number(document.querySelector('.workbench-split-handle').getAttribute('aria-valuenow'))"); assert.ok(minmax >= 25 && minmax <= 75);
       await key(".workbench-split-handle", "Home"); await pause(); assert.equal(await js("document.querySelector('.workbench-split-handle').getAttribute('aria-valuenow')"), "50");
@@ -279,7 +285,7 @@ if (!process.versions.electron) {
       await js(`${paneExpr("A")}.querySelector('.workbench-new-tab').click()`); await until("document.querySelectorAll('.workbench-tab').length===5");
       assert.equal(await js(`${paneExpr("new-2")}.dataset.workbenchPane===${paneExpr("A")}.dataset.workbenchPane`), true);
       await js(`${tabExpr("D")}.click()`); await until(`${tabExpr("D")}.getAttribute('aria-selected')==='true'`); await pause();
-      await js(`${paneExpr("D")}.querySelector('.workbench-group-action[aria-label="窗口操作"]').click()`); await until("document.querySelector('.workbench-pane-menu')");
+      await js(`${paneExpr("D")}.querySelector('.workbench-group-action[aria-label="窗格操作"]').click()`); await until("document.querySelector('.workbench-pane-menu')");
       await js("Array.from(document.querySelectorAll('.workbench-pane-menu button')).find(b=>b.textContent==='移动当前标签').click()"); await until("document.querySelector('[data-placing]')");
       const oldDPane = await js(`${paneExpr("D")}.dataset.workbenchPane`), oldBPane = await js(`${paneExpr("B")}.dataset.workbenchPane`);
       const point = await js(`(()=>{const r=${paneExpr("B")}.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`);
@@ -312,6 +318,13 @@ if (!process.versions.electron) {
       }
       await drop("Browser 2", "Browser 1", "right");
       await until("document.querySelectorAll('.browser-guest-frame[aria-hidden=\"false\"]').length===2");
+      await click(".workbench-fullscreen-button");
+      await until("document.querySelector('.workbench-restore') && [...document.querySelectorAll('.browser-guest-frame[aria-hidden=false]')].filter(g=>g.clientWidth>600).length===2");
+      await click(".workbench-pinned-chat");
+      await until("!document.querySelector('.browser-guest-frame[aria-hidden=false]')");
+      await js(`${tabExpr("Browser 2")}.click()`);
+      await until("document.querySelectorAll('.browser-guest-frame[aria-hidden=false]').length===2");
+      await click(".workbench-restore"); await pause();
       await js(`${tabExpr("A")}.click()`); await pause();
       assert.equal(await js("document.querySelectorAll('.browser-guest-frame[aria-hidden=\"false\"]').length"), 1);
       await js(`${tabExpr("Browser 1")}.click()`); await until("document.querySelectorAll('.browser-guest-frame[aria-hidden=\"false\"]').length===2");
@@ -331,12 +344,56 @@ if (!process.versions.electron) {
       assert.deepEqual(await js("({...splitFixture.binds})"),ids);
       for (let i=0;i<guests.length;i++) assert.equal(await guests[i].executeJavaScript("document.querySelector('#draft').value"),`saved-${i}`);
       console.log("PASS Dragging a web page back to the tab bar does not recreate its guest, preserving input and authenticated host-page state");
-      // 窄窗格里标签不能被右侧按钮挤没：次要按钮收进菜单，标签列表至少容得下一个最小宽度的标签。
-      await setPanelWidth(560); await reset(); await drop("B", "A", "right");
-      const narrow = await js("[...document.querySelectorAll('.workbench-group')].map(g=>({w:g.getBoundingClientRect().width,list:g.querySelector('.workbench-tablist').clientWidth,secondary:[...g.querySelectorAll('.workbench-group-action.is-secondary')].every(b=>getComputedStyle(b).display==='none')}))");
-      assert.equal(narrow.length, 2); narrow.forEach(p => { assert.ok(p.w >= 240 && p.w <= 340, `窗格宽度应在最小宽度与窄窗格阈值之间：${p.w}`); assert.ok(p.secondary, '窄窗格应隐藏次要按钮'); assert.ok(p.list >= 72, `窄窗格标签列表过窄：${p.list}`); });
+      // Keep local actions together. Only fold them where global controls leave too little room for a tab.
+      await setPanelWidth(640); await reset();
+      assert.equal(await js("document.querySelector('.workbench-pane-controls')"), null);
+      await drop("B", "A", "right");
+      const paneControls = () => js(`[...document.querySelectorAll('.workbench-group')].map(g => {
+        const capsule = g.querySelector('.workbench-pane-controls[role="group"]');
+        const visible = [...capsule.children].filter(b => b.offsetWidth);
+        return {
+          list: g.querySelector('.workbench-tablist').clientWidth, height: capsule.offsetHeight,
+          labels: visible.map(b => b.ariaLabel),
+          hit: visible.every(b => {
+            const r = b.getBoundingClientRect();
+            return document.elementFromPoint(r.left + r.width/2, r.top + r.height/2)?.closest('button') === b;
+          })
+        };
+      })`);
+      const actions = ["放大此窗格", "窗格操作", "关闭此窗格，保留标签"];
+      const regular = await paneControls();
+      assert.deepEqual(regular.map(p => p.labels), [actions, actions]);
+      assert.ok(regular.every(p => p.hit && p.height === 28 && p.list >= 72));
+      const moveToControl = async selector => {
+        const point = await js(`(() => {
+          const r = ${paneExpr("B")}.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+          return { x: Math.round(r.left + r.width/2), y: Math.round(r.top + r.height/2) };
+        })()`);
+        win.webContents.sendInputEvent({ type: 'mouseMove', ...point });
+      };
+      const highlightedBars = `[...document.querySelectorAll('.workbench-tabbar')].filter(bar =>
+        Number(getComputedStyle(bar, '::after').opacity) > 0)`;
+      await setPanelWidth(800);
+      await moveToControl('.workbench-pane-controls [aria-pressed]');
+      await until(`${highlightedBars}.length === 1 && ${highlightedBars}[0].contains(${tabExpr('B')})`);
+      await pause();
+      await captureSplit('pane-controls', {x: Math.round((await box('A')).x), y: 0, width: 800, height: 52});
+      await moveToControl('.workbench-fullscreen-button');
+      await until(`${highlightedBars}.length === 0`);
+      await setPanelWidth(560);
+      const narrow = await paneControls();
+      assert.deepEqual(narrow.map(p => p.labels), [actions, ["窗格操作"]]);
+      assert.ok(narrow.every(p => p.hit && p.list >= 72));
+      await js(`${paneExpr('B')}.querySelector('.workbench-pane-actions').click()`);
+      await until("document.querySelector('.workbench-pane-menu')");
+      const menuItems = await js("[...document.querySelectorAll('.workbench-pane-menu button')].map(b => b.textContent)");
+      assert.ok(menuItems.includes(actions[0]) && menuItems.includes(actions[2]));
+      await key('body', 'Escape'); await until("!document.querySelector('.workbench-pane-menu')");
+      console.log("PASS Pane capsules group only local actions and adapt independently to available tab space");
       // 最小窗格尺寸：再向右拆会让窗格窄于下限，不给落点；窗格仍可正常重排布局。
-      await hover("C", "B", "right"); assert.equal(await js("Boolean(document.querySelector('.workbench-drop-preview'))"), false, "拆分后窗格过窄时不应给出落点"); await key("body", "Escape"); await releasePointer();
+      await hover("C", "B", "right"); assert.equal(await js("Boolean(document.querySelector('.workbench-drop-preview'))"), false, "拆分后窗格过窄时不应给出落点");
+      assert.match(await js("document.querySelector('.workbench-drop-hint').textContent"), /空间不足/);
+      await key("body", "Escape"); await releasePointer();
       assert.equal(await count(), 2);
       await setPanelWidth(1000);
       // Same-strip sorting previews the gap before committing the DOM order.
@@ -363,11 +420,11 @@ if (!process.versions.electron) {
       assert.notEqual(colors.find(c => c.focused).color, colors.find(c => !c.focused).color, "聚焦窗口应可辨认");
       await js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'™',code:'Digit2',altKey:true,bubbles:true,cancelable:true}))"); await pause();
       assert.equal(await focusedTab(), "C");
-      // 放大后输入框里的 Esc 不还原窗口，其他地方的 Esc 照常还原。
+      // 放大后输入框里的 Esc 不还原此窗格，其他地方的 Esc 照常还原。
       await click('.workbench-group-action[aria-pressed]'); await pause();
       assert.equal(await js("document.querySelectorAll('.workbench-group:not([hidden])').length"), 1);
       await js("document.querySelector('textarea').focus();document.querySelector('textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))"); await pause();
-      assert.equal(await js("document.querySelectorAll('.workbench-group:not([hidden])').length"), 1, "输入框里的 Esc 不应还原窗口");
+      assert.equal(await js("document.querySelectorAll('.workbench-group:not([hidden])').length"), 1, "输入框里的 Esc 不应还原此窗格");
       await js("document.activeElement.blur()"); await key("body", "Escape"); await pause();
       assert.equal(await js("document.querySelectorAll('.workbench-group:not([hidden])').length"), 2);
       // 分隔条命中区只压住相邻窗格各 1px，不盖住内容滚动条。
@@ -389,7 +446,7 @@ if (!process.versions.electron) {
       await reset(); await drop("B", "A", "right"); await drop("C", "B", "bottom"); assert.equal(await count(), 3);
       await js("splitFixture.setSplit(false)"); await until("document.querySelectorAll('.workbench-group').length===1"); await pause();
       assert.deepEqual(await names(), ["A", "B", "C", "D"]);
-      assert.equal(await js("document.querySelectorAll('button[aria-label=\"窗口操作\"],.workbench-group-action[aria-pressed],.workbench-split-handle').length"), 0);
+      assert.equal(await js("document.querySelectorAll('button[aria-label=\"窗格操作\"],.workbench-group-action[aria-pressed],.workbench-split-handle').length"), 0);
       {
         const begin = await js(`(()=>{const r=${tabExpr("B")}.getBoundingClientRect();return {x:Math.round(r.left+20),y:Math.round(r.top+14)}})()`);
         win.webContents.sendInputEvent({ type: "mouseMove", ...begin }); win.webContents.sendInputEvent({ type: "mouseDown", ...begin, button: "left", clickCount: 1 });
@@ -406,6 +463,122 @@ if (!process.versions.electron) {
       await js('splitFixture.setFullscreen(false)'); await pause(); assert.deepEqual(await stripOrder(), ['C','B','D','A']);
       await js("splitFixture.setSplit(true)"); await pause(); await drop("B", "A", "right"); assert.equal(await count(), 2);
       console.log('PASS animated sidebar and fullscreen tab sorting, Escape, pinned chat and shared order');
+      await reset(); await drop('B', 'A', 'right');
+      await js("window.liveDraft=document.querySelector('textarea[aria-label=\"Draft B\"]'); liveDraft.value='keep me'");
+      const snapshot = () => js(`({
+        panes:[...document.querySelectorAll('.workbench-group')].map(g=>[g.dataset.workbenchPane, ...[...g.querySelectorAll('.workbench-tab')].map(t=>t.textContent)]),
+        ratios:[...document.querySelectorAll('.workbench-split-handle')].map(h=>h.ariaValueNow)
+      })`);
+      const checkFullscreen = async n => {
+        await until(`document.querySelectorAll('.workbench-group:not([hidden])').length===${n} && splitFixture.visible.length===${n}`);
+        assert.equal(await js("document.querySelectorAll('.workbench-pinned-chat').length"), 1);
+        assert.equal(await js("document.querySelectorAll('.workbench-restore').length"), 1);
+        assert.equal(await js("document.querySelectorAll('.workbench-panel > .sidebar-resize-handle, .workbench-fullscreen-button').length"), 0);
+        assert.equal(await js("document.querySelector('.workbench-group:not([hidden])').contains(document.querySelector('.workbench-restore'))"), true);
+        assert.equal(await js("document.querySelectorAll('.workbench-group:not([hidden]) .workbench-pane-controls:has(> .workbench-pane-actions)').length"), n);
+        assert.equal(await js("document.querySelector('.workbench-pane-controls .workbench-restore')"), null);
+      };
+      const beforeFull = await snapshot();
+      await click('.workbench-fullscreen-button'); await checkFullscreen(2);
+      assert.deepEqual(await snapshot(), beforeFull);
+      await hover('D', 'B', 'bottom');
+      assert.equal(await js("document.querySelector('.workbench-drop-hint').textContent"), "向下分屏");
+      await captureSplit('fullscreen-drop');
+      await key('body', 'Escape'); await releasePointer();
+      assert.deepEqual(await snapshot(), beforeFull);
+      await drop('D', 'B', 'bottom'); await checkFullscreen(3);
+      await drop('C', 'B', 'center'); await checkFullscreen(3);
+      await drop('B', 'C', 'tabbar'); await checkFullscreen(3);
+      await sortTab('B', 'C'); await checkFullscreen(3);
+      await key('.workbench-split-handle.axis-y', 'ArrowDown'); await pause();
+      const fullTree = await snapshot();
+      assert.deepEqual(fullTree.ratios, ['50', '52']);
+      await key("body", "¡", {code:"Digit1",altKey:true}); await pause();
+      assert.equal(await focusedTab(), 'A');
+      const selectedBeforeChat = await js("[...document.querySelectorAll('.workbench-tab[aria-selected=true]')].map(t=>t.textContent)");
+      await key("body", "1", {code:"Digit1",metaKey:true});
+      await until("document.querySelector('.showing-pinned-chat') && !document.querySelector('.workbench-split-handle') && splitFixture.visible.length===0");
+      assert.equal(await count(), 1); assert.deepEqual(await stripOrder(), selectedBeforeChat);
+      assert.equal(await js("document.querySelector('.workbench-preview-more').textContent"), '+1');
+      await key("body", "5", {code:"Digit5",metaKey:true}); await checkFullscreen(3);
+      assert.equal(await focusedTab(), 'D');
+      assert.deepEqual(await snapshot(), fullTree);
+      await js(`${paneExpr('D')}.querySelector('[aria-pressed]').click()`); await checkFullscreen(1);
+      assert.equal(await js(`${paneExpr('D')}.querySelector('.workbench-pane-controls [aria-pressed="true"]').title`), '还原此窗格');
+      await click('.workbench-pinned-chat'); await until("document.querySelector('.workbench-split-preview')");
+      assert.deepEqual(await stripOrder(), ['D']);
+      assert.equal(await js("document.querySelector('.workbench-preview-more').textContent"), '+3');
+      await click('.workbench-split-preview .workbench-tab'); await checkFullscreen(1);
+      await js(`${paneExpr('D')}.querySelector('.workbench-pane-actions').click()`);
+      await until("document.querySelector('.workbench-pane-menu')");
+      await js("Array.from(document.querySelectorAll('.workbench-pane-menu button')).find(b=>b.textContent==='移动当前标签').click()");
+      await until("document.querySelector('.workbench-drag-surface[data-placing]')");
+      await checkFullscreen(3);
+      await key('body', 'Escape'); await checkFullscreen(1);
+      assert.equal(await focusedTab(), 'D');
+      await key('body', 'Escape'); await checkFullscreen(3);
+      await click('.workbench-restore'); await pause();
+      assert.deepEqual(await snapshot(), fullTree);
+      await setPanelWidth(420);
+      assert.equal(await count(), 1); assert.deepEqual(await names(), ['A','B','C','D']);
+      await click('.workbench-fullscreen-button'); await checkFullscreen(3);
+      assert.deepEqual(await snapshot(), fullTree);
+      assert.equal(await js("window.liveDraft===document.querySelector('textarea[aria-label=\"Draft B\"]') && liveDraft.value==='keep me'"), true);
+      win.setSize(720, 940);
+      await until("innerWidth <= 720 && document.querySelector('.workbench-pinned-chat > svg')?.checkVisibility()");
+      await checkFullscreen(3);
+      assert.equal(await js(`[...document.querySelectorAll('.workbench-tablist')].every(list=>list.clientWidth>=72)`), true);
+      assert.equal(await js(`[...document.querySelectorAll('.workbench-group')].slice(1).every(g=>getComputedStyle(g.querySelector('.workbench-tabbar')).paddingLeft==='16px')`), true);
+      win.setSize(1600, 1000); await pause();
+      await js("document.documentElement.dataset.scheme='dark'");
+      await js(`${paneExpr('D')}.querySelector('.workbench-pane-actions').click()`);
+      await until("document.activeElement?.matches('.workbench-pane-menu button')");
+      await key('body','ArrowDown'); await pause();
+      assert.match(await js("document.activeElement.textContent"), /向下分屏/);
+      assert.equal(await js(`${highlightedBars}.length === 1 && ${highlightedBars}[0].contains(${tabExpr('D')})`), true);
+      await captureSplit('fullscreen-menu');
+      await js("document.activeElement.click()"); await checkFullscreen(4);
+      assert.equal(await js(`${paneExpr("D")}.querySelectorAll('.workbench-tab').length`), 1);
+      assert.match(await focusedTab(), /^new-/);
+      await js("delete document.documentElement.dataset.scheme; document.documentElement.dataset.theme='paper'"); await pause();
+      await captureSplit('fullscreen-four');
+      await js("delete document.documentElement.dataset.theme");
+      await click('.workbench-restore'); await until("document.querySelector('.workbench-pane-actions[title*=暂时]')");
+      assert.equal(await js("document.querySelector('.workbench-pane-controls')"), null);
+      const compactNames = await stripOrder();
+      await click('.workbench-pane-actions'); await until("document.querySelector('.workbench-pane-menu')");
+      await click('.workbench-pane-menu button'); await setPanelWidth(1000);
+      assert.equal(await count(), 1);
+      assert.deepEqual(await stripOrder(), compactNames);
+      console.log('PASS Fullscreen splits, placement hints, sorting, pane actions, shortcuts, Chat, maximize, narrow fallback and stable draft');
+      await reset('preview'); await click('.workbench-fullscreen-button'); await pause();
+      await click('.workbench-pinned-chat'); await until("document.querySelector('.showing-pinned-chat')");
+      assert.equal(await js("document.querySelector('.workbench-split-preview')"), null);
+      assert.equal((await names()).length, 5);
+      await js(`${tabExpr('轨迹')}.click()`); await pause();
+      await drop('新标签页', '轨迹', 'left'); await checkFullscreen(2);
+      const previewTree = await snapshot();
+      await click('.workbench-pinned-chat'); await until("document.querySelector('.workbench-split-preview[role=group]')");
+      assert.deepEqual(await stripOrder(), ['新标签页', '轨迹']);
+      assert.equal(await js("document.querySelector('.workbench-preview-more').textContent"), '+3');
+      assert.equal(await js("document.querySelectorAll('.workbench-tab-close, .workbench-pane-controls').length"), 0);
+      assert.equal(await js("document.querySelectorAll('.workbench-tabpanel').length"), 5);
+      await pause();
+      await captureSplit('chat-preview', { x: 0, y: 0, width: 700, height: 52 });
+      await click('.workbench-preview-more'); await until("document.activeElement?.matches('.workbench-pane-menu button')");
+      assert.deepEqual(await js("[...document.querySelectorAll('.workbench-pane-menu button')].map(b=>b.textContent)"), ['使用统计','上下文','上限设置']);
+      await key('body', 'Escape'); await until("document.activeElement?.matches('.workbench-preview-more')");
+      await click('.workbench-preview-more'); await until("document.activeElement?.matches('.workbench-pane-menu button')");
+      await key('body','ArrowDown'); await js("document.activeElement.click()"); await checkFullscreen(2);
+      assert.equal(await focusedTab(), '上下文');
+      assert.deepEqual(await snapshot(), previewTree);
+      await click('.workbench-pinned-chat'); await until("document.querySelector('.workbench-split-preview')");
+      assert.deepEqual(await stripOrder(), ['新标签页', '上下文']);
+      await click('.workbench-split-preview .workbench-tab'); await checkFullscreen(2);
+      assert.equal(await focusedTab(), '新标签页');
+      assert.deepEqual(await snapshot(), previewTree);
+      await click('.workbench-restore'); await pause();
+      console.log('PASS Chat groups selected tabs in pane order, with keyboard access to omitted tabs and stable pane membership');
       await reset(); await drop("C", "A", "bottom"); await drop("B", "A", "right");
       await checkLayoutControls(1);
       const preferredFoldWidth = await js("document.documentElement.style.getPropertyValue('--workbench-width')");

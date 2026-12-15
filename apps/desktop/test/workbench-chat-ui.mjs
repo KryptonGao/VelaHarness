@@ -931,13 +931,30 @@ if (!process.versions.electron) {
       await until(`document.querySelector('.workbench-split-handle')?.ariaValueNow === ${JSON.stringify(splitGroups.ratio)} && JSON.stringify(${savedPanes}) === ${JSON.stringify(JSON.stringify(savedGroups))}`);
       const reloadedGroups = await groups();
       await click(".workbench-fullscreen-button");
-      await until("document.querySelectorAll('.workbench-group').length === 1 && document.querySelectorAll('.workbench-tab').length === 2");
+      await until("document.querySelectorAll('.workbench-tabpanel:not(.is-inactive)').length === 2 && document.querySelector('.workbench-restore')");
+      assert.deepEqual(await groups(), reloadedGroups);
+      assert.equal(await evaluate("document.querySelectorAll('.workbench-pinned-chat, .workbench-restore').length"), 2);
+      await capture("fullscreen-split");
+      await evaluate("document.querySelector('.workbench-split-handle').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))");
+      await until("document.querySelector('.workbench-split-handle').ariaValueNow === '50'");
+      const fullscreenGroups = await groups();
+      // The real start-tab host must create a fresh sibling when the pane has only one tab.
+      await click(".workbench-group.is-focused .workbench-pane-actions");
+      await click(".workbench-pane-menu button:first-child");
+      await until("document.querySelectorAll('.workbench-tabpanel:not(.is-inactive) .start-view').length === 3");
+      await capture("fullscreen-three-panes");
+      await click(".workbench-group.is-focused .workbench-tab-close");
+      await until("document.querySelectorAll('.workbench-group').length === 2");
+      assert.deepEqual(await groups(), fullscreenGroups);
       win.setSize(900, 900);
       await until(`innerWidth <= 900 && ${fillsWorkspace}`);
       await until("document.querySelector('.workbench-fullscreen.nav-rail-layout.left-collapsed .nav-rail').clientWidth > 0");
       await click(expandSidebar);
       await until(sidebarUsable);
       await click(".workbench-pinned-chat");
+      await until("document.querySelector('.showing-pinned-chat .workbench-chat-actions') && !document.querySelector('.workbench-split-handle')");
+      assert.equal(await evaluate("document.querySelectorAll('.workbench-split-preview .workbench-tab').length"), 2);
+      assert.equal(await evaluate("document.querySelector('.workbench-preview-more')"), null);
       win.setContentSize(1280, 840);
       await evaluate(`(async () => {
         await window.vela.prompt("长表格");
@@ -964,7 +981,7 @@ if (!process.versions.electron) {
       await capture("fullscreen-chat-long-table");
       await click(".workbench-restore");
       await until("document.querySelectorAll('.workbench-group').length === 2");
-      assert.deepEqual(await groups(), reloadedGroups);
+      assert.deepEqual(await groups(), fullscreenGroups);
       await until("document.querySelector('.main-stage-pane > .main-chat-view .chat-title-rename')?.textContent === '统一深色模式预览区背景' && !document.querySelector('.workbench-pinned-chat')");
       await click(".workbench-fullscreen-button");
       await until(`document.querySelector('${expandedFloat} table')?.rows.length >= 48`);

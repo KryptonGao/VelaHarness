@@ -290,7 +290,7 @@ export function usePreferences() {
   const [borderlessInterface, setBorderlessInterface] = useState(() => readStoredFlag(borderlessInterfaceKey, true));
   const [raceEnabled, setRaceEnabled] = useState(() => readStoredFlag(raceEnabledStorageKey, false));
   const [liquidGlassEnabled, setLiquidGlassEnabled] = useState(() => readStoredFlag(liquidGlassEnabledKey, false));
-  /** 工作面板分屏（实验性）：默认关闭，关闭时工作面板只有一个窗口，也不能拖动标签。 */
+  /** 工作面板分屏（实验性）：默认关闭，关闭时工作面板只有一个窗口，仍可在标签栏内排序。 */
   const [workbenchSplit, setWorkbenchSplit] = useState(() => readStoredFlag(workbenchSplitKey, false));
   /** 弹性滚动（实验性）：默认关闭。开启后 diff 等内层滚动区滚到头可以越界拉出皮筋，并在满足条件时带动外层容器；关闭时内层滚动永远不会带动外层。 */
   const [elasticScroll, setElasticScroll] = useState(() => readStoredFlag(elasticScrollKey, false));
