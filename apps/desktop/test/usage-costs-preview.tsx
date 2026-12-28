@@ -59,6 +59,7 @@ window.vela = {
     return { ...snapshot(id), nodes: [] };
   },
   pickAttachments: async () => [], hydrateAttachments: async () => [],
+  getCostExchangeRate: async () => ({ cnyPerUsd: 7.12, date: "2026-11-25", stale: false }),
 } as unknown as VelaApi;
 const models = {
   catalog: { models: [{ provider: "openai-codex", providerName: "OpenAI (Codex login)", id: "gpt-6.1-sol", name: "gpt-6.1-sol" }, { provider: "opencode-go", providerName: "OpenCode Go", id: "deepseek-v4.1-flash", name: "deepseek-v4.1-flash" }, { provider: "openai-codex", providerName: "OpenAI (Codex login)", id: "gpt-6-luna", name: "gpt-6-luna" }], providers: [{ id: "openai-codex", name: "OpenAI (Codex login)", methods: [], authenticated: true }, { id: "opencode-go", name: "OpenCode Go", methods: [], authenticated: true }] },
