@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="440" viewBox="0 0 1200 440" role="img" aria-labelledby="t d" xml:lang="ko" font-family="-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans CJK KR',sans-serif">
+  <title id="t">Vela</title>
+  <desc id="d">Vela, 로컬 저장소에서 일하는 데스크톱 AI 코딩 에이전트. The board on the right shows compact tool rows, a SubAgents path tree and a trace timeline. · dark</desc>
+  <rect width="1200" height="440" rx="26" fill="#0f1728"/>
+  <rect x=".5" y=".5" width="1199" height="439" rx="25.5" fill="none" stroke="#2a3b5c"/>
+
+  <g id="title-block">
+    <g transform="translate(64 58) scale(0.09130434782608696) translate(-252 -282)" fill="#e8eefc"><path d="M252.0 282.0L402.0 282.0L524.5 498.8C496.7 535.6 468.9 575.2 441.8 617.8Z"/><path d="M772.0 282.0L512.0 742.0L460.0 650.0C540.0 512.0 668.0 372.0 772.0 282.0Z"/></g>
+    <text x="118" y="89" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="20" font-weight="600" letter-spacing="3" fill="#8ea0c0">VELAHARNESS</text>
+    <text x="60" y="226" font-size="132" font-weight="800" letter-spacing="-4" fill="#e8eefc">Vela</text>
+    <text x="64" y="284" font-size="32" font-weight="600" fill="#c5d0e6">로컬 저장소에서 일하는</text>
+    <text x="64" y="327" font-size="32" font-weight="600" fill="#c5d0e6">데스크톱 AI 코딩 에이전트</text>
+    <rect x="64" y="356" width="122" height="40" rx="20" fill="#1b2740" stroke="#2a3b5c"/><text x="125.0" y="383" text-anchor="middle" font-size="20" font-weight="600" fill="#c5d0e6">먼저 계획</text><rect x="198" y="356" width="162" height="40" rx="20" fill="#1b2740" stroke="#2a3b5c"/><text x="279.0" y="383" text-anchor="middle" font-size="20" font-weight="600" fill="#c5d0e6">하위 에이전트</text><rect x="372" y="356" width="142" height="40" rx="20" fill="#1b2740" stroke="#2a3b5c"/><text x="443.0" y="383" text-anchor="middle" font-size="20" font-weight="600" fill="#c5d0e6">분할 작업대</text>
+  </g>
+
+  <g id="project-board">
+    <rect x="648" y="40" width="488" height="360" rx="20" fill="#162033" stroke="#2a3b5c"/>
+
+    <g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="20" fill="#c5d0e6">
+      <text x="676" y="88"><tspan fill="#60a5fa" font-weight="700">read</tspan>  filter-query.ts <tspan fill="#8ea0c0">+1</tspan></text>
+      <text x="676" y="126"><tspan fill="#60a5fa" font-weight="700">edit</tspan>  view-switch.ts <tspan fill="#34d399" font-weight="700">+2</tspan> <tspan fill="#f87171" font-weight="700">−1</tspan></text>
+      <text x="676" y="164"><tspan fill="#60a5fa" font-weight="700">bash</tspan>  pnpm test</text>
+    </g>
+    <path d="M1086 154 l5 5 l10 -11" fill="none" stroke="#34d399" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M676 192 H1108" stroke="#2a3b5c"/>
+
+    <g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="20" fill="#c5d0e6">
+      <text x="676" y="228" fill="#8ea0c0">spawn_agent ×3</text>
+      <path d="M690 244 V326 M690 258 H706 M690 291 H706 M690 326 H706" fill="none" stroke="#3b82f6" stroke-width="2" stroke-linecap="round"/>
+      <text x="716" y="264">/root/routing</text>
+      <rect x="708" y="274" width="392" height="34" rx="9" fill="#1e3a5f"/>
+      <circle cx="728" cy="291" r="6" fill="#60a5fa"/>
+      <text x="744" y="298" font-weight="700" fill="#e8eefc">/root/filters</text>
+      <text x="716" y="332">/root/review</text>
+    </g>
+    <path d="M1086 254 l5 5 l10 -11" fill="none" stroke="#34d399" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M1086 322 l5 5 l10 -11" fill="none" stroke="#34d399" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <path d="M676 378 H1108" stroke="#3b82f6" stroke-width="2"/>
+    <circle cx="676.0" cy="378" r="6" fill="#3b82f6"/><circle cx="724.0" cy="378" r="6" fill="#60a5fa"/><circle cx="772.0" cy="378" r="6" fill="#3b82f6"/><circle cx="820.0" cy="378" r="6" fill="#60a5fa"/><circle cx="868.0" cy="378" r="6" fill="#60a5fa"/><circle cx="916.0" cy="378" r="6" fill="#3b82f6"/><circle cx="964.0" cy="378" r="11" fill="#162033" stroke="#60a5fa" stroke-width="3"/><circle cx="964.0" cy="378" r="5" fill="#60a5fa"/><circle cx="1012.0" cy="378" r="6" fill="#60a5fa"/><circle cx="1060.0" cy="378" r="6" fill="#3b82f6"/><circle cx="1108.0" cy="378" r="6" fill="#60a5fa"/>
+  </g>
+</svg>

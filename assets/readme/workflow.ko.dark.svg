@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="280" viewBox="0 0 1200 280" role="img" aria-labelledby="t d" xml:lang="ko" font-family="-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans CJK KR',sans-serif">
+  <title id="t">요청부터 검토까지</title>
+  <desc id="d">요청부터 검토까지</desc>
+  <rect width="1200" height="280" rx="24" fill="#0f1728"/>
+  <rect x=".5" y=".5" width="1199" height="279" rx="23.5" fill="none" stroke="#2a3b5c"/>
+  <text x="36" y="48" font-size="22" font-weight="700" fill="#e8eefc">요청부터 검토까지</text>
+  
+    <rect x="36" y="78" width="262" height="168" rx="18" fill="#162033" stroke="#2a3b5c"/>
+    <circle cx="68" cy="114" r="16" fill="#60a5fa"/>
+    <text x="68" y="120" text-anchor="middle" font-size="16" font-weight="700" fill="#ffffff">1</text>
+    <text x="94" y="120" font-size="22" font-weight="700" fill="#e8eefc">요청</text>
+    <text x="56" y="168" font-size="15" fill="#c5d0e6">저장소나 worktree에서</text><text x="56" y="190" font-size="15" fill="#c5d0e6">바꿀 내용을 설명합니다.</text><path d="M298 162 H322" stroke="#60a5fa" stroke-width="2"/>
+    <rect x="322" y="78" width="262" height="168" rx="18" fill="#162033" stroke="#2a3b5c"/>
+    <circle cx="354" cy="114" r="16" fill="#60a5fa"/>
+    <text x="354" y="120" text-anchor="middle" font-size="16" font-weight="700" fill="#ffffff">2</text>
+    <text x="380" y="120" font-size="22" font-weight="700" fill="#e8eefc">계획</text>
+    <text x="342" y="168" font-size="15" fill="#c5d0e6">파일을 바꾸기 전에</text><text x="342" y="190" font-size="15" fill="#c5d0e6">단계를 승인합니다.</text><path d="M584 162 H608" stroke="#60a5fa" stroke-width="2"/>
+    <rect x="608" y="78" width="262" height="168" rx="18" fill="#162033" stroke="#2a3b5c"/>
+    <circle cx="640" cy="114" r="16" fill="#60a5fa"/>
+    <text x="640" y="120" text-anchor="middle" font-size="16" font-weight="700" fill="#ffffff">3</text>
+    <text x="666" y="120" font-size="22" font-weight="700" fill="#e8eefc">실행</text>
+    <text x="628" y="168" font-size="15" fill="#c5d0e6">하위 에이전트와</text><text x="628" y="190" font-size="15" fill="#c5d0e6">작업대를 확인합니다.</text><path d="M870 162 H894" stroke="#60a5fa" stroke-width="2"/>
+    <rect x="894" y="78" width="262" height="168" rx="18" fill="#162033" stroke="#2a3b5c"/>
+    <circle cx="926" cy="114" r="16" fill="#60a5fa"/>
+    <text x="926" y="120" text-anchor="middle" font-size="16" font-weight="700" fill="#ffffff">4</text>
+    <text x="952" y="120" font-size="22" font-weight="700" fill="#e8eefc">검토</text>
+    <text x="914" y="168" font-size="15" fill="#c5d0e6">커밋 전에 diff, 트레이스,</text><text x="914" y="190" font-size="15" fill="#c5d0e6">비용을 살펴봅니다.</text>
+</svg>
